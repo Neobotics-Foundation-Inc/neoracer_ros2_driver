@@ -44,6 +44,7 @@ import signal
 import sys
 import threading
 import time
+from typing import Any
 
 from ackermann_msgs.msg import AckermannDriveStamped
 import cv2
@@ -79,7 +80,7 @@ HIST_POINTS = 300
 # Overlay colors, BGR, matching the dashboard's tokens.
 GOLD = (0, 215, 255)
 RED = (51, 0, 255)
-GREY = (200, 200, 200)
+GRAY = (200, 200, 200)
 
 # Tunable from the dashboard, in the order the trackbars show them.
 HSV_KEYS = ('h_low', 'h_high', 's_low', 's_high', 'v_low', 'v_high')
@@ -119,11 +120,11 @@ _marks: deque = deque(maxlen=40)
 _T0 = time.monotonic()
 
 
-def _now():
+def _now() -> float:
     return round(time.monotonic() - _T0, 2)
 
 
-def _add_mark(label):
+def _add_mark(label: str) -> None:
     # Coalesce rapid updates: every trackbar fires while it is dragged.
     if (
         _marks
@@ -135,7 +136,7 @@ def _add_mark(label):
         _marks.append([_now(), label])
 
 
-def set_max_speed(speed):
+def set_max_speed(speed: float) -> float:
     """
     Clamp throttle to [0, MAX_SPEED].
 
@@ -145,7 +146,7 @@ def set_max_speed(speed):
     return max(0.0, min(MAX_SPEED, float(speed)))
 
 
-def _clean(p):
+def _clean(p: dict[str, Any]) -> None:
     """Clamp every tunable into its range. Caller holds _lock."""
     for k in HSV_KEYS:
         p[k] = max(0, min(HSV_MAX[k], int(p[k])))
@@ -161,7 +162,7 @@ def _clean(p):
     p['crop_top'], p['crop_bottom'] = round(top, 3), round(bottom, 3)
 
 
-def load_params():
+def load_params() -> None:
     with _lock:
         before = json.dumps(_params, sort_keys=True)
         _params.update(yaml.safe_load(DEFAULTS_PATH.read_text()))
@@ -172,7 +173,7 @@ def load_params():
             _add_mark('yaml load')
 
 
-def save_params():
+def save_params() -> None:
     """Rewrite the numeric values in place so the yaml comments survive."""
     if not YAML_PATH.exists():
         car_profile.write_text(YAML_PATH, DEFAULTS_PATH.read_text())
@@ -191,7 +192,7 @@ def save_params():
     car_profile.write_text(YAML_PATH, ''.join(out))
 
 
-def update_params(data):
+def update_params(data: dict[str, Any]) -> list[str]:
     """Apply a posted subset of TUNE_KEYS. Returns the change labels."""
     with _lock:
         before = dict(_params)
@@ -205,7 +206,7 @@ def update_params(data):
     return changed
 
 
-def threshold(hsv, p):
+def threshold(hsv: np.ndarray, p: dict[str, Any]) -> np.ndarray:
     """
     Return the inRange mask of an HSV image.
 
@@ -221,7 +222,9 @@ def threshold(hsv, p):
     return cv2.bitwise_or(cv2.inRange(hsv, lo, hi), cv2.inRange(hsv, lo2, hi2))
 
 
-def find_line(mask, top, bottom, min_area):
+def find_line(
+    mask: np.ndarray, top: int, bottom: int, min_area: float
+) -> tuple[np.ndarray, tuple[int, int], float] | None:
     """
     Largest contour in mask[top:bottom] with area >= min_area.
 
@@ -247,7 +250,7 @@ def find_line(mask, top, bottom, min_area):
 
 
 class LineFollowNode(Node):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__('linefollow')
         with _lock:
             cam_topic = _params['camera_topic']
@@ -264,16 +267,16 @@ class LineFollowNode(Node):
         self._steer_cmd = 0.0
         self._speed_cmd = 0.0
         self._found = False
-        self._last_seen = None
+        self._last_seen: float | None = None
         self._res = (0, 0)
         self._last_proc = 0.0
-        self._frame_stamps = []
-        self._proc_stamps = []
+        self._frame_stamps: list[float] = []
+        self._proc_stamps: list[float] = []
 
-    def _odom_cb(self, msg):
+    def _odom_cb(self, msg: Odometry) -> None:
         self._enc = msg.twist.twist.linear.x
 
-    def _image_cb(self, msg):
+    def _image_cb(self, msg: Image) -> None:
         now = time.monotonic()
         self._frame_stamps.append(now)
         self._frame_stamps = [t for t in self._frame_stamps if now - t < 2.0]
@@ -292,7 +295,7 @@ class LineFollowNode(Node):
         self._res = (arr.shape[1], arr.shape[0])
         self.process(arr)
 
-    def process(self, frame):
+    def process(self, frame: np.ndarray) -> None:
         """Threshold one BGR frame, update the command, and render the previews."""
         global _preview_color, _preview_mask
         with _lock:
@@ -358,7 +361,7 @@ class LineFollowNode(Node):
             cv2.rectangle(
                 view, (0, int(top * sx)), (view.shape[1] - 1, int(bottom * sx) - 1), GOLD, 1
             )
-        cv2.line(color, (color.shape[1] // 2, 0), (color.shape[1] // 2, color.shape[0]), GREY, 1)
+        cv2.line(color, (color.shape[1] // 2, 0), (color.shape[1] // 2, color.shape[0]), GRAY, 1)
         if contour is not None:
             cv2.drawContours(color, [(contour * sx).astype(np.int32)], -1, RED, 2)
             cv2.circle(color, (int(cx * sx), int(cy * sx)), 5, RED, -1)
@@ -392,7 +395,7 @@ class LineFollowNode(Node):
                 }
             )
 
-    def _actuate(self):
+    def _actuate(self) -> None:
         with _lock:
             cap = set_max_speed(_params['speed'])
         if cap <= 1e-3:
@@ -409,7 +412,7 @@ class LineFollowNode(Node):
             _state['enc_speed'] = round(self._enc, 3)
 
 
-def _thin(hist):
+def _thin(hist: deque) -> list:
     """Even sample of `hist` down to HIST_POINTS, newest row always kept."""
     rows = list(hist)
     stride = max(1, len(rows) // HIST_POINTS)
@@ -421,7 +424,7 @@ def _thin(hist):
     return sent
 
 
-def _log_number(name):
+def _log_number(name: str) -> int:
     """Log7.csv -> 7, so lists sort numerically. Anything else sorts first."""
     m = re.match(r'Log(\d+)\.csv$', name)
     return int(m.group(1)) if m else 0
@@ -430,7 +433,7 @@ def _log_number(name):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         asset = webui.static_file(self.path)
         if asset is not None:
             self.send_response(200)
@@ -467,7 +470,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         if self.path == '/params':
             update_params(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
         elif self.path == '/logs/save':
@@ -491,7 +494,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(b'ok', 'text/plain')
 
-    def _send(self, body, ctype, cache=None):
+    def _send(self, body: bytes, ctype: str, cache: str | None = None) -> None:
         self.send_response(200)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
@@ -500,18 +503,18 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, fmt, *args):
+    def log_message(self, fmt: str, *args: Any) -> None:
         pass
 
 
-def _spin(node):
+def _spin(node: Node) -> None:
     try:
         rclpy.spin(node)
     except ExternalShutdownException:
         pass
 
 
-def main():
+def main() -> None:
     load_params()
     rclpy.init()
     node = LineFollowNode()
@@ -524,7 +527,7 @@ def main():
     # signal until systemd's TimeoutStopSec expires and SIGKILLs it. Take the
     # signals back. shutdown() has to run off the serving thread or it
     # deadlocks waiting for the loop it is called from.
-    def stop(*_):
+    def stop(*_: Any) -> None:
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, stop)
