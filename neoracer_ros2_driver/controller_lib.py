@@ -51,6 +51,10 @@ def motor_to_command(
     return f'v {speed_mps:.3f} {steer_deg:.2f}\n'
 
 
+# The tags of the data lines the parser knows (docs/esp32_protocol.md).
+FRAME_TAGS = frozenset({'s', 'i', 'o', 'r', 'm', 'b'})
+
+
 def parse_serial_data(line: str):
     """
     Parse one line from the ESP32 and return ``(data, tag)``.

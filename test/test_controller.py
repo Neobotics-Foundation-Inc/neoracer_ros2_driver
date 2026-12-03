@@ -1,10 +1,19 @@
-"""Unit tests for the ESP32 bridge helpers in controller_lib (no ROS required)."""
+"""
+Unit tests for the ESP32 bridge: controller_lib (no ROS required) and the serial reader.
+
+The reader tests load controller.py with the ROS stand-ins and a stand-in
+serial module off the car, and skip where neither is there.
+"""
 
 import math
 from pathlib import Path
 import re
+import threading
+from types import SimpleNamespace
 
+from conftest import load_controller, load_script
 from neoracer_ros2_driver import controller_lib as cl
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -388,3 +397,217 @@ def test_only_a_motor_speed_of_zero_leaves_the_car_still():
     assert cl.motor_moving(0.01) and cl.motor_moving(-1.0)
     # clamp() turns NaN into full speed, so NaN drives.
     assert cl.motor_moving(float('nan'))
+
+
+# ---- The serial reader: link counting and the reopen path ----
+#
+# These load controller.py the way test_controller_board.py does, with a
+# stand-in serial module off the car (conftest.load_controller), and drive
+# read_serial_loop over a scripted port with a scripted clock.
+
+STATE_LINE = b's 0.0 0.0 0.0 0.5 0.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 9.81 0.0 0.0 0.0\n'
+
+
+@pytest.fixture(scope='module')
+def controller():
+    return load_controller()
+
+
+class _Clock:
+    """time.monotonic() and time.sleep() for the reader, under test control."""
+
+    def __init__(self):
+        self.t = 100.0
+        self.sleeps = []
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.t += seconds
+
+
+class _Port:
+    """A serial port that hands out scripted lines; an exception in the script is raised."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.is_open = True
+        self.closed = 0
+
+    @property
+    def in_waiting(self):
+        if self.script and isinstance(self.script[0], Exception):
+            raise self.script.pop(0)
+        return len(self.script[0]) if self.script else 0
+
+    def readline(self):
+        item = self.script.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def close(self):
+        self.is_open = False
+        self.closed += 1
+
+
+class _Log:
+    def __init__(self):
+        self.lines = []
+
+    def info(self, msg, **kwargs):
+        self.lines.append(msg)
+
+    warn = error = info
+
+
+def _reader(controller, monkeypatch, port, iterations):
+    """Build a controller with only what read_serial_loop touches, run `iterations` times."""
+    clock = _Clock()
+    monkeypatch.setattr(controller, 'time', clock)
+    flags = iter([True] * iterations)
+    monkeypatch.setattr(controller, 'rclpy', SimpleNamespace(ok=lambda: next(flags, False)))
+    node = controller.ControllerNode.__new__(controller.ControllerNode)
+    node.port_name = '/dev/osrbot_base'
+    node.baud_rate = 115200
+    node.serial = port
+    node.serial_lock = threading.Lock()
+    node._reconnect_period = 1.0
+    node._link = controller.controller_link.LinkStats(clock.t)
+    node._unknown_tags = set()
+    node.published = []
+    node._pub_diagnostics = SimpleNamespace(publish=node.published.append)
+    node.dispatched = []
+    node._dispatch = lambda data, tag: node.dispatched.append(tag)
+    node.replies = []
+    node._board_reply = node.replies.append
+    node.log = _Log()
+    node.get_logger = lambda: node.log
+    node.get_clock = lambda: SimpleNamespace(
+        now=lambda: controller.Time(nanoseconds=int(clock.t * 1e9))
+    )
+    return node, clock
+
+
+def test_the_reader_counts_what_it_reads(controller, monkeypatch):
+    port = _Port(
+        [
+            STATE_LINE,
+            STATE_LINE,
+            b'm 0.94 0.07 -1.20\n',
+            b'FW NEORACER banner\n',  # the board's chatter: ignored, not counted
+            b'x 1 2 3\n',  # an unknown tag
+            b's 0.1 0.2 0.3\n',  # a known tag cut short
+            b's a b c d e f g h i j k l m n o p q\n',  # fields that are not numbers
+            b'TRIM: -1.00deg center_pwm=1483us range=-5.0..5.0deg\n',
+            STATE_LINE,
+        ]
+    )
+    node, _clock = _reader(controller, monkeypatch, port, iterations=9)
+    node.read_serial_loop()
+    assert node.dispatched == ['s', 's', 'm', 's']
+    assert node.replies == ['TRIM: -1.00deg center_pwm=1483us range=-5.0..5.0deg']
+    assert node._link.counts == {
+        'frames': 4,
+        'parse_failures': 2,
+        'unknown_lines': 1,
+        'reconnects': 0,
+    }
+    assert sum('wrong field count' in line for line in node.log.lines) == 1
+    assert sum("Unknown serial frame tag 'x'" in line for line in node.log.lines) == 1
+
+
+def test_the_reader_publishes_the_link_report_once_a_second(controller, monkeypatch):
+    port = _Port([STATE_LINE] * 3)
+    node, clock = _reader(controller, monkeypatch, port, iterations=5)
+    # Nothing waiting after the three lines: the loop sleeps 5 ms a turn.
+    node.read_serial_loop()
+    assert node.published == []
+    clock.t += 1.0
+    flags = iter([True])
+    monkeypatch.setattr(controller, 'rclpy', SimpleNamespace(ok=lambda: next(flags, False)))
+    node.read_serial_loop()
+    assert len(node.published) == 1
+    (status,) = node.published[0].status
+    assert status.name == controller.controller_link.STATUS_NAME
+    assert status.hardware_id == '/dev/osrbot_base'
+    assert status.level == bytes([controller.controller_link.OK])
+    values = {kv.key: kv.value for kv in status.values}
+    assert values['frames'] == '3' and values['reconnects'] == '0'
+    assert float(values[controller.controller_link.RATE_KEY]) > 0.0
+
+
+def test_a_read_error_closes_the_port_and_opens_it_again(controller, monkeypatch):
+    failed = _Port([STATE_LINE, controller.serial.SerialException('device disconnected')])
+    # The board is away for the first reopen attempt, then back; its first
+    # line is cut where the stream was joined.
+    fresh = _Port([b'0.0 9.81 0.0 0.0 0.0\n', STATE_LINE, STATE_LINE])
+    opens = []
+
+    def open_port(name, baud, timeout):
+        opens.append((name, baud, timeout))
+        if len(opens) == 1:
+            raise controller.serial.SerialException('could not open port')
+        return fresh
+
+    # The stand-in serial module has no Serial; the car's pyserial does.
+    monkeypatch.setattr(controller.serial, 'Serial', open_port, raising=False)
+    node, clock = _reader(controller, monkeypatch, failed, iterations=6)
+    node.read_serial_loop()
+    assert failed.closed == 1 and node.serial is fresh
+    assert opens == [('/dev/osrbot_base', 115200, 0.1)] * 2
+    assert clock.sleeps == [1.0, 1.0]
+    assert node.dispatched == ['s', 's', 's']
+    assert node._link.counts == {
+        'frames': 3,
+        'parse_failures': 0,
+        'unknown_lines': 0,
+        'reconnects': 1,
+    }
+    assert any('reconnecting' in line for line in node.log.lines)
+    assert any('retrying every 1 s' in line for line in node.log.lines)
+
+
+def test_the_report_fails_while_the_port_is_closed(controller, monkeypatch):
+    node, clock = _reader(controller, monkeypatch, None, iterations=1)
+
+    def open_port(*args, **kwargs):
+        raise OSError('gone')
+
+    monkeypatch.setattr(controller.serial, 'Serial', open_port, raising=False)
+    clock.t += 1.5
+    node.read_serial_loop()
+    (status,) = node.published[0].status
+    assert status.level == bytes([controller.controller_link.ERROR])
+    assert status.message == 'no frames'
+
+
+def test_the_writers_skip_a_closed_port(controller, monkeypatch):
+    node = controller.ControllerNode.__new__(controller.ControllerNode)
+    node.serial = None
+    node.serial_lock = threading.Lock()
+    node.max_speed_mps, node.max_steering_angle_deg, node.steering_trim_deg = 6.0, 30.0, 0.0
+    node._last_motion = -math.inf
+    node.get_clock = lambda: SimpleNamespace(now=lambda: 0)
+    log = _Log()
+    node.get_logger = lambda: log
+    node.motor_callback(SimpleNamespace(drive=SimpleNamespace(speed=0.5, steering_angle=0.0)))
+    node._board_cmd_lock = threading.Lock()
+    node._board_waiting = None
+    node._BOARD_REPLY_TIMEOUT = 0.01
+    assert node._board_command('trim get\n', ('TRIM:',)) is None
+    assert log.lines == []
+
+
+def test_the_reopen_wait_is_under_the_watchdogs_freshness_window():
+    # The watchdog restarts the controller when /imu/fused is stale past its
+    # freshness window; the reopen must land first (plan D8).
+    yaml_cfg = yaml.safe_load((ROOT / 'config' / 'controller.yaml').read_text())
+    wait = yaml_cfg['controller_node']['ros__parameters']['reconnect_period_sec']
+    source = (ROOT / 'neoracer_ros2_driver' / 'controller.py').read_text()
+    default = re.search(r"declare_float_param\(self, 'reconnect_period_sec', ([0-9.]+)\)", source)
+    assert default and float(default.group(1)) == wait == 1.0
+    watchdog = load_script('watchdog')
+    assert wait < watchdog.NODES['controller']['freshness_sec'] == 2.0
