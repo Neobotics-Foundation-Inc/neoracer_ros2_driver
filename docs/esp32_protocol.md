@@ -23,8 +23,11 @@ odometry as separate lines. The driver parses both.
 
 The firmware also emits admin chatter (`FW...`, `DIAG...`, `LINK...`, `link`
 acks, `OK`, `ERROR`); the driver ignores it. Any other unknown prefix is
-logged once per tag - if you see "firmware protocol may be newer than this
-driver", the firmware grew a frame this parser does not know yet.
+logged once per tag and counted in the controller's link report on
+`/diagnostics` (`unknown_lines`) - if you see "firmware protocol may be newer
+than this driver", the firmware grew a frame this parser does not know yet. A
+known prefix with the wrong field count, or a field that is not a number,
+counts as a parse failure (`parse_failures`).
 
 Example lines (captured live):
 ```
