@@ -55,12 +55,11 @@ from calibrate_common import (  # noqa: E402, I100
     Criterion,
     DEADMAN,
     finish_check,
-    install_config_dir,
     log_block,
     read_prompt,
     result_lines,
-    source_config_dir,
     spin_until_done,
+    stack_config_dir,
     status_line,
     step_header,
     update_local_values,
@@ -180,14 +179,6 @@ def check_criteria(fit: WallFit, yaw_deg: float) -> list[Criterion]:
     ]
 
 
-def config_dir() -> Path:
-    """Return the config dir the running stack loaded: installed share, else source."""
-    d = install_config_dir() or source_config_dir()
-    if d is None:
-        raise FileNotFoundError('no config directory found')
-    return d
-
-
 class LidarYawCalibrator(CalibratorNode):
     """Collect scans of a wall ahead, fit it, and correct laser_yaw_deg."""
 
@@ -208,7 +199,7 @@ class LidarYawCalibrator(CalibratorNode):
         log = self.get_logger()
         if not self.wait_for_first_message():
             return 1
-        frames = load_frames(config_dir())
+        frames = load_frames(stack_config_dir())
         lx, ly = frames['laser_x_mm'] * 1e-3, frames['laser_y_mm'] * 1e-3
         yaw_deg = frames['laser_yaw_deg']
         if max(abs(frames['laser_roll_deg']), abs(frames['laser_pitch_deg'])) > MAX_TILT_DEG:

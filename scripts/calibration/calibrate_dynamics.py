@@ -72,12 +72,11 @@ from calibrate_common import (  # noqa: E402, I100
     action_lines,
     backup_reminder,
     DEADMAN,
-    install_config_dir,
     log_block,
     node_params,
     result_lines,
     run_sequence,
-    source_config_dir,
+    stack_config_dir,
     status_line,
     step_header,
     update_local_values,
@@ -437,10 +436,7 @@ def command_edges(bag: Bag) -> list[tuple[float, float, float]]:
 def laser_pose() -> Pose:
     from neoracer_ros2_driver.frames import load_frames
 
-    config_dir = install_config_dir() or source_config_dir()
-    if config_dir is None:
-        raise FileNotFoundError('no config directory found')
-    f = load_frames(config_dir)
+    f = load_frames(stack_config_dir())
     return f['laser_x_mm'] * 1e-3, f['laser_y_mm'] * 1e-3, math.radians(f['laser_yaw_deg'])
 
 
