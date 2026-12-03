@@ -7,12 +7,12 @@ because the NeoRacer has none of those. The udev rules have their own test
 file. The sudoers tests are the NeoRacer's: it uses a sudoers drop-in where
 upstream uses polkit rules, which Ubuntu 22.04's polkit 0.105 cannot read.
 
-The dashboard install tests come last, as upstream's TestDashboardScript does.
-setup_dashboards.sh runs against a temporary unit folder and a copy of the
-dashboards, with sudo and systemctl stubbed, so a test on a car never moves
-that car's own old checkouts. checkouts.py runs against a temporary dashboards
-folder holding checkouts built the way the old setup_services.sh cloned them,
-with the car profile and the data root in temporary folders.
+The dashboard install tests come last. Upstream keeps its TestDashboardScript
+in the same file. setup_dashboards.sh runs against a temporary unit folder and
+a copy of the dashboards, with sudo and systemctl stubbed, so a test on a car
+never moves that car's own old checkouts. checkouts.py runs against a temporary
+dashboards folder holding checkouts built the way the old setup_services.sh
+cloned them, with the car profile and the data root in temporary folders.
 """
 
 from datetime import datetime
