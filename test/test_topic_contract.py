@@ -313,7 +313,7 @@ TABLE = (
         publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:209 (latched)', REL, TL),),
         subscribers=(
             End(LIB, 'library/real/slam_real.py:50 (latched)', REL, TL),
-            End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:75 (latched)', REL, TL),
+            End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:78 (latched)', REL, TL),
             End('8080 dashboard', 'scripts/dashboard.py:196 (latched)', REL, TL),
             _viewer(413, 'latched', REL, TL),
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:159 (latched)', REL, TL),
@@ -477,7 +477,7 @@ TABLE = (
         '/mux_out',
         'ackermann_msgs/msg/AckermannDriveStamped',
         publishers=(End('mux_node', 'neoracer_ros2_driver/mux_node.py:266', BE),),
-        subscribers=(End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:69', BE),),
+        subscribers=(End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:72', BE),),
         evidence=(
             (
                 'neoracer_ros2_driver/mux_node.py',
@@ -492,7 +492,7 @@ TABLE = (
     Row(
         '/motor',
         'ackermann_msgs/msg/AckermannDriveStamped',
-        publishers=(End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:68', BE),),
+        publishers=(End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:71', BE),),
         subscribers=(End('controller_node', f'{CONTROLLER}:196', BE),),
         evidence=(
             (

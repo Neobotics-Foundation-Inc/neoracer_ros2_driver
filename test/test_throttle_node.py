@@ -118,6 +118,22 @@ class TestCapThroughDirectionCaps:
         assert self._motor(1.0, 0.05, 0.24, cap=0.083) == pytest.approx(0.05)
 
 
+class TestSpeedCap:
+    def test_off_at_one(self):
+        assert cap_speed(scale_speed(1.0, 1.0, 1.0), 1.0) == pytest.approx(1.0)
+
+    @pytest.mark.parametrize('speed,expected', [(1.0, 0.167), (-1.0, -0.167), (0.1, 0.1)])
+    def test_clips_without_scaling(self, speed, expected):
+        assert cap_speed(scale_speed(speed, 1.0, 1.0), 0.167) == pytest.approx(expected)
+
+    def test_lowest_cap_wins_while_mapping(self):
+        assert cap_speed(cap_speed(1.0, 0.167), 0.083) == pytest.approx(0.083)
+        assert cap_speed(cap_speed(1.0, 0.05), 0.083) == pytest.approx(0.05)
+
+    def test_shipped_default_is_off(self):
+        assert _params('throttle.yaml', 'throttle_node')['speed_cap'] == 1.0
+
+
 class TestShippedConfig:
     def test_mapping_cap_gives_half_a_metre_per_second(self):
         cap = _params('throttle.yaml', 'throttle_node')['mapping_speed_cap']
@@ -137,10 +153,15 @@ class TestThrottleNodeCallbacks:
     """The mapping state and the caps through the node's own callbacks."""
 
     @staticmethod
-    def _node(mapping_speed_cap: float = 0.083, mapping_steering_cap: float = 1.0):
+    def _node(
+        mapping_speed_cap: float = 0.083,
+        mapping_steering_cap: float = 1.0,
+        speed_cap: float = 1.0,
+    ):
         node = ThrottleNode.__new__(ThrottleNode)
         node._max_fwd, node._max_back, node._max_steer = 1.0, 1.0, 0.625
         node._mapping_cap, node._mapping_steer = mapping_speed_cap, mapping_steering_cap
+        node._speed_cap = speed_cap
         node._mapping = False
         node._pub = mock.Mock()
         node.logger = mock.Mock()
