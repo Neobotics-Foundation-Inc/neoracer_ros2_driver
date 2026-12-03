@@ -21,7 +21,7 @@ from types import FrameType
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from diagnostic_msgs.msg import DiagnosticStatus
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
@@ -132,13 +132,22 @@ MONITORED: dict[str, dict[str, Any]] = {
 RATE_TOPICS = [
     '/motor',
     '/mux_out',
-    '/imu/fused',
-    '/odom',
     '/joy',
     '/scan',
     '/camera/color',
     '/edgetpu/inference',
 ]
+# Every topic in the rates table; the 200 Hz board topics take the state
+# frame rate from the controller's link report on /diagnostics
+# (sysinfo.DIAGNOSTIC_RATE_TOPICS), so the page holds no subscription on them.
+DISPLAY_RATE_TOPICS = [
+    *RATE_TOPICS,
+    '/imu/fused',
+    '/odom',
+]
+# A parse failure or a reconnect keeps the Link chip yellow this long.
+LINK_PROBLEM_HOLD_SEC = 60.0
+LINK_STALE_SEC = 5.0
 
 log = logging.getLogger('dashboard')
 
@@ -186,6 +195,16 @@ class _RateSampler(Node):
         self._topics = list(topics)
         self._subs: dict[str, Any] = {}
         self.attached_at: float | None = None
+        # The rates a publisher reports on /diagnostics, by topic, with when
+        # each last arrived, and the controller's link report: one small
+        # message a second, so the subscription stays while no page is open.
+        self._diagnostic_rates: dict[str, float] = {}
+        self._diagnostic_last_update: dict[str, float] = {}
+        self._link: tuple[dict[str, float], float] | None = None
+        self._link_problem_at: float | None = None
+        self._diagnostics_sub = self.create_subscription(
+            DiagnosticArray, '/diagnostics', self._record_diagnostics, 10
+        )
         # 1 Hz and latched: the autonomy card costs one small message a second.
         self._autonomy: tuple[dict[str, str], float] | None = None
         latched = QoSProfile(
@@ -213,6 +232,22 @@ class _RateSampler(Node):
             while dq and dq[0] < cutoff:
                 dq.popleft()
 
+    def _record_diagnostics(self, msg: DiagnosticArray) -> None:
+        updates: dict[str, float] = {}
+        sysinfo.read_diagnostic_rates(msg, updates)
+        if not updates:
+            return
+        now = time.monotonic()
+        link = sysinfo.read_link_status(msg)
+        with self._lock:
+            if link is not None:
+                self._link = (link, now)
+                if link.get('level', 0) >= 1:
+                    self._link_problem_at = now
+            self._diagnostic_rates.update(updates)
+            for topic in updates:
+                self._diagnostic_last_update[topic] = now
+
     def _record_battery(self, msg: BatteryState) -> None:
         self._battery = (float(msg.voltage), time.monotonic())
         _battery_history.add(time.time(), float(msg.voltage))
@@ -228,6 +263,16 @@ class _RateSampler(Node):
         values = {kv.key: kv.value for kv in msg.values}
         with self._lock:
             self._autonomy = (values, time.monotonic())
+
+    def link(self) -> tuple[dict[str, float] | None, float | None, float | None]:
+        """Return the last ESP32 link report, its age, and the age of its last problem."""
+        with self._lock:
+            now = time.monotonic()
+            problem = None if self._link_problem_at is None else now - self._link_problem_at
+            if self._link is None:
+                return None, None, problem
+            report, at = self._link
+            return dict(report), now - at, problem
 
     def autonomy(self) -> tuple[dict[str, str] | None, float | None]:
         """Return the last /autonomy/status values and their age in seconds."""
@@ -278,8 +323,20 @@ class _RateSampler(Node):
         return lambda _msg: self._record(topic)
 
     def measure_hz(self, topic: str) -> float | None:
-        """Return the arrival rate (Hz) over the window, or None when no data."""
+        """
+        Return the rate (Hz) for a topic, or None when no data.
+
+        The board's 200 Hz topics are read from the controller's link report
+        on /diagnostics; the rest are measured from arrival timestamps over
+        the window.
+        """
         with self._lock:
+            if topic in sysinfo.DIAGNOSTIC_RATE_TOPICS:
+                now = time.monotonic()
+                last_update = self._diagnostic_last_update.get(topic)
+                if last_update is None or now - last_update > self._window:
+                    return None
+                return self._diagnostic_rates[topic]
             dq = self._stamps.get(topic)
             if dq is None:
                 return None
@@ -426,6 +483,35 @@ def data_root_health() -> dict[str, str]:
         return health(label, 'dead', f'{detail}, not writable', 'Not writable')
     if free < DATA_WARN_FREE_GB:
         return health(label, 'stale', detail, 'Low space')
+    return health(label, 'healthy', detail)
+
+
+def link_view(
+    report: dict[str, float] | None, age: float | None, problem_age: float | None
+) -> dict[str, str]:
+    """
+    Return the Link chip: the controller's ESP32 link report.
+
+    Yellow for a minute after a parse failure, a reconnect or a gap over the
+    stall mark; red with no report or no frames.
+    """
+    label = 'ESP32 link'
+    if report is None or age is None or age > LINK_STALE_SEC:
+        return health(label, 'dead', 'No report', 'No report')
+    rate = report.get('rate_hz', 0.0)
+    totals = [
+        (int(report.get('parse_failures', 0)), 'parse failures'),
+        (int(report.get('unknown_lines', 0)), 'unknown lines'),
+        (int(report.get('reconnects', 0)), 'reconnects'),
+    ]
+    seen = [f'{n} {what}' for n, what in totals if n]
+    detail = f'{rate:.0f} Hz. ' + (
+        f'Since teleop started: {", ".join(seen)}' if seen else 'No parse failures'
+    )
+    if report.get('level', 0) >= 2 or rate < 1:
+        return health(label, 'dead', detail, 'No frames')
+    if problem_age is not None and problem_age < LINK_PROBLEM_HOLD_SEC:
+        return health(label, 'stale', detail, 'Frames lost')
     return health(label, 'healthy', detail)
 
 
@@ -990,11 +1076,11 @@ def _monitor_loop() -> None:
             warming = _sampler is not None and _sampler.warming()
             # A topic whose node was launched off reads Off, as its card does.
             off = {c['topic'] for c in node_cards.values() if c['status'] == 'off'}
-            for topic in RATE_TOPICS:
+            for topic in DISPLAY_RATE_TOPICS:
                 hz = _measure_hz(topic)
                 if topic in off and hz is None:
                     rates[topic] = {'hz': None, 'stale': False, 'off': True}
-                elif warming and hz is None:
+                elif warming and hz is None and topic not in sysinfo.DIAGNOSTIC_RATE_TOPICS:
                     rates[topic] = {'hz': None, 'stale': False, 'warming': True}
                 else:
                     rates[topic] = {'hz': hz, 'stale': hz is None or hz < 0.5}
@@ -1009,6 +1095,9 @@ def _monitor_loop() -> None:
             battery = _battery_card()
             if battery is not None:
                 health_now['battery'] = battery
+            health_now['link'] = link_view(
+                *(_sampler.link() if _sampler is not None else (None, None, None))
+            )
 
             snapshot = {
                 'timestamp': time.strftime('%Y-%m-%d %H:%M:%S'),

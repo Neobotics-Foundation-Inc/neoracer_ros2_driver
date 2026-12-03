@@ -46,12 +46,14 @@ class TestMonitoredAndRateTopics:
 
     def test_rate_topics_subset_of_known_publishers(self, dashboard):
         known = {cfg['topic'] for cfg in dashboard.MONITORED.values()}
-        for t in dashboard.RATE_TOPICS:
+        for t in dashboard.DISPLAY_RATE_TOPICS:
             assert t in known, f'{t} in the rates table but no known node publishes it'
+        assert set(dashboard.RATE_TOPICS) < set(dashboard.DISPLAY_RATE_TOPICS)
 
     def test_no_hardware_the_neoracer_lacks(self, dashboard):
         # No depth camera, RealSense IMU, LED strip or dot matrix frame topic.
-        topics = set(dashboard.RATE_TOPICS) | {c['topic'] for c in dashboard.MONITORED.values()}
+        topics = set(dashboard.DISPLAY_RATE_TOPICS)
+        topics |= {c['topic'] for c in dashboard.MONITORED.values()}
         for gone in ('/camera/depth', '/imu/realsense', '/led/pixels', '/dotmatrix/frame'):
             assert gone not in topics
 
@@ -95,6 +97,10 @@ def sampler(dashboard, monkeypatch):
     s._lock = threading.Lock()
     s._battery = None
     s._autonomy = None
+    s._diagnostic_rates = {}
+    s._diagnostic_last_update = {}
+    s._link = None
+    s._link_problem_at = None
     return s, clock
 
 
@@ -140,6 +146,41 @@ class TestRateSampler:
         s._record_autonomy(SimpleNamespace(values=kv))
         clock.t += 2.0
         assert s.autonomy() == ({'mode': 'mapping', 'map': 'hall'}, 2.0)
+
+    @staticmethod
+    def _link_report(level, rate='200.0', **counts):
+        values = [SimpleNamespace(key='Actual frequency (Hz)', value=rate)]
+        values += [SimpleNamespace(key=k, value=str(v)) for k, v in counts.items()]
+        name = 'controller: esp32 link'
+        status = SimpleNamespace(name=name, level=bytes([level]), values=values)
+        return SimpleNamespace(status=[status])
+
+    def test_board_rates_come_from_the_link_report(self, sampler):
+        s, clock = sampler
+        assert s.measure_hz('/imu/fused') is None
+        s._record_diagnostics(self._link_report(0, rate='199.5'))
+        for topic in ('/imu/fused', '/odom', '/encoder/speed'):
+            assert s.measure_hz(topic) == 199.5
+        clock.t += s._window + 0.1
+        assert s.measure_hz('/imu/fused') is None
+
+    def test_link_report_age_and_problem_age(self, sampler):
+        s, clock = sampler
+        assert s.link() == (None, None, None)
+        s._record_diagnostics(self._link_report(0, frames=400))
+        clock.t += 1.0
+        report, age, problem = s.link()
+        assert (report['rate_hz'], report['frames'], age, problem) == (200.0, 400.0, 1.0, None)
+        s._record_diagnostics(self._link_report(1, reconnects=1))
+        clock.t += 2.0
+        report, age, problem = s.link()
+        assert (report['reconnects'], age, problem) == (1.0, 2.0, 2.0)
+
+    def test_other_diagnostics_leave_the_link_alone(self, sampler):
+        s, _clock = sampler
+        yolo = SimpleNamespace(name='inference: yolo', level=b'\x00', values=[])
+        s._record_diagnostics(SimpleNamespace(status=[yolo]))
+        assert s.link() == (None, None, None) and s.measure_hz('/odom') is None
 
 
 class TestMeasureHz:
@@ -899,3 +940,35 @@ class TestOnDemand:
         assert dashboard.note_view() is True and dashboard._wake.is_set()
         assert dashboard.viewing()
         assert dashboard.note_view() is False
+
+
+class TestLink:
+    def _report(self, **kw):
+        return {'rate_hz': 200.0, 'level': 0.0, **kw}
+
+    def test_clean(self, dashboard):
+        v = dashboard.link_view(self._report(), 1.0, None)
+        assert (v['status'], v['word']) == ('healthy', '')
+        assert (v['label'], v['detail']) == ('ESP32 link', '200 Hz. No parse failures')
+
+    def test_recent_problem_holds_yellow(self, dashboard):
+        v = dashboard.link_view(self._report(parse_failures=3, reconnects=1), 1.0, 20.0)
+        assert (v['status'], v['word']) == ('stale', 'Frames lost')
+        assert v['detail'] == '200 Hz. Since teleop started: 3 parse failures, 1 reconnects'
+
+    def test_old_problem_clears(self, dashboard):
+        v = dashboard.link_view(self._report(parse_failures=3), 1.0, 90.0)
+        assert v['status'] == 'healthy'
+
+    def test_stale_or_missing_report_is_red(self, dashboard):
+        assert dashboard.link_view(None, None, None)['word'] == 'No report'
+        assert dashboard.link_view(self._report(), 10.0, None)['status'] == 'dead'
+        down = dashboard.link_view(self._report(level=2.0, rate_hz=0.0), 1.0, 0.5)
+        assert (down['status'], down['word']) == ('dead', 'No frames')
+
+    def test_board_rates_come_from_the_link_report(self, dashboard):
+        for topic in ('/imu/fused', '/odom'):
+            assert topic not in dashboard.RATE_TOPICS
+            assert topic in dashboard.DISPLAY_RATE_TOPICS
+            assert topic in dashboard.sysinfo.DIAGNOSTIC_RATE_TOPICS
+        assert "['health', 'link', 'Link', 'compute']" in dashboard.DASHBOARD_HTML

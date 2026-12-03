@@ -305,6 +305,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
             End('racecar status', 'scripts/diagnose.py:884 (best effort)', BE),
+            End('8080 dashboard', 'scripts/dashboard.py:205 (depth 10)', REL),
         ),
         evidence=(
             (
@@ -315,7 +316,7 @@ TABLE = (
         ),
         note=(
             'the controller publishes its ESP32 link report once a second (0.9.1 F03); '
-            'racecar status reads the 200 Hz board rates from it'
+            'racecar status and the 8080 page read the 200 Hz board rates from it'
         ),
     ),
     Row(
@@ -325,7 +326,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/slam_real.py:50 (latched)', REL, TL),
             End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:75 (latched)', REL, TL),
-            End('8080 dashboard', 'scripts/dashboard.py:196 (latched)', REL, TL),
+            End('8080 dashboard', 'scripts/dashboard.py:215 (latched)', REL, TL),
             _viewer(413, 'latched', REL, TL),
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:159 (latched)', REL, TL),
         ),
@@ -521,7 +522,7 @@ TABLE = (
         '/battery',
         'sensor_msgs/msg/BatteryState',
         publishers=(End('controller_node', f'{CONTROLLER}:220', BE),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:203', BE),),
+        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:222', BE),),
         evidence=(
             (CONTROLLER, "create_publisher(BatteryState, '/battery', qos_profile_sensor_data)"),
         ),
