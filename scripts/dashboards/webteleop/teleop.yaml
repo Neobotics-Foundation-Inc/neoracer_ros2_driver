@@ -17,7 +17,7 @@ cmd_timeout: 0.5    # seconds without a command from the browser before the
 # Which camera topic to read. Latest driver: /camera/color. Older cars: /camera.
 camera_topic: /camera/color
 
-# vision_msgs/Detection2DArray for the Detections toggle on the colour view.
+# vision_msgs/Detection2DArray for the Detections toggle on the color view.
 # The inference node publishes /edgetpu/inference while detections are on
 # (they are off at boot). Leave empty on a car with no detector: the toggle
 # then reports itself unavailable instead of waiting forever.

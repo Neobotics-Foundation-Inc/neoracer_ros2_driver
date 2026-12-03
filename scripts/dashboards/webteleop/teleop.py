@@ -47,6 +47,7 @@ pixel and LED editors are not here.
 """
 
 from collections import deque
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
@@ -56,6 +57,7 @@ import signal
 import sys
 import threading
 import time
+from typing import Any
 
 from ackermann_msgs.msg import AckermannDriveStamped
 import cv2
@@ -102,7 +104,7 @@ HIST_POINTS = 300
 TUNE_KEYS = ('speed', 'angle')
 
 
-def lidar_mount_yaw_deg(config_dir=None):
+def lidar_mount_yaw_deg(config_dir: Path | None = None) -> float:
     """
     Return the raw scan angle that points at the car's nose, in degrees.
 
@@ -174,11 +176,11 @@ _display: dict = {'text': '', 'pending': False}
 _T0 = time.monotonic()
 
 
-def _now():
+def _now() -> float:
     return round(time.monotonic() - _T0, 2)
 
 
-def _add_mark(label):
+def _add_mark(label: str) -> None:
     # Coalesce rapid updates: the sliders fire while they are dragged.
     if (
         _marks
@@ -190,7 +192,7 @@ def _add_mark(label):
         _marks.append([_now(), label])
 
 
-def clamp_speed(speed):
+def clamp_speed(speed: float) -> float:
     """
     Clamp throttle to [-MAX_SPEED, MAX_SPEED].
 
@@ -200,14 +202,14 @@ def clamp_speed(speed):
     return max(-MAX_SPEED, min(MAX_SPEED, float(speed)))
 
 
-def _clean(p):
+def _clean(p: dict[str, Any]) -> None:
     """Clamp every tunable into its range. Caller holds _lock."""
     p['speed'] = max(0.0, clamp_speed(p['speed']))
     p['angle'] = max(0.0, min(1.0, float(p['angle'])))
     p['cmd_timeout'] = max(0.1, float(p.get('cmd_timeout', 0.5)))
 
 
-def load_params():
+def load_params() -> None:
     with _lock:
         before = json.dumps(_params, sort_keys=True)
         _params.update(yaml.safe_load(DEFAULTS_PATH.read_text()))
@@ -218,7 +220,7 @@ def load_params():
             _add_mark('yaml load')
 
 
-def save_params():
+def save_params() -> None:
     """Rewrite the numeric values in place so the yaml comments survive."""
     if not YAML_PATH.exists():
         car_profile.write_text(YAML_PATH, DEFAULTS_PATH.read_text())
@@ -237,7 +239,7 @@ def save_params():
     car_profile.write_text(YAML_PATH, ''.join(out))
 
 
-def update_params(data):
+def update_params(data: dict[str, Any]) -> list[str]:
     """Apply a posted subset of TUNE_KEYS. Returns the change labels."""
     with _lock:
         before = dict(_params)
@@ -251,13 +253,13 @@ def update_params(data):
     return changed
 
 
-def _axis(v):
+def _axis(v: Any) -> int:
     """Squash whatever the browser sent to -1, 0, or +1."""
     v = int(v)
     return (v > 0) - (v < 0)
 
 
-def heading_deg(mag):
+def heading_deg(mag: list[float]) -> float:
     """
     Return the compass heading from the magnetic field in body axes.
 
@@ -267,13 +269,13 @@ def heading_deg(mag):
     return math.degrees(math.atan2(-mag[1], mag[0]))
 
 
-def set_text(value):
+def set_text(value: Any) -> None:
     """Record text for the dot matrix from the page; the timer sends it once."""
     with _lock:
         _display.update(text=str(value)[:MAX_TEXT], pending=True)
 
 
-def battery_reading(msg):
+def battery_reading(msg: BatteryState) -> tuple[float | None, float | None]:
     """
     Return (volts, amps) from a BatteryState, None where a value is not finite.
 
@@ -282,7 +284,7 @@ def battery_reading(msg):
     JSON cannot carry, so it leaves here as None.
     """
 
-    def finite(v):
+    def finite(v: Any) -> float | None:
         v = float(v)
         return round(v, 3) if math.isfinite(v) else None
 
@@ -290,7 +292,7 @@ def battery_reading(msg):
     return finite(msg.voltage), (None if amps is None else -amps or 0.0)
 
 
-def set_cmd(data, now=None):
+def set_cmd(data: dict[str, Any], now: float | None = None) -> None:
     """
     Take the browser's command: {'fwd': -1|0|1, 'turn': -1|0|1}.
 
@@ -304,7 +306,7 @@ def set_cmd(data, now=None):
 
 
 class TeleopNode(Node):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__('webteleop')
         with _lock:
             cam_topic = _params['camera_topic']
@@ -327,7 +329,7 @@ class TeleopNode(Node):
             )
         self.create_subscription(BatteryState, '/battery/state', self._battery_cb, 10)
         self._pub_text = self.create_publisher(String, '/dotmatrix/text', 1)
-        self._battery = None
+        self._battery: tuple[float | None, float | None] | None = None
         # /drive at a fixed rate whether or not the browser is talking, so
         # the mux never sees a gap and a silent browser reads as released.
         self.create_timer(1.0 / PUBLISH_RATE_HZ, self._actuate)
@@ -337,31 +339,31 @@ class TeleopNode(Node):
         self._steer_cmd = 0.0
         self._res = (0, 0)
         self._last_preview = 0.0
-        self._frame_stamps = []
-        self._det_stamps = []
+        self._frame_stamps: list[float] = []
+        self._det_stamps: list[float] = []
         self._last_det = 0.0
 
-    def _odom_cb(self, msg):
+    def _odom_cb(self, msg: Odometry) -> None:
         self._enc = msg.twist.twist.linear.x
 
     @staticmethod
-    def _raw_cb(name):
-        def cb(data):
+    def _raw_cb(name: str) -> Callable[[bytes], None]:
+        def cb(data: bytes) -> None:
             _raw[name] = (data, time.monotonic())
 
         return cb
 
-    def _battery_cb(self, msg):
+    def _battery_cb(self, msg: BatteryState) -> None:
         self._battery = battery_reading(msg)
 
-    def _decode(self, name, kind):
+    def _decode(self, name: str, kind: Any) -> Any:
         item = _raw.get(name)
         return deserialize_message(item[0], kind) if item else None
 
-    def _sample_sensors(self, t):
+    def _sample_sensors(self, t: float) -> dict[str, Any]:
         """Decode the newest IMU and magnetometer messages into one chart row."""
         imu, mag = self._decode('imu', Imu), self._decode('mag', MagneticField)
-        state = {}
+        state: dict[str, Any] = {}
         if imu is not None:
             a, g = imu.linear_acceleration, imu.angular_velocity
             state['accel'] = [round(a.x, 3), round(a.y, 3), round(a.z, 3)]
@@ -384,7 +386,7 @@ class TeleopNode(Node):
             )
         return state
 
-    def _send_display(self):
+    def _send_display(self) -> None:
         """
         Send the page's dot matrix text, once.
 
@@ -398,12 +400,12 @@ class TeleopNode(Node):
             self._pub_text.publish(String(data=text))
 
     @staticmethod
-    def _student_deg(msg, i):
+    def _student_deg(msg: LaserScan, i: int) -> float:
         """Student angle of ray `i`: 0 the nose, positive the car's right."""
         raw = math.degrees(msg.angle_min + i * msg.angle_increment)
         return (LIDAR_MOUNT_YAW_DEG - raw + 180.0) % 360.0 - 180.0
 
-    def _scan_cb(self, msg):
+    def _scan_cb(self, msg: LaserScan) -> None:
         # Every third ray is plenty for a 420 px view.
         scan = [
             [round(self._student_deg(msg, i), 1), round(msg.ranges[i], 3)]
@@ -414,7 +416,7 @@ class TeleopNode(Node):
             _state['scan'] = scan
 
     @staticmethod
-    def _tick_fps(stamps, now, key):
+    def _tick_fps(stamps: list[float], now: float, key: str) -> list[float]:
         """
         Record a frame arrival and publish the stream's rate.
 
@@ -425,7 +427,7 @@ class TeleopNode(Node):
             _state[key] = round(len(stamps) / 2.0, 1)
         return stamps
 
-    def _image_cb(self, msg):
+    def _image_cb(self, msg: Image) -> None:
         global _preview
         now = time.monotonic()
         self._frame_stamps = self._tick_fps(self._frame_stamps, now, 'cam_fps')
@@ -451,11 +453,11 @@ class TeleopNode(Node):
             _preview = cv2.imencode('.jpg', small, quality)[1].tobytes()
             _state['res'] = [w, h]
 
-    def _det_cb(self, msg):
+    def _det_cb(self, msg: Any) -> None:
         """
-        Normalize the detector's boxes against the colour frame.
+        Normalize the detector's boxes against the color frame.
 
-        vision_msgs carries a centre and a size in source-image pixels. The
+        vision_msgs carries a center and a size in source-image pixels. The
         browser draws the preview at whatever width fits its column, so the
         boxes leave here as fractions of the frame and are scaled there.
         """
@@ -487,7 +489,7 @@ class TeleopNode(Node):
         with _lock:
             _state['dets'] = dets
 
-    def _expire_detections(self, now):
+    def _expire_detections(self, now: float) -> None:
         """Clear the overlay when the detector stops publishing."""
         fresh = self._det_available and (now - self._last_det) < DET_TIMEOUT_S
         with _lock:
@@ -496,7 +498,7 @@ class TeleopNode(Node):
                 _state['dets'] = []
                 _state['det_fps'] = 0.0
 
-    def _actuate(self, now=None):
+    def _actuate(self, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
         self._expire_detections(now)
         with _lock:
@@ -539,7 +541,7 @@ class TeleopNode(Node):
             )
 
 
-def _thin(hist):
+def _thin(hist: deque) -> list:
     """Even sample of `hist` down to HIST_POINTS, newest row always kept."""
     rows = list(hist)
     stride = max(1, len(rows) // HIST_POINTS)
@@ -551,7 +553,7 @@ def _thin(hist):
     return sent
 
 
-def _log_number(name):
+def _log_number(name: str) -> int:
     """Log7.csv -> 7, so lists sort numerically. Anything else sorts first."""
     m = re.match(r'Log(\d+)\.csv$', name)
     return int(m.group(1)) if m else 0
@@ -560,7 +562,7 @@ def _log_number(name):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         asset = webui.static_file(self.path)
         if asset is not None:
             self.send_response(200)
@@ -604,7 +606,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         if self.path == '/cmd':
             set_cmd(self._body())
         elif self.path == '/params':
@@ -632,10 +634,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(b'ok', 'text/plain')
 
-    def _body(self):
+    def _body(self) -> Any:
         return json.loads(self.rfile.read(int(self.headers['Content-Length'])))
 
-    def _send(self, body, ctype, cache=None):
+    def _send(self, body: bytes, ctype: str, cache: str | None = None) -> None:
         self.send_response(200)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
@@ -644,18 +646,18 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, fmt, *args):
+    def log_message(self, fmt: str, *args: Any) -> None:
         pass
 
 
-def _spin(node):
+def _spin(node: Node) -> None:
     try:
         rclpy.spin(node)
     except ExternalShutdownException:
         pass
 
 
-def main():
+def main() -> None:
     load_params()
     rclpy.init()
     node = TeleopNode()
@@ -668,7 +670,7 @@ def main():
     # signal until systemd's TimeoutStopSec expires and SIGKILLs it. Take the
     # signals back. shutdown() has to run off the serving thread or it
     # deadlocks waiting for the loop it is called from.
-    def stop(*_):
+    def stop(*_: Any) -> None:
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, stop)

@@ -100,27 +100,27 @@ def _overview(line):
 
 CAMERA_READERS = (
     End(LIB, 'library/real/camera_real.py:96 (depth 1, on the first read)', BE),
-    _dash('camlabel', 'camlabel', 81),
-    _dash('linefollow', 'linefollow', 255),
+    _dash('camlabel', 'camlabel', 82),
+    _dash('linefollow', 'linefollow', 258),
     _dash('pursuit', 'pursuit', 123),
     _dash('smartfollow', 'smartfollow', 256),
-    _dash('webteleop', 'teleop', 313),
+    _dash('webteleop', 'teleop', 315),
     End('inference_node', 'neoracer_ros2_driver/inference_node.py:264', BE),
     _overview(60),
 )
 ODOM_READERS = (
     _dash('eps', 'eps', 400),
-    _dash('linefollow', 'linefollow', 256),
+    _dash('linefollow', 'linefollow', 259),
     _dash('smartfollow', 'smartfollow', 255),
-    _dash('webteleop', 'teleop', 322),
-    _dash('wallfollow', 'wallfollow', 173),
+    _dash('webteleop', 'teleop', 324),
+    _dash('wallfollow', 'wallfollow', 174),
 )
 SCAN_READERS = (
     End(LIB, 'library/real/lidar_real.py:40 (qos_profile_sensor_data)', BE),
     _dash('eps', 'eps', 399),
     _dash('smartfollow', 'smartfollow', 254),
-    _dash('webteleop', 'teleop', 321),
-    _dash('wallfollow', 'wallfollow', 172),
+    _dash('webteleop', 'teleop', 323),
+    _dash('wallfollow', 'wallfollow', 173),
     _overview(61),
     End('autonomy_node', f'{AUTONOMY_NODE}:188 (raw)', BE),
     End('slam_toolbox', 'launch/autonomy.launch.py (sensor data QoS)', BE),
@@ -131,11 +131,11 @@ DRIVE_WRITERS = (End(LIB, 'library/real/drive_real.py:27 (depth 1)', REL),) + tu
     _dash(name, script, line, 'depth 1', REL)
     for name, script, line in (
         ('eps', 'eps', 398),
-        ('linefollow', 'linefollow', 254),
+        ('linefollow', 'linefollow', 257),
         ('pursuit', 'pursuit', 122),
         ('smartfollow', 'smartfollow', 253),
-        ('webteleop', 'teleop', 312),
-        ('wallfollow', 'wallfollow', 171),
+        ('webteleop', 'teleop', 314),
+        ('wallfollow', 'wallfollow', 172),
     )
 )
 CONTROLLER = 'neoracer_ros2_driver/controller.py'
@@ -213,7 +213,7 @@ TABLE = (
         subscribers=(
             End(LIB, PHYSICS, BE),
             _overview(62),
-            _dash('webteleop', 'teleop', 324, 'qos_profile_sensor_data, raw'),
+            _dash('webteleop', 'teleop', 326, 'qos_profile_sensor_data, raw'),
         ),
         evidence=((CONTROLLER, "create_publisher(Imu, '/imu/fused', 10)"),),
     ),
@@ -223,7 +223,7 @@ TABLE = (
         publishers=(End('controller_node', f'{CONTROLLER}:234', BE),),
         subscribers=(
             End(LIB, PHYSICS, BE),
-            _dash('webteleop', 'teleop', 324, 'qos_profile_sensor_data, raw'),
+            _dash('webteleop', 'teleop', 326, 'qos_profile_sensor_data, raw'),
         ),
         evidence=(
             (CONTROLLER, "create_publisher(MagneticField, '/mag', qos_profile_sensor_data)"),
@@ -245,7 +245,7 @@ TABLE = (
         publishers=(End('controller_node', f'{CONTROLLER}:211', REL),),
         subscribers=(
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
-            _dash('webteleop', 'teleop', 328, 'depth 10', REL),
+            _dash('webteleop', 'teleop', 330, 'depth 10', REL),
         ),
         evidence=((CONTROLLER, "create_publisher(BatteryState, '/battery/state', 10)"),),
         note='added by F07; the library subscribes RELIABLE, so /battery/state must stay RELIABLE',
@@ -280,7 +280,7 @@ TABLE = (
             End(LIB, 'library/real/vision_real.py:39 (depth 10)', BE),
             _dash('pursuit', 'pursuit', 124, 'depth 10', REL),
             _dash('smartfollow', 'smartfollow', 257, 'depth 10', REL),
-            _dash('webteleop', 'teleop', 318, 'qos_profile_sensor_data'),
+            _dash('webteleop', 'teleop', 320, 'qos_profile_sensor_data'),
         ),
         evidence=(
             (
@@ -420,7 +420,7 @@ TABLE = (
         'std_msgs/msg/String',
         publishers=(
             End(LIB, 'library/real/display_real.py:53 (depth 1)', REL),
-            _dash('webteleop', 'teleop', 329, 'depth 1', REL),
+            _dash('webteleop', 'teleop', 331, 'depth 1', REL),
         ),
         subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:62', REL),),
         evidence=(
@@ -456,7 +456,7 @@ TABLE = (
         subscribers=(
             *ODOM_READERS,
             # The firmware pose beside the integrated estimate, on either source.
-            End('calibrate_odom (F37)', 'scripts/calibration/calibrate_odom.py:507', BE),
+            End('calibrate_odom (F37)', 'scripts/calibration/calibrate_odom.py:503', BE),
         ),
         evidence=((CONTROLLER, "create_publisher(Odometry, '/odom', 10)"),),
     ),
@@ -554,7 +554,7 @@ TABLE = (
         subscribers=(
             End(
                 'calibrate_odom (F37)',
-                'scripts/calibration/calibrate_odom.py:478',
+                'scripts/calibration/calibrate_odom.py:477',
                 BE,
             ),
         ),
