@@ -543,7 +543,15 @@ The systemd service is the normal way to run the car: headless, started on every
 
 Configuration lives in `config/`, loaded by each node's launch file: `controller.yaml` (serial port, m/s mapping, FlySky channel map), `throttle.yaml` (speed and steering caps, the lower caps used while mapping, and `speed_cap`, a clip on the speed of every source), `gamepad.yaml` and `mux.yaml` (axis indices, arming buttons), `autonomy.yaml` (the localized limits and the scan fit for `autonomy_node`), `slam_mapping.yaml`, `slam_localization.yaml` and `amcl.yaml` (the autonomy launch), `foxglove.yaml` (the Foxglove bridge, with `foxglove:=true`), `camera.yaml`, `led_matrix.yaml`, `inference.yaml` (weights, thresholds, inference rate).
 
-A car's own values go in the car profile, `~/.config/racecar/params/<name>.yaml`, which each launch file loads after the shipped file, so the profile's keys win and a driver update keeps them. `speed_cap: 0.167` in `params/throttle.yaml` holds the car to about 1.0 m/s for every command from the Jetson, the student library included, after `racecar service restart teleop`. Remove the key and restart teleop to lift it. Manual driving with the mode switch up goes from the receiver to the ESP32 and is not capped.
+A car's own values go in the car profile, `~/.config/racecar/params/<name>.yaml`, which each launch file loads after the shipped file, so the profile's keys win and a driver update keeps them. The file has the shape of the shipped one: the node name, `ros__parameters`, then only the keys this car changes, written as floats. This `params/throttle.yaml` holds the car to about 1.0 m/s for every command from the Jetson, the student library included, after `racecar service restart teleop`:
+
+```yaml
+throttle_node:
+  ros__parameters:
+    speed_cap: 0.167
+```
+
+Remove the key and restart teleop to lift it. Manual driving with the mode switch up goes from the receiver to the ESP32 and is not capped.
 
 ## Troubleshooting
 
