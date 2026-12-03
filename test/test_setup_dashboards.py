@@ -291,6 +291,23 @@ class TestTreeAndLint:
         assert "'scripts/dashboards'," not in pyproject
         assert "'scripts/dashboards/*_dashboard'" in pyproject
 
+    def test_the_linters_exclude_only_the_old_checkouts(self):
+        # Upstream's test_linters_exclude_only_the_retired_dashboards, for a
+        # tree that lints all seven shipped dashboards: each old checkout
+        # (<stem>_dashboard) is named in the two ament tests and matched by
+        # pattern in black, ruff and mypy, and no shipped folder is excluded.
+        flake8 = (ROOT / 'test' / 'test_flake8.py').read_text()
+        pep257 = (ROOT / 'test' / 'test_pep257.py').read_text()
+        toml = (ROOT / 'pyproject.toml').read_text().splitlines()
+        pyproject = '\n'.join(ln for ln in toml if not ln.startswith('#'))
+        for old in STEMS.values():
+            assert f"'{old}'" in flake8, old
+            assert f"'{old}'" in pep257, old
+        for pattern in ('_dashboard', '.migrated'):
+            assert pyproject.count(pattern) == 3, pattern  # black, ruff, mypy
+        for shipped in TABLE:
+            assert f'dashboards/{shipped}' not in flake8 + pep257 + pyproject, shipped
+
     def test_no_dashboard_page_names_a_licensed_font_or_upstream(self):
         # Only the seven tracked folders. A car that has not run the install yet
         # still holds its old checkouts, and their pages name the licensed fonts.
