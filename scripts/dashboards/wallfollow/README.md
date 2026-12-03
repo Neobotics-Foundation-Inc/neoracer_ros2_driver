@@ -63,7 +63,7 @@ wallfollow.yaml. Save rewrites the numbers in place, so the comments in the file
 | speed_kp, speed_kd | the speed correction toward the road-shaped target. 0 leaves speed constant |
 | window | averaging window per ray, degrees; smooths a noisy scan |
 | max_mps | the speed the slider's 1.0 stands for in the speed correction |
-| lookahead | metres. Distances are capped here in both modes, so an open side reads as `lookahead` rather than as 12 m of empty room |
+| lookahead | meters. Distances are capped here in both modes, so an open side reads as `lookahead` rather than as 12 m of empty room |
 | look_angle | static mode: the side windows sit this many degrees off the nose. 90 is straight sideways |
 | width, side_weight | dynamic mode: how far either side of the nose to search, and a bias toward one side |
 
