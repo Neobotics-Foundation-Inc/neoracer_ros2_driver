@@ -362,7 +362,7 @@ class LineFollowNode(Node):
                 view, (0, int(top * sx)), (view.shape[1] - 1, int(bottom * sx) - 1), GOLD, 1
             )
         cv2.line(color, (color.shape[1] // 2, 0), (color.shape[1] // 2, color.shape[0]), GRAY, 1)
-        if contour is not None:
+        if contour is not None and cx is not None and cy is not None:
             cv2.drawContours(color, [(contour * sx).astype(np.int32)], -1, RED, 2)
             cv2.circle(color, (int(cx * sx), int(cy * sx)), 5, RED, -1)
             cv2.line(
