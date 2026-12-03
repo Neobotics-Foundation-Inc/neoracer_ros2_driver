@@ -302,7 +302,10 @@ TABLE = (
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:147', REL),
             End('controller_node', f'{CONTROLLER}:246 (the ESP32 link report, 1 Hz)', REL),
         ),
-        subscribers=(End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),),
+        subscribers=(
+            End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
+            End('racecar status', 'scripts/diagnose.py:884 (best effort)', BE),
+        ),
         evidence=(
             (
                 'neoracer_ros2_driver/inference_node.py',
@@ -310,7 +313,10 @@ TABLE = (
             ),
             (CONTROLLER, "create_publisher(DiagnosticArray, '/diagnostics', 10)"),
         ),
-        note='the controller publishes its ESP32 link report once a second (0.9.1 F03)',
+        note=(
+            'the controller publishes its ESP32 link report once a second (0.9.1 F03); '
+            'racecar status reads the 200 Hz board rates from it'
+        ),
     ),
     Row(
         '/autonomy/status',
@@ -525,7 +531,7 @@ TABLE = (
         '/battery/voltage',
         'std_msgs/msg/Float32',
         publishers=(End('controller_node', f'{CONTROLLER}:230', BE),),
-        subscribers=(End('racecar status', 'scripts/diagnose.py:115 (best effort)', BE),),
+        subscribers=(End('racecar status', 'scripts/diagnose.py:119 (best effort)', BE),),
         evidence=(
             (CONTROLLER, "create_publisher(Float32, '/battery/voltage', qos_profile_sensor_data)"),
         ),

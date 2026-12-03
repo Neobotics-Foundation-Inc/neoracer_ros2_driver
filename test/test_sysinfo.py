@@ -267,31 +267,58 @@ class TestDiagnosticRates:
             ]
         )
 
-    def test_extracts_the_actual_frequency(self):
+    def test_extracts_the_actual_frequency_for_every_topic_the_report_stands_for(self):
         msg = self._msg(
             (
-                'camera: color',
-                [('Target frequency (Hz)', '60.0'), ('Actual frequency (Hz)', '59.4')],
+                'controller: esp32 link',
+                [('Actual frequency (Hz)', '199.4'), ('frames', '1200')],
             ),
-            ('camera: Temperatures', [('Asic Temperature', '54')]),
+            ('inference: yolo', [('Latency (ms)', '21')]),
         )
         out = {}
         sysinfo.read_diagnostic_rates(msg, out)
-        assert out == {'/camera/color': pytest.approx(59.4)}
+        assert out == {
+            '/imu/fused': pytest.approx(199.4),
+            '/odom': pytest.approx(199.4),
+            '/encoder/speed': pytest.approx(199.4),
+        }
 
     def test_ignores_an_unparsable_rate(self):
         out = {}
         sysinfo.read_diagnostic_rates(
-            self._msg(('camera: depth', [('Actual frequency (Hz)', 'n/a')])), out
+            self._msg(('controller: esp32 link', [('Actual frequency (Hz)', 'n/a')])), out
         )
         assert out == {}
 
-    def test_names_cover_the_three_realsense_streams(self):
-        assert set(sysinfo.REALSENSE_DIAGNOSTIC_NAMES.values()) == {
-            '/camera/color',
-            '/camera/depth',
-            '/imu/realsense',
+    def test_names_cover_the_board_topics_the_link_report_stands_for(self):
+        # One entry: the controller's link report. The RealSense entries
+        # upstream keeps have no publisher on the NeoRacer.
+        assert set(sysinfo.DIAGNOSTIC_RATE_NAMES) == {sysinfo.LINK_STATUS_NAME}
+        assert sysinfo.DIAGNOSTIC_RATE_TOPICS == {'/imu/fused', '/odom', '/encoder/speed'}
+
+    def test_link_status_name_is_the_controllers(self):
+        from neoracer_ros2_driver import controller_link
+
+        assert sysinfo.LINK_STATUS_NAME == controller_link.STATUS_NAME
+        assert sysinfo.DIAGNOSTIC_RATE_KEY == controller_link.RATE_KEY
+
+    def test_link_status(self):
+        status = SimpleNamespace(
+            name='controller: esp32 link',
+            level=b'\x01',
+            values=[
+                SimpleNamespace(key='Actual frequency (Hz)', value='199.0'),
+                SimpleNamespace(key='parse_failures', value='3'),
+                SimpleNamespace(key='hardware', value='ttyACM0'),
+            ],
+        )
+        msg = SimpleNamespace(status=[SimpleNamespace(name='inference: yolo', values=[]), status])
+        assert sysinfo.read_link_status(msg) == {
+            'rate_hz': 199.0,
+            'parse_failures': 3.0,
+            'level': 1.0,
         }
+        assert sysinfo.read_link_status(SimpleNamespace(status=[])) is None
 
 
 class TestMemory:

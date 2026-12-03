@@ -86,10 +86,11 @@ class TestTopicSpecs:
         spec = next(s for s in diag.SENSOR_TOPICS if s.topic == '/edgetpu/inference')
         assert spec.nominal == cap
 
-    def test_no_stream_is_diagnostic_sourced(self, diag):
-        # The USB camera node reports no rates on /diagnostics, so every
-        # stream is counted.
-        assert diag.DIAGNOSTIC_SOURCED == set()
+    def test_reported_rates_come_from_diagnostics(self, diag):
+        # The controller reports the state frame rate itself, so the three
+        # 200 Hz board topics are not counted. The USB camera node reports
+        # no rate, so the camera is.
+        assert diag.DIAGNOSTIC_SOURCED == {'/imu/fused', '/odom', '/encoder/speed'}
 
     def test_every_nominal_sits_well_above_the_stall_line(self, diag):
         # A nominal near STALL_HZ would turn an ordinary dip into a FAIL. The
@@ -189,8 +190,10 @@ class TestRateChecks:
             assert ';' not in detail and detail.endswith(' Hz'), spec.topic
 
     def test_sample_is_carried_in_the_data_column(self, diag):
+        # /encoder/speed takes its rate from the link report (DIAGNOSTIC_SOURCED).
         spec = diag.TopicSpec('/encoder/speed', 'Encoder', 100.0)
         ros = self._ros(diag, {'/encoder/speed': 200})
+        ros.reported = {'/encoder/speed': 100.0}
         ros.values = {'/encoder/speed': SimpleNamespace(data=1.5)}
         check = diag.rate_checks('sensors', [spec], ros)[0]
         assert (check.status, check.data) == (diag.OK, '+1.50 m/s')
@@ -203,7 +206,9 @@ class TestRateChecks:
 
     def test_missing_sample_does_not_change_the_status(self, diag):
         spec = diag.TopicSpec('/encoder/speed', 'Encoder', 100.0)
-        check = diag.rate_checks('sensors', [spec], self._ros(diag, {'/encoder/speed': 200}))[0]
+        ros = self._ros(diag, {'/encoder/speed': 200})
+        ros.reported = {'/encoder/speed': 100.0}
+        check = diag.rate_checks('sensors', [spec], ros)[0]
         assert (check.status, check.data) == (diag.OK, 'no sample captured')
 
     def test_stopped_stack_fails_every_row(self, diag):
@@ -270,6 +275,9 @@ class TestSampleWindow:
         # Shorter windows measure the ESP32 stream too noisily to judge and
         # hold too few battery frames.
         assert diag.DEFAULT_WINDOW >= 5.0
+
+    def test_diagnostic_names_cover_every_diagnostic_sourced_topic(self, diag):
+        assert set().union(*diag.DIAGNOSTIC_RATE_NAMES.values()) == diag.DIAGNOSTIC_SOURCED
 
 
 def _vec(x, y, z):
@@ -1075,3 +1083,51 @@ class TestTurnedOff:
         running = diag.features.running(tmp_path)
         row = diag.Check('sensors', 'YOLO inference', diag.FAIL, 'not published')
         assert diag.note_turned_off([row], running)[0].status == diag.SKIP
+
+
+class TestLinkCheck:
+    def _ros(self, diag, reports):
+        return diag.RosResult(available=True, link=reports)
+
+    def _report(self, **kw):
+        base = {'rate_hz': 200.0, 'gap_ms': 5.0, 'parse_failures': 0, 'unknown_lines': 0}
+        return {**base, 'reconnects': 0, **kw}
+
+    def test_clean_link(self, diag):
+        c = diag.link_check(self._ros(diag, [self._report(), self._report()]))
+        assert c.status == 'OK' and c.detail.startswith('200 Hz, longest gap 5 ms')
+        assert c.group == 'sensors' and c.name == 'esp32 link'
+
+    def test_old_losses_only_listed(self, diag):
+        old = self._report(parse_failures=4, unknown_lines=1)
+        c = diag.link_check(self._ros(diag, [old, old]))
+        assert c.status == 'OK' and '4 parse failures, 1 unknown lines' in c.detail
+
+    def test_new_parse_failure_warns(self, diag):
+        reports = [self._report(), self._report(parse_failures=2)]
+        assert diag.link_check(self._ros(diag, reports)).status == 'WARN'
+
+    def test_gap_over_the_stall_mark_warns(self, diag):
+        reports = [self._report(), self._report(gap_ms=60.0)]
+        c = diag.link_check(self._ros(diag, reports))
+        assert c.status == 'WARN' and 'longest gap 60 ms' in c.detail
+
+    def test_reconnect_in_the_window_fails(self, diag):
+        reports = [self._report(), self._report(reconnects=1)]
+        assert diag.link_check(self._ros(diag, reports)).status == 'FAIL'
+
+    def test_a_stalled_link_fails(self, diag):
+        reports = [self._report(rate_hz=0.0, gap_ms=0.0)]
+        assert diag.link_check(self._ros(diag, reports)).status == 'FAIL'
+
+    def test_no_report_fails(self, diag):
+        c = diag.link_check(self._ros(diag, []))
+        assert c.status == 'FAIL' and 'controller' in c.detail
+
+    def test_no_graph_skips(self, diag):
+        assert diag.link_check(diag.RosResult()).status == 'SKIP'
+
+    def test_the_row_is_in_the_sensors_section(self, diag):
+        source = SCRIPT.read_text()
+        assert "if 'sensors' in requested:" in source
+        assert 'checks.append(link_check(ros))' in source

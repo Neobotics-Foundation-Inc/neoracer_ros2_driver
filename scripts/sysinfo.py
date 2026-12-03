@@ -46,12 +46,17 @@ DEVFREQ_DIR = Path('/sys/class/devfreq')
 # The GPU's devfreq entry is named after its bus address, 17000000.gpu on the Orin.
 GPU_DEVFREQ_SUFFIX = '.gpu'
 
-# RealSense publishes its per-stream rates on /diagnostics under these names.
-REALSENSE_DIAGNOSTIC_NAMES = {
-    'camera: color': '/camera/color',
-    'camera: depth': '/camera/depth',
-    'camera: gyro': '/imu/realsense',
+# Rates published on /diagnostics, by status name, and the topics each one
+# stands for. The controller's ESP32 link report carries the state frame
+# rate, which is the rate of the three 200 Hz board topics
+# (neoracer_ros2_driver/controller_link.py). Upstream also lists the
+# RealSense driver's per-stream rates here; the NeoRacer's camera node
+# reports none.
+LINK_STATUS_NAME = 'controller: esp32 link'
+DIAGNOSTIC_RATE_NAMES: dict[str, tuple[str, ...]] = {
+    LINK_STATUS_NAME: ('/imu/fused', '/odom', '/encoder/speed'),
 }
+DIAGNOSTIC_RATE_TOPICS = frozenset(t for topics in DIAGNOSTIC_RATE_NAMES.values() for t in topics)
 DIAGNOSTIC_RATE_KEY = 'Actual frequency (Hz)'
 
 # Written by watchdog.py into the session log directory on every poll.
@@ -107,19 +112,45 @@ def first_line(cmd: list[str], timeout: float = 3.0) -> str:
 
 
 def read_diagnostic_rates(msg: Any, into: dict[str, float]) -> None:
-    """Copy the RealSense per-stream rates from one DiagnosticArray into `into`."""
+    """Copy the reported rates from one DiagnosticArray into `into`, by topic."""
     for status in msg.status:
-        topic = REALSENSE_DIAGNOSTIC_NAMES.get(status.name.lower())
-        if topic is None:
+        topics = DIAGNOSTIC_RATE_NAMES.get(status.name.lower())
+        if topics is None:
             continue
         for value in status.values:
             if value.key != DIAGNOSTIC_RATE_KEY:
                 continue
             try:
-                into[topic] = float(value.value)
+                rate = float(value.value)
             except (TypeError, ValueError):
-                pass
+                break
+            for topic in topics:
+                into[topic] = rate
             break
+
+
+def read_link_status(msg: Any) -> dict[str, float] | None:
+    """
+    Return the controller's ESP32 link report from one DiagnosticArray, or None.
+
+    Keys: rate_hz, gap_ms (both the last second), longest_gap_ms, and the
+    counters since the controller started (frames, parse_failures,
+    unknown_lines, reconnects); level is 0 OK, 1 WARN, 2 ERROR.
+    """
+    for status in msg.status:
+        if status.name != LINK_STATUS_NAME:
+            continue
+        out: dict[str, float] = {}
+        for value in status.values:
+            try:
+                key = 'rate_hz' if value.key == DIAGNOSTIC_RATE_KEY else value.key
+                out[key] = float(value.value)
+            except (TypeError, ValueError):
+                continue
+        level = status.level
+        out['level'] = float(level[0] if isinstance(level, (bytes, bytearray)) else level)
+        return out
+    return None
 
 
 def read_rtc_voltage() -> float | None:
