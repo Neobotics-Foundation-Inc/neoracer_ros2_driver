@@ -151,9 +151,9 @@ class ControllerNode(Node):
         self.port_name = self.declare_parameter('port_name', '/dev/osrbot_base').value
         self.baud_rate = self.declare_parameter('baud_rate', 115200).value
         # After a read error the reader closes the port, waits this long and
-        # opens it again. Under the watchdog's 2.0 s freshness window for
-        # /imu/fused (scripts/watchdog.py), so the port is back before the
-        # watchdog restarts the whole node; upstream waits 2.0 s.
+        # opens it again. The wait is under the watchdog's 2.0 s freshness
+        # window for /imu/fused (scripts/watchdog.py), so the port is back
+        # before the watchdog restarts the whole node. Upstream waits 2.0 s.
         self._reconnect_period = declare_float_param(self, 'reconnect_period_sec', 1.0)
 
         # Drive command mapping (normalized /motor -> firmware m/s + degrees).
