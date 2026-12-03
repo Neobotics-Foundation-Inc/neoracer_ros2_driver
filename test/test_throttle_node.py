@@ -200,6 +200,19 @@ class TestThrottleNodeCallbacks:
         self._status(node, map='room')
         assert self._drive(node, 1.0, 0.0) == pytest.approx((1.0, 0.0))
 
+    def test_speed_cap_clips_both_directions_and_the_lowest_cap_wins(self):
+        node = self._node(speed_cap=0.167)
+        assert self._drive(node, 1.0, 1.0) == pytest.approx((0.167, 0.625))
+        assert self._drive(node, -1.0, 0.0) == pytest.approx((-0.167, 0.0))
+        assert self._drive(node, 0.1, 0.0) == pytest.approx((0.1, 0.0))
+        self._status(node, mode='mapping')
+        assert self._drive(node, 1.0, 0.0) == pytest.approx((0.083, 0.0))
+        self._status(node, mode='off')
+        assert self._drive(node, 1.0, 0.0) == pytest.approx((0.167, 0.0))
+        node = self._node(speed_cap=0.05)
+        self._status(node, mode='mapping')
+        assert self._drive(node, 1.0, 0.0) == pytest.approx((0.05, 0.0))
+
     def test_the_caps_line_is_logged_once_per_change(self):
         node = self._node()
         for mode in ('mapping', 'mapping', 'localization', 'off'):
