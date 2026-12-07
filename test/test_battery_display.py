@@ -46,3 +46,19 @@ class TestDotMatrix:
         assert set(bd.WORDS) == set(bg.LEVELS) - {'ok'}
         for level in bg.LEVELS:
             assert (bd.dot_word(level, 0.0) is None) == (level == 'ok')
+
+
+class TestGuard:
+    def test_the_guard_sends_the_word_every_half_second(self):
+        # Two sends per word, so one lost message costs one word. Upstream's
+        # 20 frames a second would restart the panel's scroll twenty times a word.
+        assert bg.DISPLAY_SEC == 0.5
+        assert bg.DISPLAY_SEC <= bd.WORD_SEC / 2
+        assert bg.battery_display is bd
+
+    def test_the_words_go_to_the_matrix_and_no_led_strip(self):
+        text = bg.Path(bg.__file__).read_text()
+        assert "create_publisher(String, '/dotmatrix/alert', 1)" in text
+        assert 'battery_display.dot_word(level, now)' in text
+        assert '/led/alert' not in text
+        assert 'UInt8MultiArray' not in text

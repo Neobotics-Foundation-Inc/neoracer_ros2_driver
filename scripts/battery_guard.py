@@ -14,10 +14,11 @@ config/battery.yaml, sets the level:
   (the stronger level).
 
 The guard only warns: a level is a name on /battery/estimate, a red line on
-the terminals and in the tmux status bar, and an event in the log. Nothing
-counts down, nothing stops and nothing powers off; the board itself stops
-the motor below 10.8 V. A level rises as soon as the median reaches it and
-falls back once the median has stayed above it for HOLD_SEC. Stale or
+the terminals and in the tmux status bar, a word on the dot matrix
+(battery_display.py, over /dotmatrix/alert) and an event in the log.
+Nothing counts down, nothing stops and nothing powers off; the board itself
+stops the motor below 10.8 V. A level rises as soon as the median reaches it
+and falls back once the median has stayed above it for HOLD_SEC. Stale or
 implausible readings never warn. Every reading is appended to a CSV under
 <data root>/health/battery/, flushed per line so a power cut loses at most
 one. Runs as neoracer-battery-guard.service, independent of teleop.
@@ -50,6 +51,7 @@ from typing import Any, IO
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from battery_alert import Announcer  # noqa: E402
+import battery_display  # noqa: E402
 from neoracer_ros2_driver import car_profile, data_root  # noqa: E402
 from neoracer_ros2_driver.battery import (  # noqa: E402
     BatteryConfig,
@@ -61,6 +63,10 @@ from neoracer_ros2_driver.battery import (  # noqa: E402
 )
 
 TICK_SEC = 1.0
+# The dot matrix word goes out this often while a level holds. led_matrix_node
+# writes it only when it changes and drops it 2 s after the last send, so one
+# lost message costs one word.
+DISPLAY_SEC = 0.5
 # A level falls back once the median has stayed above it this long.
 HOLD_SEC = 60.0
 # The median voltage over this window sets the level (upstream's
@@ -275,6 +281,7 @@ def main(argv: list[str] | None = None) -> int:
     from rclpy.qos import QoSDurabilityPolicy, QoSProfile, QoSReliabilityPolicy
     from diagnostic_msgs.msg import DiagnosticStatus, KeyValue
     from sensor_msgs.msg import BatteryState
+    from std_msgs.msg import String
 
     cfg = load_config(args.warn_cell_volts, args.floor_cell_volts)
     guard = Guard(cfg)
@@ -330,7 +337,17 @@ def main(argv: list[str] | None = None) -> int:
             )
             self._pub = self.create_publisher(DiagnosticStatus, '/battery/estimate', latched)
             self.create_subscription(BatteryState, '/battery/state', self._on_state, 10)
+            self._pub_dot = self.create_publisher(String, '/dotmatrix/alert', 1)
             self.create_timer(TICK_SEC, self._tick)
+            self.create_timer(DISPLAY_SEC, self._display)
+
+        def _display(self) -> None:
+            now = time.time()
+            with lock:
+                level = guard.level
+            word = battery_display.dot_word(level, now)
+            if word is not None:
+                self._pub_dot.publish(String(data=word))
 
         def _on_state(self, msg: BatteryState) -> None:
             with lock:

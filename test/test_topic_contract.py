@@ -449,6 +449,28 @@ TABLE = (
         ),
     ),
     Row(
+        '/dotmatrix/alert',
+        'std_msgs/msg/String',
+        publishers=(End('battery_guard', 'scripts/battery_guard.py:334', REL),),
+        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:87', REL),),
+        evidence=(
+            ('scripts/battery_guard.py', "create_publisher(String, '/dotmatrix/alert', 1)"),
+            (
+                'neoracer_ros2_driver/led_matrix_node.py',
+                'create_subscription(String, self.alert_topic, self._on_alert, 10)',
+            ),
+            (
+                'neoracer_ros2_driver/led_matrix_node.py',
+                "declare_parameter('alert_topic', '/dotmatrix/alert')",
+            ),
+            ('config/led_matrix.yaml', 'alert_topic: "/dotmatrix/alert"'),
+        ),
+        note=(
+            "added by F06: the battery guard's words, written ahead of /dotmatrix/text while "
+            'under alert_timeout_sec old'
+        ),
+    ),
+    Row(
         '/dotmatrix/pixels',
         'std_msgs/msg/UInt8MultiArray',
         absent=(
@@ -460,6 +482,14 @@ TABLE = (
         '/led/pixels',
         'std_msgs/msg/UInt8MultiArray',
         absent='no addressable LED strip; the library raises NotImplementedError for it',
+    ),
+    Row(
+        '/led/alert',
+        'std_msgs/msg/UInt8MultiArray',
+        absent=(
+            "no addressable LED strip; upstream's battery guard flashes it from here, and the "
+            "NeoRacer's guard sends the dot matrix words only"
+        ),
     ),
     # -- read by the dashboards --
     Row(
