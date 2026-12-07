@@ -381,15 +381,15 @@ The guard reads `/battery/state` (one reading about every 2 s) and compares the 
 
 | Level | When | What happens |
 |---|---|---|
-| `warn` | the median at or under `warn_cell_volts` per cell: the voltage the 8080 page's battery card calls low | A red line on every terminal of the racecar user (SSH, local consoles) and in the tmux status bar: "Low battery: Charge or swap the battery." |
-| `floor` | the median at or under `floor_cell_volts` per cell, upstream's floor, between the first level and the board's stop | The level on `/battery/estimate` reads `floor`. |
+| `warn` | the median at or under `warn_cell_volts` per cell (3.7 V, 11.1 V for the 3S pack): the voltage the 8080 page's battery card calls low | A red line on every terminal of the racecar user (SSH, local consoles) and in the tmux status bar: "Low battery: Charge or swap the battery." |
+| `floor` | the median at or under `floor_cell_volts` per cell (3.65 V, 10.95 V), upstream's floor, between the first level and the board's stop | A red line on the same terminals and in the tmux status bar: "Low battery: charge now." The level on `/battery/estimate` reads `floor`. |
 
 A level is set as soon as the median reaches it, from at least 12 readings in the 30 s window, and it clears once the median has stayed above it for 60 s. Readings older than 5 s or outside 3.0 to 4.3 V per cell never warn, so a car running from USB power alone, where the board reads about 1 V, stays quiet.
 
 - Status: `/battery/estimate` (`diagnostic_msgs/DiagnosticStatus`, latched, 1 Hz) carries `level`, `valid`, `volts` and `cells`; `soc`, `power_w` and `minutes_left` are empty, because the board reports no current. `journalctl -u neoracer-battery-guard -f` shows each level change.
-- Log: `<data root>/health/battery/<start>_guard.csv`, one line per reading, saved line by line.
+- Log: `<data root>/health/battery/<start>_guard.csv`, one line per reading, saved line by line. A bench run with one of the flags below writes `<start>_guard_bench.csv` instead, so a forced level never reads as a real event later.
 - Settings: `config/battery.yaml`; the car profile's `params/battery.yaml` overrides it, as [Launch](#launch) describes.
-- Bench check without draining the battery: stop the service with `sudo systemctl stop neoracer-battery-guard.service`, then from the driver folder run `python3 scripts/battery_guard.py --warn-cell-volts 4.3` for the first level or `python3 scripts/battery_guard.py --floor-cell-volts 4.3` for the stronger one. Each flag raises its level above the pack voltage for that run only, so the level shows after about 25 s, with the red line on the terminals for the first level. Ctrl+C ends the run; then start the service again.
+- Bench check without draining the battery: stop the service with `racecar service stop battery-guard`, then from the driver folder run `python3 scripts/battery_guard.py --warn-cell-volts 4.3` for the first level or `python3 scripts/battery_guard.py --floor-cell-volts 4.3` for the stronger one. Each flag raises its level above the pack voltage for that run only, so the level shows after about 25 s, with the level's red line on the terminals. Ctrl+C ends the run; then start the service again with `racecar service start battery-guard`.
 
 ## Jupyter notebooks and the student library
 
@@ -598,7 +598,7 @@ The battery guard's settings work the same way: `params/battery.yaml` in the car
 
 **`/imu/fused`, `/odom` or `/encoder/speed` is silent for a moment after a program starts.** The controller publishes these three topics only while they have a subscriber, and reads the subscriber counts once a second (`LISTENER_REFRESH_SEC` in `neoracer_ros2_driver/controller.py`), so a new subscriber gets its first message within about 2 s (discovery plus that second) and the full rate from then on. The student library's `rc.physics` reads zeros until then, and the System Health page's IMU and encoder panels fill about 2 s after the page opens. Every other topic is never gated, so `racecar status` counts them over its whole window.
 
-**A red "Low battery" line on the terminal.** The battery guard's first level: the pack's 30 s median voltage is at or under `warn_cell_volts` per cell (`config/battery.yaml`). The line is written once per level change, and the tmux status bar shows it for 15 s. Charge or swap the battery. The car keeps running; the board stops the motor by itself once the pack reads below 10.8 V for 3 s. `ros2 topic echo /battery/estimate` shows the level and the voltage. See [Battery guard](#battery-guard).
+**A red "Low battery" line on the terminal.** The battery guard's first level: the pack's 30 s median voltage is at or under `warn_cell_volts` per cell (`config/battery.yaml`). The line is written when the first level is entered, and the tmux status bar shows it for 15 s. Charge or swap the battery. The car keeps running; the board stops the motor by itself once the pack reads below 10.8 V for 3 s. `ros2 topic echo /battery/estimate` shows the level and the voltage. See [Battery guard](#battery-guard).
 
 **JetPack dpkg errors.** Reset the dpkg info directory:
 
