@@ -424,7 +424,8 @@ class TestSession:
         assert md.main([]) == 1
         err = capsys.readouterr().err
         assert 'cannot run: +0.62 m/s needs /motor 0.103, above speed_cap 0.1' in err
-        assert 'raise speed_cap in' in err and err.rstrip().endswith('params/throttle.yaml.')
+        assert 'raise speed_cap in' in err
+        assert err.rstrip().endswith('params/throttle.yaml and restart teleop.')
 
 
 class TestLimits:

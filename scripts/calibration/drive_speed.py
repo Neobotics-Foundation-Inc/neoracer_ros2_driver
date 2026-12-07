@@ -95,13 +95,14 @@ def speed_command(mps: float, limits: DriveLimits) -> float:
         raise ValueError(
             f'this car cannot drive {mps:+g} m/s: speed_cap is {cap:g}, not a number above 0'
         )
-    # The cap acts on /motor, after the scale: the speed over max_speed_mps.
+    # The cap acts on /motor, after the scale: the speed over max_speed_mps. The
+    # running node keeps the cap it loaded, so a changed file needs a restart.
     motor = abs(mps / limits.max_speed_mps)
     if motor > cap:
         raise ValueError(
-            f'{mps:+g} m/s needs /motor {motor:.3f}, above speed_cap {cap:g}, which holds '
-            f'the speed target to {cap * limits.max_speed_mps:.2f} m/s; raise speed_cap '
-            f'in {car_profile.param_path("throttle")}'
+            f'{mps:+g} m/s needs /motor {motor:.3g}, above speed_cap {cap:g}, which holds '
+            f'the speed target to {cap * limits.max_speed_mps:.3g} m/s; raise speed_cap '
+            f'in {car_profile.param_path("throttle")} and restart teleop'
         )
     return command
 

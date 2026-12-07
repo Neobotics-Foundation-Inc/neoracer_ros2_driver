@@ -83,10 +83,20 @@ class TestSpeedCommand:
             ds.speed_command(0.62, limits)
         message = str(exc.value)
         assert '+0.62 m/s needs /motor 0.103, above speed_cap 0.1' in message
-        assert 'holds the speed target to 0.60 m/s' in message
-        assert f'raise speed_cap in {car_profile_dir / "params" / "throttle.yaml"}' in message
+        assert 'holds the speed target to 0.6 m/s' in message
+        assert message.endswith(
+            f'raise speed_cap in {car_profile_dir / "params" / "throttle.yaml"} and restart teleop'
+        )
         with pytest.raises(ValueError, match='-0.62 m/s needs /motor 0.103, above speed_cap'):
             ds.speed_command(-0.62, limits)
+
+    def test_a_cap_just_below_the_need_shows_the_difference(self, ds):
+        # 0.5 m/s is /motor 0.08333; a cap of 0.083 clips it by a thousandth. Three
+        # significant digits keep the two apart and the held target below the one asked.
+        with pytest.raises(ValueError) as exc:
+            ds.speed_command(0.5, ds.DriveLimits(6.0, 1.0, 1.0, 0.083))
+        assert '/motor 0.0833, above speed_cap 0.083' in str(exc.value)
+        assert 'holds the speed target to 0.498 m/s' in str(exc.value)
 
     def test_a_cap_of_one_is_off(self, ds):
         # The limits the callers' tests build with three values keep the node's default.
