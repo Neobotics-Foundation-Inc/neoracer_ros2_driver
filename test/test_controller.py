@@ -122,6 +122,16 @@ def test_motor_to_command_scaling_and_format():
     assert cl.motor_to_command(2.0, -2.0, 6.0, 30.0, 4.0) == 'v 6.000 -26.00\n'
 
 
+@pytest.mark.parametrize('bad', [float('nan'), float('inf'), float('-inf')])
+def test_motor_to_command_stops_on_a_value_that_is_not_finite(bad):
+    # clamp() alone would send full speed or full lock for these.
+    assert cl.motor_to_command(bad, bad, 6.0, 30.0, 0.0) == 'v 0.000 0.00\n'
+    assert cl.motor_to_command(bad, bad, 6.0, 30.0, 4.0) == 'v 0.000 4.00\n'
+    # Each field on its own: the other keeps its value.
+    assert cl.motor_to_command(bad, 1.0, 6.0, 30.0, 0.0) == 'v 0.000 30.00\n'
+    assert cl.motor_to_command(0.5, bad, 6.0, 30.0, 0.0) == 'v 3.000 0.00\n'
+
+
 # ---------- rc_to_joy ----------
 
 
@@ -395,7 +405,7 @@ def test_a_board_holding_nan_reads_as_nan_with_its_range():
 def test_only_a_motor_speed_of_zero_leaves_the_car_still():
     assert not cl.motor_moving(0.0) and not cl.motor_moving(-0.0005)
     assert cl.motor_moving(0.01) and cl.motor_moving(-1.0)
-    # clamp() turns NaN into full speed, so NaN drives.
+    # NaN is not a stop the sender meant, so NaN drives (the board gets 0 for it).
     assert cl.motor_moving(float('nan'))
 
 

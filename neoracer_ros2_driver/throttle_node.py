@@ -9,8 +9,10 @@ the m/s it is sent, with no floor. While /autonomy/status reports mode
 mapping_steering_cap (1.0, off, by default). The caps lift when the status
 reports another mode. With nothing publishing /autonomy/status, the mapping
 caps stay off. speed_cap clips speed for every source at all times (1.0, off,
-by default); the lowest active cap wins. The steering trim lives in the ESP32
-firmware (`trim set`), not here.
+by default); the lowest active cap wins. A NaN or infinite speed or steering
+reads as 0, each field on its own, so a bad command stops the car in place of
+driving it at full speed. The steering trim lives in the ESP32 firmware
+(`trim set`), not here.
 """
 
 from ackermann_msgs.msg import AckermannDriveStamped
@@ -20,11 +22,11 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
 
-from .limits import clamp
+from .limits import clamp, finite
 
 
 def scale_speed(speed: float, max_fwd: float, max_back: float) -> float:
-    speed = clamp(speed)
+    speed = clamp(finite(speed))
     return speed * (max_fwd if speed >= 0 else max_back)
 
 
@@ -38,7 +40,7 @@ def status_mode(msg: DiagnosticStatus) -> str:
 
 
 def scale_steering(angle: float, max_steer: float, cap: float = 1.0) -> float:
-    steer = clamp(angle) * max_steer
+    steer = clamp(finite(angle)) * max_steer
     return max(-cap, min(cap, steer))
 
 

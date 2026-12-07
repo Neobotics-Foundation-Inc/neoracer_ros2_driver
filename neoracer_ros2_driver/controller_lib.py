@@ -16,7 +16,7 @@ import math
 import re
 from typing import Any
 
-from neoracer_ros2_driver.limits import clamp
+from neoracer_ros2_driver.limits import clamp, finite
 
 # The ESP32 reports the receiver's channels as raw SBUS counts, 0 to 2047
 # (sticks 240 to 1807, centre 1023), and -1 on every channel on receiver
@@ -44,10 +44,12 @@ def motor_to_command(
     Map a normalized ``/motor`` command to the firmware ``v <m/s> <deg>`` string.
 
     ``speed`` and ``steering_angle`` are clamped to ``[-1, 1]`` and scaled to
-    physical units; ``steering_trim_deg`` is a constant per-vehicle offset.
+    physical units; ``steering_trim_deg`` is a constant per-vehicle offset. A
+    NaN or infinite value reads as 0, each field on its own, so the car stops
+    in place of driving at full speed.
     """
-    speed_mps = clamp(speed) * max_speed_mps
-    steer_deg = clamp(steering_angle) * max_steering_angle_deg + steering_trim_deg
+    speed_mps = clamp(finite(speed)) * max_speed_mps
+    steer_deg = clamp(finite(steering_angle)) * max_steering_angle_deg + steering_trim_deg
     return f'v {speed_mps:.3f} {steer_deg:.2f}\n'
 
 
@@ -374,7 +376,8 @@ def motor_moving(speed: float) -> bool:
     """
     Return whether a /motor speed drives the car.
 
-    NaN counts as driving: clamp() turns it into full speed.
+    NaN counts as driving. motor_to_command() sends 0 for it, but it is not a
+    stop the sender meant, so a trim write waits for a finite 0.
     """
     return not abs(speed) <= STILL_SPEED
 

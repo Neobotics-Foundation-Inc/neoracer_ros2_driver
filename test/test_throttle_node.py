@@ -17,6 +17,7 @@ import pytest
 import yaml
 
 CONFIG = Path(__file__).resolve().parent.parent / 'config'
+NAN, INF = float('nan'), float('inf')
 # The mapping speed the cap is meant to give, in m/s (plan D12).
 MAPPING_SPEED_MPS = 0.5
 
@@ -49,6 +50,12 @@ class TestScaleSpeed:
         assert scale_speed(1.0, 0.17, 0.24) == pytest.approx(0.17)
         assert scale_speed(-1.0, 0.17, 0.24) == pytest.approx(-0.24)
 
+    @pytest.mark.parametrize('bad', [NAN, INF, -INF])
+    def test_a_speed_that_is_not_finite_stops(self, bad):
+        # clamp() alone would give the forward cap for NaN and +inf.
+        assert scale_speed(bad, 1.0, 1.0) == 0.0
+        assert scale_speed(bad, 0.17, 0.24) == 0.0
+
 
 class TestScaleSteering:
     def test_zero_passes_through(self):
@@ -65,6 +72,11 @@ class TestScaleSteering:
 
     def test_clamp_below_neg_one(self):
         assert scale_steering(-5.0, 0.625) == pytest.approx(-0.625)
+
+    @pytest.mark.parametrize('bad', [NAN, INF, -INF])
+    def test_an_angle_that_is_not_finite_centres(self, bad):
+        assert scale_steering(bad, 0.625) == 0.0
+        assert scale_steering(bad, 0.625, cap=0.3) == 0.0
 
 
 class TestMappingSpeedCap:
@@ -212,6 +224,16 @@ class TestThrottleNodeCallbacks:
         node = self._node(speed_cap=0.05)
         self._status(node, mode='mapping')
         assert self._drive(node, 1.0, 0.0) == pytest.approx((0.05, 0.0))
+
+    @pytest.mark.parametrize('bad', [NAN, INF, -INF])
+    def test_a_field_that_is_not_finite_reads_as_zero_on_its_own(self, bad):
+        node = self._node()
+        assert self._drive(node, bad, bad) == (0.0, 0.0)
+        assert self._drive(node, bad, 1.0) == pytest.approx((0.0, 0.625))
+        assert self._drive(node, 0.5, bad) == pytest.approx((0.5, 0.0))
+        self._status(node, mode='mapping')
+        assert self._drive(node, bad, bad) == (0.0, 0.0)
+        assert self._drive(node, bad, 1.0) == pytest.approx((0.0, 0.625))
 
     def test_the_caps_line_is_logged_once_per_change(self):
         node = self._node()

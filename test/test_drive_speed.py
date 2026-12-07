@@ -49,7 +49,7 @@ class TestSpeedCommand:
         [((NAN, 1.0, 1.0), 0.5), ((6.0, NAN, 1.0), 0.5), ((6.0, 1.0, NAN), -0.5)],
     )
     def test_a_limit_that_is_not_a_number_raises(self, ds, limits, mps):
-        # The throttle node turns a NaN /drive speed into full speed.
+        # The throttle node sends 0 for a NaN /drive speed, so the run would not drive.
         with pytest.raises(ValueError, match='not a number above 0'):
             ds.speed_command(mps, ds.DriveLimits(*limits))
 
