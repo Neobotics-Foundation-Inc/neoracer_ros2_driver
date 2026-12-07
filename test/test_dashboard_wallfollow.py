@@ -9,7 +9,7 @@ angle mapping is exercised on both.
 
 import math
 
-from conftest import load_script
+from conftest import load_script, post_json
 import pytest
 from sensor_msgs.msg import LaserScan
 import yaml
@@ -214,6 +214,22 @@ class TestTuning:
     def test_the_speed_is_capped(self, wf):
         assert wf.set_max_speed(4.0) == wf.MAX_SPEED
         assert wf.set_max_speed(-1.0) == 0.0
+
+    def test_the_profile_skips_a_value_that_is_not_a_finite_number(self, wf, params):
+        wf.YAML_PATH.parent.mkdir(parents=True)
+        wf.YAML_PATH.write_text('speed: .nan\nkp: .inf\nlook_angle: 60.0\n')
+        wf.load_params()
+        assert wf._params['speed'] == 0.0  # the shipped value, which cannot drive
+        assert wf._params['kp'] == yaml.safe_load(wf.DEFAULTS_PATH.read_text())['kp']
+        assert wf._params['look_angle'] == 60.0
+
+    def test_a_posted_value_that_is_not_a_finite_number_is_skipped(self, wf, params):
+        # The clamp alone would turn a NaN speed into MAX_SPEED and a NaN kp
+        # into a full lock.
+        before = dict(params)
+        body = {'speed': math.nan, 'kp': math.inf, 'kd': 0.5}
+        assert post_json(wf.Handler, '/params', body) == b'ok'
+        assert params == {**before, 'kd': 0.5}
 
 
 class Recorder:

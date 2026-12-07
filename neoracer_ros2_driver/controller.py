@@ -102,6 +102,23 @@ def declare_float_param(node: Node, name: str, default: float) -> float:
         return float(default)
 
 
+def declare_positive_param(node: Node, name: str, default: float) -> float:
+    """
+    Declare a double parameter that must be a finite number above 0.
+
+    A value that is not is logged and replaced by the default, as the
+    odometry parameters are, because this node also carries the drive
+    commands and a bad value must not stop it.
+    """
+    value = declare_float_param(node, name, default)
+    if math.isfinite(value) and value > 0.0:
+        return value
+    node.get_logger().error(
+        f'{name} must be a finite number above 0, got {value:g}; using {default:g}'
+    )
+    return float(default)
+
+
 def build_battery_state(volts: float, v_min: float, v_max: float) -> BatteryState:
     """
     Build a BatteryState from one pack voltage reading.
@@ -168,11 +185,13 @@ class ControllerNode(Node):
         # opens it again. The wait is under the watchdog's 2.0 s freshness
         # window for /imu/fused (scripts/watchdog.py), so the port is back
         # before the watchdog restarts the whole node. Upstream waits 2.0 s.
-        self._reconnect_period = declare_float_param(self, 'reconnect_period_sec', 1.0)
+        # 0 would spin the open attempts and a negative value would end the
+        # reader thread, so the value must be a finite number above 0.
+        self._reconnect_period = declare_positive_param(self, 'reconnect_period_sec', 1.0)
 
         # Drive command mapping (normalized /motor -> firmware m/s + degrees).
-        self.max_speed_mps = declare_float_param(self, 'max_speed_mps', 6.0)
-        self.max_steering_angle_deg = declare_float_param(self, 'max_steering_angle_deg', 30.0)
+        self.max_speed_mps = declare_positive_param(self, 'max_speed_mps', 6.0)
+        self.max_steering_angle_deg = declare_positive_param(self, 'max_steering_angle_deg', 30.0)
         self.steering_trim_deg = declare_float_param(self, 'steering_trim_deg', 0.0)
 
         # Frames.

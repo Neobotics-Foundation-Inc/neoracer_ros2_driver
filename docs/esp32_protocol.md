@@ -43,7 +43,8 @@ r -1 -1 -1 -1 -1 -1 -1 -1 -1 -1        # firmware failsafe -> all channels -1
 v <speed_mps> <steering_deg>\n
 ```
 Sent from `controller.motor_callback`, mapped from the normalized `/motor`
-command: `speed_mps = clamp(speed,-1,1) * max_speed_mps`, `steering_deg =
+command, where a NaN or infinite field reads as 0 first (`limits.finite`):
+`speed_mps = clamp(speed,-1,1) * max_speed_mps`, `steering_deg =
 clamp(steering_angle,-1,1) * max_steering_angle_deg + steering_trim_deg`.
 
 The firmware does not hand the car back to the transmitter when `v` lines stop.

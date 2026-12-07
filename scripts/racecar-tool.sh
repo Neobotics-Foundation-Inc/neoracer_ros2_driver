@@ -496,6 +496,16 @@ __RC_COMPILE__
                                 fi
                             done
                         fi
+                        if [[ "$action" != stop && "$unit" == neoracer-autonomy ]]; then
+                            # The unit starts the last run from the mode file. A
+                            # mapping run needs the handset's speed switch UP, as
+                            # `racecar map start` and a mapping `resume` do; the
+                            # check lives in scripts/map_control.py.
+                            if ! python3 "${RACECAR_MAP_SCRIPT:-$pkg_dir/scripts/neoracer_map.py}" start-check; then
+                                echo "racecar service: $unit was not ${action}ed." >&2
+                                return 1
+                            fi
+                        fi
                         _rc_systemctl "$action" "$unit"
                     elif [[ "$action" == restart ]]; then
                         # Restart what is already enabled, dashboards included,
@@ -565,8 +575,10 @@ wallfollow, pursuit, eps, smartfollow, linefollow and webteleop publish
 /drive, so only one of them runs at a time. camlabel runs alongside them.
 
 neoracer-autonomy (SLAM on top of teleop) is installed but not enabled.
-`racecar map` and the map viewer start and stop it. `racecar launch autonomy`
-runs the same launch in a terminal instead.
+`racecar map` and the map viewer start and stop it. `racecar service start
+autonomy` starts the last run again; a mapping run needs the handset's speed
+switch UP (slow), as `racecar map` does. `racecar launch autonomy` runs the
+same launch in a terminal instead.
 
 start, stop and restart need no password (/etc/sudoers.d/neoracer).
 enable and disable ask for it.
@@ -1219,7 +1231,8 @@ Commands:
                           eps (8084), smartfollow (8085), linefollow (8086), webteleop (8087)
                         neoracer-autonomy: SLAM on top of teleop, installed
                         but not enabled; `racecar map` and the map viewer
-                        start and stop it.
+                        start and stop it. `service start autonomy` starts
+                        the last run; mapping needs the speed switch UP.
     library <action>    Manage racecar_student.pth in user site-packages.
                           --select <folder>   point at ~/jupyter_ws/<folder>/library
                           --list              show valid folders in ~/jupyter_ws

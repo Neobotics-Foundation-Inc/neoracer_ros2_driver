@@ -6,7 +6,9 @@ stubbed, so the real PursuitNode.__init__ still sets every field, and the
 detection callback and the timer are driven by hand.
 """
 
-from conftest import load_script
+import math
+
+from conftest import load_script, post_json
 import pytest
 from vision_msgs.msg import (
     BoundingBox2D,
@@ -93,6 +95,22 @@ def test_save_writes_the_profile_not_the_shipped_yaml(pp, params):
     pp.load_params()
     assert pp._params['speed'] == 0.3 and pp._params['angle_kp'] == 1.5
     assert pp._params['detections_topic'] == '/edgetpu/inference'
+
+
+def test_the_profile_skips_a_value_that_is_not_a_finite_number(pp, params):
+    pp.YAML_PATH.parent.mkdir(parents=True)
+    pp.YAML_PATH.write_text('speed: .nan\nangle_kp: 1.5\n')
+    pp.load_params()
+    assert pp._params['speed'] == 0.0  # the shipped value, which cannot drive
+    assert pp._params['angle_kp'] == 1.5
+
+
+def test_a_posted_value_that_is_not_a_finite_number_is_skipped(pp, params):
+    # The clamp alone would turn a NaN speed into 1.0.
+    before = dict(params)
+    body = {'speed': math.nan, 'angle_kp': math.inf, 'angle_kd': 0.2}
+    assert post_json(pp.Handler, '/params', body) == b'ok'
+    assert params == {**before, 'angle_kd': 0.2}
 
 
 def test_the_largest_confident_box_is_the_target(pp, node):

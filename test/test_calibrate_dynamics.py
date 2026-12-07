@@ -417,6 +417,16 @@ class TestSession:
         assert md.main([]) == 1
         assert 'The dynamics step cannot run: +0.62 m/s needs /drive' in capsys.readouterr().err
 
+    def test_a_speed_cap_below_a_run_stops_before_any_node(self, md, monkeypatch, capsys):
+        sd = load_script('drive_speed')
+        monkeypatch.setattr(md, 'drive_limits', lambda: sd.DriveLimits(6.0, 1.0, 1.0, 0.1))
+        monkeypatch.setattr(md, 'Driver', lambda: pytest.fail('the driver started'))
+        assert md.main([]) == 1
+        err = capsys.readouterr().err
+        assert 'cannot run: +0.62 m/s needs /motor 0.103, above speed_cap 0.1' in err
+        assert 'raise speed_cap in' in err
+        assert err.rstrip().endswith('params/throttle.yaml and restart teleop.')
+
 
 class TestLimits:
     def test_matching_limits_give_no_problem(self, md):
