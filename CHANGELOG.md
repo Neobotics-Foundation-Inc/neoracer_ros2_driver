@@ -11,14 +11,12 @@ All notable changes to this project. Format: Keep a Changelog
 
 ### Changed
 - The calibration steps that drive the car (`racecar calibrate lidar`, `steering` and `dynamics`) read `speed_cap` with the other throttle limits. A step whose speed is above the cap stops before any node starts, and its message names the cap and the car profile's `params/throttle.yaml`, where to raise it.
+- `mux_node`, `throttle_node` and the controller spin through `neoracer_ros2_driver/spin.py`, which takes rclpy's `EventsExecutor` where `rclpy.experimental` exists and the default executor otherwise; on Humble the default executor runs. The controller publishes `/imu/fused`, `/odom` and `/encoder/speed` only while each has a subscriber, read once a second, so a new subscriber gets its first message within about 2 s and the full rate from then on; every other topic, `/battery/state`, `/diagnostics` and the transform publish as before. Topics, rates and messages are unchanged.
 
 ### Fixed
 - A NaN or infinite `/drive` speed or steering angle no longer drives the car at full speed or full lock. The throttle node reads such a value as 0, and the controller does the same for `/motor`, each field on its own, so a NaN steering angle steers straight and keeps the speed (`neoracer_ros2_driver/limits.py`). Before, the clamp turned NaN and +infinity into 1.0 and -infinity into -1.0.
 - A NaN or infinite value posted to a lab dashboard's `/params` route, or written in its car profile file, is skipped and the old value stays. Before, the dashboard's clamp turned it into its top: speed 1.0 or a full lock.
 - `racecar service start autonomy` and `restart autonomy` read the handset's speed switch before a mapping run starts, as `racecar map start` and a mapping `racecar map resume` do, and stop with the same message when it is not UP. Teleop must be running for a mapping run to start this way, where before the start brought teleop up with it. A localization run starts with no check.
-
-### Changed
-- `mux_node`, `throttle_node` and the controller spin through `neoracer_ros2_driver/spin.py`, which takes rclpy's `EventsExecutor` where `rclpy.experimental` exists and the default executor otherwise; on Humble the default executor runs. The controller publishes `/imu/fused`, `/odom` and `/encoder/speed` only while each has a subscriber, read once a second, so a new subscriber gets its first message within about 2 s and the full rate from then on; every other topic, `/battery/state`, `/diagnostics` and the transform publish as before. Topics, rates and messages are unchanged.
 
 ## [0.9.0] - 2026-11-27
 
