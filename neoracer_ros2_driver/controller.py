@@ -60,6 +60,7 @@ import time
 from . import controller_lib
 from . import controller_link
 from .odometry import OdomIntegrator, OdomState, yaw_quaternion
+from .spin import spin
 
 _INT_ARRAY = ParameterDescriptor(type=ParameterType.PARAMETER_INTEGER_ARRAY)
 
@@ -985,7 +986,7 @@ def main(args=None):
         raise
 
     try:
-        rclpy.spin(node)
+        spin(node)
     except KeyboardInterrupt:
         pass
     finally:
