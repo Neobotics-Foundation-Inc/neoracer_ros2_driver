@@ -201,10 +201,10 @@ def status_values(guard: Guard) -> dict[str, str]:
     }
 
 
-
 def csv_name(stamp: str, bench: bool) -> str:
     """Return the log file name; a bench run (a level forced by a flag) gets its own suffix."""
     return stamp + ('_guard_bench.csv' if bench else '_guard.csv')
+
 
 class CsvLog:
     """Append rows to a CSV, flushed and synced per row so a power cut loses at most one."""
