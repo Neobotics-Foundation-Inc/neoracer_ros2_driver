@@ -61,6 +61,10 @@ def warn_message(minutes: float | None) -> Message:
     return Message('warn', f'Low battery: {left}Charge or swap the battery.')
 
 
+def floor_message() -> Message:
+    return Message('floor', 'Low battery: charge now.')
+
+
 def countdown_message(seconds: int, start: bool = False) -> Message:
     if start:
         return Message('countdown', f'Low battery: shutting down in {seconds} s.')
@@ -234,6 +238,8 @@ class Announcer:
         due: list[Message] = []
         if 'warn' in events:
             due.append(warn_message(minutes))
+        if 'floor' in events:
+            due.append(floor_message())
         if any(e.startswith('countdown') for e in events) and shutdown_at is not None:
             seconds = max(0, round(shutdown_at - now))
             due.append(countdown_message(seconds, start=True))

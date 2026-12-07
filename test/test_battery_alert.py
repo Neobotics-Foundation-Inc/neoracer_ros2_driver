@@ -21,6 +21,10 @@ class TestMessages:
         )
         assert ba.warn_message(None).text == 'Low battery: Charge or swap the battery.'
 
+    def test_floor(self):
+        assert ba.floor_message().kind == 'floor'
+        assert ba.floor_message().text == 'Low battery: charge now.'
+
     def test_countdown(self):
         start = ba.countdown_message(60, start=True)
         assert start.text == 'Low battery: shutting down in 60 s.' and start.bell
@@ -89,6 +93,12 @@ class TestSchedule:
         ann.update(['countdown estimate'], 'countdown', 60.0, 4.0, 0.0)
         assert ann.update(['canceled'], 'warn', None, 4.0, 5.0)[0].kind == 'canceled'
         assert ann.update([], 'warn', None, 4.0, 6.0) == []
+
+    def test_floor_writes_its_own_line(self, tmp_path):
+        ann, _ = _announcer(tmp_path)
+        assert ann.update(['floor'], 'floor', None, None, 0.0)[0].kind == 'floor'
+        assert ann.update([], 'floor', None, None, 1.0) == []
+        assert ann.update(['warn'], 'warn', None, None, 70.0)[0].kind == 'warn'
 
 
 class TestDelivery:
