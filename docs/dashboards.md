@@ -310,6 +310,6 @@ Their READMEs have the details.
 `test_dashboard_camlabel.py`, `test_dashboard_pursuit.py`,
 `test_dashboard_eps.py` and `test_dashboard_smartfollow.py` load each module
 by name through `load_script` and need no ROS graph, camera, or browser.
-`test/test_setup_dashboards.py` runs `setup_dashboards.sh` against a
-temporary unit folder and `checkouts.py` against old checkouts built in a
-temporary folder.
+The dashboard install tests in `test/test_setup_scripts.py` run
+`setup_dashboards.sh` against a temporary unit folder and `checkouts.py`
+against old checkouts built in a temporary folder.
