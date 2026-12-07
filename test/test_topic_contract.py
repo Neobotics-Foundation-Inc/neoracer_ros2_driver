@@ -435,7 +435,7 @@ TABLE = (
             End(LIB, 'library/real/display_real.py:53 (depth 1)', REL),
             _dash('webteleop', 'teleop', 332, 'depth 1', REL),
         ),
-        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:62', REL),),
+        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:86', REL),),
         evidence=(
             (
                 'neoracer_ros2_driver/led_matrix_node.py',

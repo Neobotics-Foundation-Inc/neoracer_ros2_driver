@@ -4,6 +4,11 @@ led_matrix_node:
     port: "/dev/osrbot_led_matrix"
     baud: 115200
     input_topic: "/dotmatrix/text"
+    # The battery guard's words (scripts/battery_guard.py). An alert received
+    # within alert_timeout_sec is written ahead of input_topic; after that the
+    # last user text, or idle_text, is written back.
+    alert_topic: "/dotmatrix/alert"
+    alert_timeout_sec: 2.0
     append_newline: true
     # Written on startup and shutdown; " " for a blank idle panel.
     idle_text: "N"
