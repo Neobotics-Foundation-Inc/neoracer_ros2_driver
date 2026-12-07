@@ -246,7 +246,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
             _dash('webteleop', 'teleop', 331, 'depth 10', REL),
-            End('battery guard', 'scripts/battery_guard.py:332 (depth 10)', REL),
+            End('battery guard', 'scripts/battery_guard.py:339 (depth 10)', REL),
         ),
         evidence=((CONTROLLER, "create_publisher(BatteryState, '/battery/state', 10)"),),
         note='added by F07; the library subscribes RELIABLE, so /battery/state must stay RELIABLE',
@@ -435,7 +435,7 @@ TABLE = (
             End(LIB, 'library/real/display_real.py:53 (depth 1)', REL),
             _dash('webteleop', 'teleop', 332, 'depth 1', REL),
         ),
-        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:86', REL),),
+        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:95', REL),),
         evidence=(
             (
                 'neoracer_ros2_driver/led_matrix_node.py',
@@ -451,8 +451,8 @@ TABLE = (
     Row(
         '/dotmatrix/alert',
         'std_msgs/msg/String',
-        publishers=(End('battery_guard', 'scripts/battery_guard.py:334', REL),),
-        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:87', REL),),
+        publishers=(End('battery_guard', 'scripts/battery_guard.py:340', REL),),
+        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:96', REL),),
         evidence=(
             ('scripts/battery_guard.py', "create_publisher(String, '/dotmatrix/alert', 1)"),
             (

@@ -212,3 +212,13 @@ def test_alert_parameters_are_configurable(monkeypatch):
     finally:
         if rclpy.ok():
             rclpy.shutdown()
+
+
+@pytest.mark.parametrize('value', ['-1.0', '0.0'])
+def test_a_bad_alert_timeout_falls_back_to_the_default(monkeypatch, value):
+    try:
+        node = _node_with_args(monkeypatch, ['--ros-args', '-p', f'alert_timeout_sec:={value}'])
+        assert node.alert_timeout_sec == 2.0
+    finally:
+        if rclpy.ok():
+            rclpy.shutdown()

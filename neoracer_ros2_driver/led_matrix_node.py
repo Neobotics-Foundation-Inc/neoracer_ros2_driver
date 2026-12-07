@@ -22,6 +22,7 @@ port is open and again on shutdown to leave the display in a known state.
 Dependencies: pyserial (``serial``).
 """
 
+import math
 import time
 
 import rclpy
@@ -50,8 +51,16 @@ class LedMatrixNode(Node):
         self.input_topic = self.declare_parameter('input_topic', '/dotmatrix/text').value
         # The battery guard's words win over input_topic while they are fresh.
         self.alert_topic = self.declare_parameter('alert_topic', '/dotmatrix/alert').value
-        # An alert counts as fresh only this long after its last message.
-        self.alert_timeout_sec = float(self.declare_parameter('alert_timeout_sec', 2.0).value)
+        # An alert counts as fresh only this long after its last message. A
+        # value that is not a finite number above 0 would hide every alert, so
+        # it is logged and replaced by the default.
+        timeout = self.declare_parameter('alert_timeout_sec', 2.0).value
+        if not (isinstance(timeout, (int, float)) and math.isfinite(timeout) and timeout > 0):
+            self.get_logger().error(
+                f'[ERROR] alert_timeout_sec {timeout!r} is not a finite number above 0; using 2.0'
+            )
+            timeout = 2.0
+        self.alert_timeout_sec = float(timeout)
         self.append_newline = self.declare_parameter('append_newline', True).value
         # The panel's power-on frame, restated here because nothing else in the
         # stack writes it. " " for a blank idle panel.
