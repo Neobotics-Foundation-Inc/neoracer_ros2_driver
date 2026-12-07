@@ -899,6 +899,9 @@ class TestDevices:
     def test_the_data_unit_is_a_service_row(self, diag):
         assert 'neoracer-data' in diag.SERVICE_UNITS
 
+    def test_battery_guard_is_a_service_row(self, diag):
+        assert 'neoracer-battery-guard' in diag.SERVICE_UNITS
+
     def test_lidar_link_up(self, diag, devices, monkeypatch):
         _usb0(devices.net)
         monkeypatch.setattr(diag, '_run', lambda cmd, timeout=5.0: _addr('usb0', '192.168.8.1/24'))

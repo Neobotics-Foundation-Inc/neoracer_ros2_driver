@@ -10,6 +10,7 @@
 #   neoracer-dashboard.service - web apps page (port 8080)
 #   neoracer-jupyter.service   - JupyterLab (port 8888)
 #   neoracer-mapview.service   - web map viewer (port 8088)
+#   neoracer-battery-guard.service - the low-battery warning, apart from teleop
 #
 # Installed, not enabled:
 #   neoracer-autonomy.service  - SLAM mapping or localization, BindsTo=teleop.
@@ -52,6 +53,7 @@ SERVICES=(
     neoracer-dashboard.service
     neoracer-jupyter.service
     neoracer-mapview.service
+    neoracer-battery-guard.service
 )
 INSTALL_ONLY=(
     neoracer-autonomy.service
