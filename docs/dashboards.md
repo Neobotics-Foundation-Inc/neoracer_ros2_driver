@@ -69,7 +69,10 @@ top when it exists. Save writes only the profile file (seeded from the
 defaults on the first save) and rewrites its numbers in place so the comments
 survive. The file it replaces goes to the profile's `history/`. The shipped
 file stays unchanged, so a driver update keeps a car's tuning. smartfollow's
-`wall` and `car` blocks and eps's `nominal` block merge key by key.
+`wall` and `car` blocks and eps's `nominal` block merge key by key. A value
+that reads as NaN or infinity, in the profile file or in a posted form, is
+skipped (`limits.drop_non_finite`), so the shipped or the old value stays
+where the dashboard's clamp would have turned it into its top.
 
 The names are the scripts' own: webteleop's file is `dashboards/teleop.yaml`.
 camlabel has no Save; its preview settings take the profile's

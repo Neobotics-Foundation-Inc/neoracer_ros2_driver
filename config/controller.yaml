@@ -17,6 +17,7 @@ controller_node:
     # ---- Drive command mapping (normalized /motor -> firmware "v <m/s> <deg>") ----
     # speed_mps  = clamp(/motor.speed, -1, 1)        * max_speed_mps
     # steer_deg  = clamp(/motor.steering_angle,-1,1) * max_steering_angle_deg + steering_trim_deg
+    # A NaN or infinite /motor field reads as 0 before the clamp (limits.finite).
     max_speed_mps: 6.0          # m/s at full normalized throttle (tune on-car)
     max_steering_angle_deg: 30.0
     # Stays 0. The steering trim is set in the ESP32 firmware with `trim set`,

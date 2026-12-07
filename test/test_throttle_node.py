@@ -75,7 +75,7 @@ class TestScaleSteering:
         assert scale_steering(-5.0, 0.625) == pytest.approx(-0.625)
 
     @pytest.mark.parametrize('bad', [NAN, INF, -INF])
-    def test_an_angle_that_is_not_finite_centres(self, bad):
+    def test_an_angle_that_is_not_finite_steers_straight(self, bad):
         assert scale_steering(bad, 0.625) == 0.0
         assert scale_steering(bad, 0.625, cap=0.3) == 0.0
 
