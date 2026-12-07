@@ -261,7 +261,7 @@ class TestBattery:
         [
             (12.4, 1.0, 'ok', 'healthy', ''),
             (11.0, 1.0, 'low', 'stale', 'Low'),
-            (10.7, 1.0, 'charge', 'dead', 'CHARGE NOW'),
+            (10.7, 1.0, 'charge', 'dead', 'Empty'),
             (12.4, 20.0, 'stale', 'stale', 'No reading'),
         ],
     )
@@ -274,6 +274,15 @@ class TestBattery:
     def test_no_reading_yet(self, dashboard, monkeypatch):
         monkeypatch.setattr(dashboard, '_sampler', SimpleNamespace(battery=lambda: None))
         assert dashboard._battery_host() is None and dashboard._battery_card() is None
+
+    def test_the_card_keeps_the_voltage_and_the_percent(self, dashboard):
+        # Plan D11: the 3S card stays beside the guard's words; CHARGE NOW is
+        # the guard's stronger level now, so the card below 10.8 V reads Empty.
+        for page in ('dashboard.html', 'health.html'):
+            html = (SCRIPTS / page).read_text()
+            assert "charge: ['err', 'Empty']" in html and 'of a 3S pack (10.8 to 12.6 V)' in html
+            assert 'CHARGE NOW' not in html
+        assert 'batteryBox(data.battery)' in dashboard.DASHBOARD_HTML
 
 
 class TestDashboardHTML:
@@ -1125,3 +1134,57 @@ class TestBatteryEndpoints:
         # The Jetson has no power-off privilege, and the guard only warns.
         assert server('POST', '/api/shutdown')[0] == 404
         assert server('POST', '/api/battery/cancel')[0] == 404
+
+
+class TestBatteryPage:
+    def test_header_pills_and_banner(self, dashboard):
+        html = dashboard._load_dashboard_html()
+        for element in ('batt-time', 'batt-power', 'battery-banner', 'battery-text'):
+            assert f'id="{element}"' in html
+        # The pills start hidden and show only with minutes and power in the estimate.
+        assert 'id="batt-time" role="button" tabindex="0" hidden' in html
+        assert 'time.hidden = !(e && e.minutes_left !== null);' in html
+        assert 'power.hidden = !(e && e.power_w !== null);' in html
+        assert html.index('id="battery-banner"') < html.index('id="apps-panel"')
+        assert 'renderBattery(data.battery);' in html
+
+    def test_time_pill_switches_views(self, dashboard):
+        html = dashboard._load_dashboard_html()
+        assert "const PILL_VIEWS = ['percent', 'time', 'clock'];" in html
+        assert 'until ${at.toLocaleTimeString' in html
+        assert "store.set('nr-battery-view', pillView)" in html
+
+    def test_badge_and_banner_words_follow_the_guard_levels(self, dashboard):
+        html = dashboard._load_dashboard_html()
+        assert "if (e && e.level === 'floor') [kind, word] = ['err', 'Charge now'];" in html
+        assert "[kind === 'err' ? 'err' : 'warn', 'Low battery']" in html
+        assert "'Low battery: Charge or swap the battery.'" in html
+        charge_now = 'Charge now: the battery is nearly empty. The motor stops below 10.8 V.'
+        assert charge_now in html
+        # The app pages' script says the same two things.
+        banner = (SCRIPTS / 'web' / 'battery.js').read_text()
+        assert "'Low battery: Charge or swap the battery.'" in banner and charge_now in banner
+
+    def test_no_turn_off_tile_and_no_cancel(self, dashboard):
+        # Plan D3: no power-off from the Jetson, and the guard only warns.
+        html = dashboard._load_dashboard_html()
+        for gone in (
+            'poweroff',
+            'Turn Off',
+            'Turn the car off?',
+            '/api/shutdown',
+            'battery-cancel',
+            '/api/battery/cancel',
+            'Shutting down',
+            'Turning the car off',
+        ):
+            assert gone not in html, gone
+        source = (SCRIPTS / 'dashboard.py').read_text()
+        for gone in ('/api/shutdown', '/api/battery/cancel', 'cancel_shutdown', 'page_origin'):
+            assert gone not in source, gone
+
+    def test_hover_tips_end_without_a_period(self, dashboard):
+        for item in dashboard.APPS + dashboard.FEATURES:
+            assert not item['desc'].endswith('.'), item['id']
+        html = dashboard._load_dashboard_html()
+        assert "replace(/\\.$/, '')" in html

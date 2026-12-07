@@ -5,10 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NeoRacer</title>
 <link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v=2">
-<script src="/ui/theme.js?v=2"></script>
+<link rel="stylesheet" href="/ui/neoracer.css?v=3">
+<script src="/ui/theme.js?v=3"></script>
 <style>
   /* This page only: the app tiles, the sections that fold, and the status views. */
+  /* The battery pills in the bar: hidden until the guard's estimate carries minutes and power. */
+  .nr-header .batt { white-space: nowrap; }
+  .nr-header .batt .nr-icon { width: 14px; height: 14px; }
+  #batt-time { cursor: pointer; }
+  @media (max-width: 480px) { #batt-power { display: none; } }
   /* An app is a square in its state's color, like a status box: Running green,
      Starting yellow, Failed red. A stopped app is glass. */
   .apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 24px 16px; }
@@ -66,6 +71,8 @@
   <span class="nr-divider"></span>
   <h1 class="nr-title">Apps <span class="thin" id="host"></span></h1>
   <div class="nr-meta">
+    <span class="nr-badge off batt" id="batt-time" role="button" tabindex="0" hidden></span>
+    <span class="nr-badge off batt" id="batt-power" hidden></span>
     <span class="nr-badge off" id="overall">Loading</span>
     <span class="nr-live wait" id="live" title="The page asks the car for its status every 3 seconds. The square blinks at each answer. It reads No answer after two requests in a row fail. The page may then be out of date."><i></i><span>Waiting</span></span>
     <a class="nr-btn small" href="/health">System Health</a>
@@ -77,6 +84,10 @@
 </header>
 
 <main class="nr-main" id="main">
+  <div class="nr-banner" id="battery-banner" role="alert" hidden>
+    <svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg#battery"/></svg>
+    <span id="battery-text"></span>
+  </div>
   <section class="nr-panel" aria-labelledby="t-apps" id="apps-panel">
     <div class="nr-head"><h2 class="nr-panel-title" id="t-apps">Apps</h2></div>
     <div class="group-row"><div class="nr-eyebrow">Core</div></div>
@@ -159,13 +170,15 @@ function setHtml(id, html) { if (shown.get(id) !== html) { shown.set(id, html); 
 // right, a word only for a problem, the detail lines under it.
 function box(state, name, value, unit, word, title, lines = []) {
   const sr = { ok: 'Running', warn: 'Check', err: 'Fault', off: 'Off' }[state];
-  return `<div class="nr-status ${state}"${title ? ` title="${esc(title)}"` : ''}>
+  // Hover tips end without a period.
+  const tip = title ? String(title).replace(/\.$/, '') : '';
+  return `<div class="nr-status ${state}"${tip ? ` title="${esc(tip)}"` : ''}>
     <div class="top"><span class="name">${esc(name)}</span>${value === null ? '' : `<span class="value">${esc(value)}${unit ? `<small>${esc(unit)}</small>` : ''}</span>`}</div>
     ${word ? `<span class="nr-word">${esc(word)}</span>` : ''}${lines.map(([text, cls]) => `<span class="line${cls ? ` ${cls}` : ''}">${esc(text)}</span>`).join('')}<span class="nr-sr">${sr}${word ? `: ${esc(word)}` : ''}</span></div>`;
 }
 // Node cards: absent is not detected (Check), a subsystem launched off is Off.
 const NODE_LOOK = { healthy: ['ok', ''], off: ['off', ''], stale: ['warn', 'No data'], dead: ['warn', 'Not detected'], unsupervised: ['warn', 'Not detected'] };
-// Health cards: Fault only for a real fault (HOT, CHARGE NOW, the data root missing).
+// Health cards: Fault only for a real fault (HOT, Empty, the data root missing).
 const HEALTH_LOOK = { healthy: 'ok', stale: 'warn', dead: 'err', off: 'off' };
 const AUTONOMY_LOOK = { healthy: ['ok', ''], stale: ['warn', 'Not localized'], dead: ['warn', 'No status'], off: ['off', ''] };
 const hzOf = (r) => (r && r.hz !== null && r.hz !== undefined ? r.hz : null);
@@ -311,10 +324,11 @@ const INDICATORS = [
   ['node', 'mux', 'Mux', 'actuation'],
   ['autonomy', 'autonomy', 'Autonomy', 'autonomy'],
 ];
-// The 3S pack from the server's battery reading: ok, low, charge (below 10.8 V) or stale.
+// The 3S pack from the server's battery reading: ok, low, charge (below 10.8 V,
+// where the board stops the motor) or stale. The guard's words are on the badge.
 function batteryBox(b) {
   if (!b) return box('warn', 'Battery', null, '', 'No reading');
-  const look = { ok: ['ok', ''], low: ['warn', 'Low'], charge: ['err', 'CHARGE NOW'], stale: ['warn', 'No reading'] }[b.state] || ['warn', 'No reading'];
+  const look = { ok: ['ok', ''], low: ['warn', 'Low'], charge: ['err', 'Empty'], stale: ['warn', 'No reading'] }[b.state] || ['warn', 'No reading'];
   return box(look[0], 'Battery', b.state === 'stale' ? null : num(b.volts, 1), 'V', look[1], `${b.pct}% of a 3S pack (10.8 to 12.6 V)`);
 }
 function renderBasic(data) {
@@ -376,19 +390,27 @@ function renderAdvanced(data) {
 
 // The bar's badge: Fault only for a real fault, Check for anything else not running.
 // It counts the nodes and the health boxes, not the Autonomy box. Its hover
-// text names the parts behind a Fault and a Check.
+// text names the parts behind a Fault and a Check. The battery guard's level
+// takes the badge over: Low battery at its first level, Charge now at the
+// stronger one, with the banner's text in front of the hover text.
 function renderOverall(data) {
   const nodes = Object.values(data.nodes || {}), health = Object.values(data.system_health || {});
   const faults = health.filter((h) => h.status === 'dead');
   const checks = [...nodes, ...health].filter((n) => n.status !== 'healthy' && n.status !== 'off' && !faults.includes(n));
-  const kind = faults.length ? 'err' : checks.length ? 'warn' : 'ok';
-  const el = $('overall');
-  el.className = `nr-badge ${kind}`;
-  el.textContent = kind === 'ok' ? 'System OK' : 'Check system';
+  let kind = faults.length ? 'err' : checks.length ? 'warn' : 'ok';
+  let word = kind === 'ok' ? 'System OK' : 'Check system';
   const named = (word, parts) => (parts.length ? `${word}: ${parts.map((n) => n.label).join(', ')}. ` : '');
-  el.title = kind === 'ok'
+  let title = kind === 'ok'
     ? 'Every box under System status, except Autonomy, is running or turned off.'
     : `${named('Fault', faults)}${named('Check', checks)}Open System status below for details.`;
+  const e = data.battery && data.battery.estimate;
+  if (e && e.level === 'floor') [kind, word] = ['err', 'Charge now'];
+  else if (e && e.level === 'warn') [kind, word] = [kind === 'err' ? 'err' : 'warn', 'Low battery'];
+  if (e && (e.level === 'floor' || e.level === 'warn')) title = `${$('battery-text').textContent} ${title}`;
+  const el = $('overall');
+  el.className = `nr-badge ${kind}`;
+  el.textContent = word;
+  el.title = title;
 }
 
 function setView(view) {
@@ -407,6 +429,64 @@ for (const id of ['features-section', 'system']) {
   if (store.get(`nr-${id}-open`, '0') === '1') $(id).open = true;
 }
 
+// Battery: the header pills and the banner, from the battery guard's estimate.
+// The time and power pills show only when the estimate carries minutes and
+// power, which needs a current reading the board does not give.
+const CHARGE_NOW_TEXT = 'Charge now: the battery is nearly empty. The motor stops below 10.8 V.';
+let battery = null;
+function minutesText(m) {
+  const r = Math.round(m);
+  return r >= 60 ? `${Math.floor(r / 60)} h ${r % 60} min left` : `${r} min left`;
+}
+// The time pill shows percent left, time left, or the clock time the estimate
+// runs out at; a click moves to the next view, remembered for this browser.
+const PILL_VIEWS = ['percent', 'time', 'clock'];
+let pillView = store.get('nr-battery-view', 'time');
+if (!PILL_VIEWS.includes(pillView)) pillView = 'time';
+function pillText(e) {
+  if (pillView === 'percent' && e.soc !== null) return `${Math.round(e.soc)}% left`;
+  if (pillView === 'clock') {
+    const at = new Date(Date.now() + e.minutes_left * 60000);
+    return `until ${at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`;
+  }
+  return minutesText(e.minutes_left);
+}
+function nextPillView() {
+  pillView = PILL_VIEWS[(PILL_VIEWS.indexOf(pillView) + 1) % PILL_VIEWS.length];
+  store.set('nr-battery-view', pillView);
+  if (battery && battery.minutes_left !== null) $('batt-time').innerHTML = icon('battery') + esc(pillText(battery));
+}
+$('batt-time').onclick = nextPillView;
+$('batt-time').onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); nextPillView(); } };
+function renderBattery(b) {
+  const e = b && b.estimate;
+  battery = e || null;
+  const level = e ? e.level : 'ok';
+  const kind = level === 'ok' ? 'off' : (level === 'warn' ? 'warn' : 'err');
+  const time = $('batt-time');
+  time.hidden = !(e && e.minutes_left !== null);
+  if (!time.hidden) {
+    time.className = `nr-badge ${kind} batt`;
+    time.innerHTML = icon('battery') + esc(pillText(e));
+  }
+  const power = $('batt-power');
+  power.hidden = !(e && e.power_w !== null);
+  if (!power.hidden) power.innerHTML = icon('bolt') + esc(`${e.power_w.toFixed(1)} W avg`);
+  renderBatteryBanner();
+}
+function renderBatteryBanner() {
+  const e = battery;
+  let text = '';
+  if (e && e.level === 'floor') text = CHARGE_NOW_TEXT;
+  else if (e && e.level === 'warn') {
+    text = e.minutes_left !== null
+      ? `Low battery: ${Math.round(e.minutes_left)} min left. Charge or swap the battery.`
+      : 'Low battery: Charge or swap the battery.';
+  }
+  $('battery-text').textContent = text;
+  $('battery-banner').hidden = !text;
+}
+
 let misses = 0;
 function update(refresh) {
   return fetch(refresh ? '/api/status?refresh=1' : '/api/status', { cache: 'no-store' })
@@ -418,6 +498,7 @@ function update(refresh) {
       renderFeatures(data.features);
       renderBasic(data);
       renderAdvanced(data);
+      renderBattery(data.battery);
       renderOverall(data);
       $('timestamp').textContent = `Updated ${data.timestamp}`;
       misses = 0;

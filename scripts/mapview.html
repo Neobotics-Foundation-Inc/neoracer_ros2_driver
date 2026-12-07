@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Map · NeoRacer</title>
 <link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v=2">
-<script src="/ui/theme.js?v=2"></script>
+<link rel="stylesheet" href="/ui/neoracer.css?v=3">
+<script src="/ui/theme.js?v=3"></script>
+<script src="/ui/battery.js?v=3" defer></script>
 <style>
 :root {
   /* Map colors, read by the script. They stay the same in both themes, as in
@@ -31,6 +32,9 @@ header.open #details { display: flex; flex-wrap: wrap; }
 #banner.info { background: var(--nr-ink); color: var(--nr-page); }
 main { position: relative; flex: 1; min-height: 0; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+/* The low-battery banner from /ui/battery.js lies over the top of the map, clear of the tool buttons; the hint moves under it. */
+main > .nr-banner { position: absolute; z-index: 1; top: var(--nr-space-3); left: var(--nr-space-3); right: calc(44px + 2 * var(--nr-space-3)); }
+main:has(> .nr-banner:not([hidden])) #hint { top: calc(var(--nr-space-3) + 56px); }
 #tools { position: absolute; right: var(--nr-space-3); top: var(--nr-space-3); display: flex; flex-direction: column; gap: var(--nr-space-2); }
 #tools .nr-btn { width: 44px; height: 44px; padding: 0; background: var(--nr-surface); border-color: var(--nr-edge); color: var(--nr-ink); }
 #hint { position: absolute; left: var(--nr-space-3); top: var(--nr-space-3); max-width: 70%; display: none; padding: var(--nr-space-2) var(--nr-space-3);

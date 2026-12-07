@@ -633,11 +633,13 @@ def lab_origin(origin: str | None, host: str | None) -> str | None:
     return None
 
 
-# Battery state -> (card status, problem word).
+# Battery state -> (card status, problem word). Below 10.8 V the board has
+# stopped the motor; the guard's own words, Low battery and Charge now, are
+# on the page's badge and banner.
 BATTERY_VIEW = {
     'ok': ('healthy', ''),
     'low': ('stale', 'Low'),
-    'charge': ('dead', 'CHARGE NOW'),
+    'charge': ('dead', 'Empty'),
     'stale': ('stale', 'No reading'),
 }
 
