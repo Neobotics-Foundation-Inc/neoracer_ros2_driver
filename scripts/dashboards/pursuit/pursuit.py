@@ -33,7 +33,7 @@ import time
 
 from ackermann_msgs.msg import AckermannDriveStamped
 import cv2
-from neoracer_ros2_driver import car_profile
+from neoracer_ros2_driver import car_profile, limits
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -77,7 +77,7 @@ def load_params():
     with _lock:
         _params.update(yaml.safe_load(DEFAULTS_PATH.read_text()))
         if YAML_PATH.exists():
-            _params.update(yaml.safe_load(YAML_PATH.read_text()) or {})
+            _params.update(limits.drop_non_finite(yaml.safe_load(YAML_PATH.read_text()) or {}))
         _params['speed'] = max(0.0, min(1.0, float(_params['speed'])))
         _params.setdefault('max_detections', 5)  # older yaml files lack this key
 
@@ -271,7 +271,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self.path == '/params':
-            data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            body = self.rfile.read(int(self.headers['Content-Length']))
+            data = limits.drop_non_finite(json.loads(body))
             with _lock:
                 for k in (
                     'speed',

@@ -62,7 +62,7 @@ from typing import Any
 from ackermann_msgs.msg import AckermannDriveStamped
 import cv2
 from nav_msgs.msg import Odometry
-from neoracer_ros2_driver import car_profile, data_root
+from neoracer_ros2_driver import car_profile, data_root, limits
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -214,7 +214,7 @@ def load_params() -> None:
         before = json.dumps(_params, sort_keys=True)
         _params.update(yaml.safe_load(DEFAULTS_PATH.read_text()))
         if YAML_PATH.exists():
-            _params.update(yaml.safe_load(YAML_PATH.read_text()) or {})
+            _params.update(limits.drop_non_finite(yaml.safe_load(YAML_PATH.read_text()) or {}))
         _clean(_params)
         if before != '{}' and before != json.dumps(_params, sort_keys=True):
             _add_mark('yaml load')
@@ -241,6 +241,7 @@ def save_params() -> None:
 
 def update_params(data: dict[str, Any]) -> list[str]:
     """Apply a posted subset of TUNE_KEYS. Returns the change labels."""
+    data = limits.drop_non_finite(data)
     with _lock:
         before = dict(_params)
         for k in TUNE_KEYS:

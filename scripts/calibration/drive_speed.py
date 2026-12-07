@@ -70,9 +70,9 @@ def speed_command(mps: float, limits: DriveLimits) -> float:
     Return the /drive speed that makes the controller send `mps` to the ESP32.
 
     Raises ValueError when the car's limits cannot reach `mps`, when `mps` or
-    a limit is not a finite number (the throttle node turns a NaN /drive speed
-    into full speed), or when speed_cap would clip the speed on /motor, so the
-    car would drive slower than the tool states.
+    a limit is not a finite number (the throttle node sends 0 for a NaN /drive
+    speed, so the run would not drive), or when speed_cap would clip the speed
+    on /motor, so the car would drive slower than the tool states.
     """
     if not math.isfinite(mps):
         raise ValueError(f'the speed {mps} m/s is not a finite number')

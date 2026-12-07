@@ -122,6 +122,16 @@ def test_motor_to_command_scaling_and_format():
     assert cl.motor_to_command(2.0, -2.0, 6.0, 30.0, 4.0) == 'v 6.000 -26.00\n'
 
 
+@pytest.mark.parametrize('bad', [float('nan'), float('inf'), float('-inf')])
+def test_motor_to_command_stops_on_a_value_that_is_not_finite(bad):
+    # clamp() alone would send full speed or full lock for these.
+    assert cl.motor_to_command(bad, bad, 6.0, 30.0, 0.0) == 'v 0.000 0.00\n'
+    assert cl.motor_to_command(bad, bad, 6.0, 30.0, 4.0) == 'v 0.000 4.00\n'
+    # Each field on its own: the other keeps its value.
+    assert cl.motor_to_command(bad, 1.0, 6.0, 30.0, 0.0) == 'v 0.000 30.00\n'
+    assert cl.motor_to_command(0.5, bad, 6.0, 30.0, 0.0) == 'v 3.000 0.00\n'
+
+
 # ---------- rc_to_joy ----------
 
 
@@ -395,7 +405,7 @@ def test_a_board_holding_nan_reads_as_nan_with_its_range():
 def test_only_a_motor_speed_of_zero_leaves_the_car_still():
     assert not cl.motor_moving(0.0) and not cl.motor_moving(-0.0005)
     assert cl.motor_moving(0.01) and cl.motor_moving(-1.0)
-    # clamp() turns NaN into full speed, so NaN drives.
+    # NaN is not a stop the sender meant, so NaN drives (the board gets 0 for it).
     assert cl.motor_moving(float('nan'))
 
 
@@ -601,13 +611,53 @@ def test_the_writers_skip_a_closed_port(controller, monkeypatch):
     assert log.lines == []
 
 
+class _ParamNode:
+    """declare_parameter() and get_logger() for the parameter guards, under test control."""
+
+    def __init__(self, value):
+        self.value = value
+        self.log = _Log()
+
+    def declare_parameter(self, name, default, descriptor=None):
+        return SimpleNamespace(value=self.value)
+
+    def get_logger(self):
+        return self.log
+
+
+@pytest.mark.parametrize('bad', [0.0, -1.0, math.nan, math.inf])
+def test_a_reopen_wait_that_is_not_a_finite_number_above_zero_uses_the_default(controller, bad):
+    # 0 would spin the open attempts; time.sleep() raises on a negative
+    # value or NaN, which would end the reader thread.
+    node = _ParamNode(bad)
+    assert controller.declare_positive_param(node, 'reconnect_period_sec', 1.0) == 1.0
+    assert node.log.lines == [
+        f'reconnect_period_sec must be a finite number above 0, got {bad:g}; using 1'
+    ]
+
+
+def test_a_good_reopen_wait_is_kept_without_an_error(controller):
+    node = _ParamNode(0.5)
+    assert controller.declare_positive_param(node, 'reconnect_period_sec', 1.0) == 0.5
+    assert node.log.lines == []
+
+
+def test_the_drive_scales_are_read_through_the_guard():
+    # A NaN max_speed_mps would send `v nan` to the board for every command.
+    source = (ROOT / 'neoracer_ros2_driver' / 'controller.py').read_text()
+    for name, default in (('max_speed_mps', '6.0'), ('max_steering_angle_deg', '30.0')):
+        assert f"declare_positive_param(self, '{name}', {default})" in source
+
+
 def test_the_reopen_wait_is_under_the_watchdogs_freshness_window():
     # The watchdog restarts the controller when /imu/fused is stale past its
     # freshness window; the reopen must land first (plan D8).
     yaml_cfg = yaml.safe_load((ROOT / 'config' / 'controller.yaml').read_text())
     wait = yaml_cfg['controller_node']['ros__parameters']['reconnect_period_sec']
     source = (ROOT / 'neoracer_ros2_driver' / 'controller.py').read_text()
-    default = re.search(r"declare_float_param\(self, 'reconnect_period_sec', ([0-9.]+)\)", source)
+    default = re.search(
+        r"declare_positive_param\(self, 'reconnect_period_sec', ([0-9.]+)\)", source
+    )
     assert default and float(default.group(1)) == wait == 1.0
     watchdog = load_script('watchdog')
     assert wait < watchdog.NODES['controller']['freshness_sec'] == 2.0

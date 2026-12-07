@@ -1,5 +1,6 @@
 """Unit tests for throttle math helpers and the shipped throttle caps."""
 
+import inspect
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -17,6 +18,7 @@ import pytest
 import yaml
 
 CONFIG = Path(__file__).resolve().parent.parent / 'config'
+NAN, INF = float('nan'), float('inf')
 # The mapping speed the cap is meant to give, in m/s (plan D12).
 MAPPING_SPEED_MPS = 0.5
 
@@ -49,6 +51,12 @@ class TestScaleSpeed:
         assert scale_speed(1.0, 0.17, 0.24) == pytest.approx(0.17)
         assert scale_speed(-1.0, 0.17, 0.24) == pytest.approx(-0.24)
 
+    @pytest.mark.parametrize('bad', [NAN, INF, -INF])
+    def test_a_speed_that_is_not_finite_stops(self, bad):
+        # clamp() alone would give the forward cap for NaN and +inf.
+        assert scale_speed(bad, 1.0, 1.0) == 0.0
+        assert scale_speed(bad, 0.17, 0.24) == 0.0
+
 
 class TestScaleSteering:
     def test_zero_passes_through(self):
@@ -65,6 +73,11 @@ class TestScaleSteering:
 
     def test_clamp_below_neg_one(self):
         assert scale_steering(-5.0, 0.625) == pytest.approx(-0.625)
+
+    @pytest.mark.parametrize('bad', [NAN, INF, -INF])
+    def test_an_angle_that_is_not_finite_steers_straight(self, bad):
+        assert scale_steering(bad, 0.625) == 0.0
+        assert scale_steering(bad, 0.625, cap=0.3) == 0.0
 
 
 class TestMappingSpeedCap:
@@ -125,6 +138,12 @@ class TestSpeedCap:
     @pytest.mark.parametrize('speed,expected', [(1.0, 0.167), (-1.0, -0.167), (0.1, 0.1)])
     def test_clips_without_scaling(self, speed, expected):
         assert cap_speed(scale_speed(speed, 1.0, 1.0), 0.167) == pytest.approx(expected)
+
+    def test_a_scale_that_is_not_finite_would_drive_at_the_cap(self):
+        # The reason the scales go through the guard: 0.0 * NaN is NaN, and
+        # cap_speed() turns NaN into the cap, so a stop would drive at the cap.
+        assert cap_speed(scale_speed(0.0, NAN, 1.0), 1.0) == 1.0
+        assert scale_steering(0.0, NAN) == 1.0
 
     def test_lowest_cap_wins_while_mapping(self):
         assert cap_speed(cap_speed(1.0, 0.167), 0.083) == pytest.approx(0.083)
@@ -213,6 +232,16 @@ class TestThrottleNodeCallbacks:
         self._status(node, mode='mapping')
         assert self._drive(node, 1.0, 0.0) == pytest.approx((0.05, 0.0))
 
+    @pytest.mark.parametrize('bad', [NAN, INF, -INF])
+    def test_a_field_that_is_not_finite_reads_as_zero_on_its_own(self, bad):
+        node = self._node()
+        assert self._drive(node, bad, bad) == (0.0, 0.0)
+        assert self._drive(node, bad, 1.0) == pytest.approx((0.0, 0.625))
+        assert self._drive(node, 0.5, bad) == pytest.approx((0.5, 0.0))
+        self._status(node, mode='mapping')
+        assert self._drive(node, bad, bad) == (0.0, 0.0)
+        assert self._drive(node, bad, 1.0) == pytest.approx((0.0, 0.625))
+
     def test_the_caps_line_is_logged_once_per_change(self):
         node = self._node()
         for mode in ('mapping', 'mapping', 'localization', 'off'):
@@ -225,7 +254,7 @@ class TestThrottleNodeCallbacks:
 
 
 class TestCapGuard:
-    """A mapping cap that is not above 0 is replaced by its default, with an error."""
+    """A cap that is not a finite number above 0 is replaced by its default, with an error."""
 
     @staticmethod
     def _node(**values):
@@ -235,7 +264,7 @@ class TestCapGuard:
         node.get_logger = lambda: node.logger
         return node
 
-    @pytest.mark.parametrize('bad', [-0.083, 0.0, float('nan')])
+    @pytest.mark.parametrize('bad', [-0.083, 0.0, NAN, INF])
     def test_a_bad_speed_cap_uses_the_default(self, bad):
         node = self._node(mapping_speed_cap=bad)
         assert node._positive_param('mapping_speed_cap', 0.083) == 0.083
@@ -251,3 +280,32 @@ class TestCapGuard:
         node = self._node(mapping_speed_cap=0.05)
         assert node._positive_param('mapping_speed_cap', 0.083) == 0.05
         node.logger.error.assert_not_called()
+
+    @pytest.mark.parametrize('bad', [-0.167, 0.0, NAN, INF])
+    def test_a_bad_speed_cap_is_off(self, bad):
+        # 0 would hold the car still, a negative cap would turn a stop into
+        # the cap, and a NaN cap would turn every command into NaN.
+        node = self._node(speed_cap=bad)
+        assert node._positive_param('speed_cap', 1.0) == 1.0
+        assert 'speed_cap must be a finite number above 0' in node.logger.error.call_args[0][0]
+
+    @pytest.mark.parametrize(
+        'name,fallback', [('max_speed_forward', 0.17), ('max_steering', 0.625)]
+    )
+    def test_a_bad_scale_uses_the_fallback(self, name, fallback):
+        node = self._node(**{name: NAN})
+        assert node._positive_param(name, fallback) == fallback
+        assert f'{name} must be a finite number above 0' in node.logger.error.call_args[0][0]
+
+    def test_every_cap_and_scale_is_read_through_the_guard(self):
+        source = inspect.getsource(ThrottleNode.__init__)
+        names = (
+            'max_speed_forward',
+            'max_speed_backward',
+            'max_steering',
+            'mapping_speed_cap',
+            'mapping_steering_cap',
+            'speed_cap',
+        )
+        for name in names:
+            assert f"self._positive_param('{name}'" in source

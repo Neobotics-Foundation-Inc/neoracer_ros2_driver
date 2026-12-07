@@ -88,6 +88,19 @@ case "${rest[0]}" in
 esac
 """
 LOGGER = '#!/bin/bash\necho "{name} $*" >> "$RC_LOG"\n'
+# Stub for scripts/neoracer_map.py, which `racecar service start|restart
+# autonomy` runs for the speed switch check: logs its action and, with
+# RC_SWITCH=down, stops the way the real script does with the switch DOWN.
+MAP_SCRIPT = r"""#!/usr/bin/env python3
+import os
+import sys
+
+with open(os.environ['RC_LOG'], 'a') as log:
+    log.write('neoracer_map.py ' + ' '.join(sys.argv[1:]) + '\n')
+if os.environ.get('RC_SWITCH') == 'down':
+    print('racecar map: the speed switch (Ch8) reads 1.00, not UP.', file=sys.stderr)
+    sys.exit(1)
+"""
 NMCLI = r"""#!/bin/bash
 # Stub: `nmcli -t -f NAME connection show` lists RC_CONNECTIONS, one name per
 # line; every other call is logged.
@@ -131,6 +144,7 @@ class Car:
         for name in ('sudo', 'git', 'colcon', 'ros2', 'journalctl'):
             (self.bin / name).write_text(LOGGER.format(name=name))
         (self.bin / 'hostname').write_text('#!/bin/bash\necho neoracer\n')
+        (self.bin / 'neoracer_map.py').write_text(MAP_SCRIPT)
         for stub in self.bin.iterdir():
             stub.chmod(0o755)
         (self.bin / 'python3').symlink_to(sys.executable)
@@ -155,6 +169,7 @@ class Car:
                 'RC_ACTIVE': '',
                 'RC_ENABLED': '',
                 'RACECAR_SYSTEMD_DIR': str(self.units),
+                'RACECAR_MAP_SCRIPT': str(self.bin / 'neoracer_map.py'),
             }
         )
         env.update(env_extra)
@@ -440,6 +455,37 @@ class TestService:
     def test_stopping_a_dashboard_stops_only_it(self, car):
         car.run('service', 'stop', 'pursuit', RC_ACTIVE='neoracer-pursuit neoracer-eps')
         assert car.calls() == ['sudo systemctl stop neoracer-pursuit.service']
+
+    @pytest.mark.parametrize('action', ['start', 'restart'])
+    def test_autonomy_reads_the_speed_switch_before_a_mapping_run(self, car, action):
+        result = car.run('service', action, 'autonomy')
+        assert result.returncode == 0, result.stderr
+        assert car.calls() == [
+            'neoracer_map.py start-check',
+            f'sudo systemctl {action} neoracer-autonomy.service',
+        ]
+
+    @pytest.mark.parametrize('action', ['start', 'restart'])
+    def test_autonomy_does_not_start_with_the_speed_switch_down(self, car, action):
+        result = car.run('service', action, 'autonomy', RC_SWITCH='down')
+        assert result.returncode == 1
+        assert 'the speed switch (Ch8) reads 1.00, not UP' in result.stderr
+        assert f'neoracer-autonomy was not {action}ed' in result.stderr
+        assert car.calls() == ['neoracer_map.py start-check']
+
+    def test_stopping_autonomy_reads_no_switch(self, car):
+        car.run('service', 'stop', 'autonomy', RC_SWITCH='down')
+        assert car.calls() == ['sudo systemctl stop neoracer-autonomy.service']
+
+    def test_other_units_read_no_switch(self, car):
+        car.run('service', 'start', 'teleop', RC_SWITCH='down')
+        assert car.calls() == ['sudo systemctl start neoracer-teleop.service']
+
+    def test_help_says_the_autonomy_start_reads_the_switch(self, car):
+        service_help = ' '.join(car.run('service', 'help').stdout.split())
+        top_help = ' '.join(car.run('help').stdout.split())
+        assert "a mapping run needs the handset's speed switch UP" in service_help
+        assert 'mapping needs the speed switch UP' in top_help
 
     def test_a_unit_that_is_not_installed_is_named(self, car):
         result = car.run('service', 'start', 'mapview', RC_INSTALLED='neoracer-teleop')

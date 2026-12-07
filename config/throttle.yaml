@@ -4,7 +4,8 @@ throttle_node:
     # controller maps to m/s (max_speed_mps) and degrees (max_steering_angle_deg)
     # in controller.yaml. Speed runs the full range. Steering stays at 0.625
     # (the v1 +/-2500 offset): past that the servo is commanded beyond full
-    # lock and stalls against the linkage.
+    # lock and stalls against the linkage. A value that is not a finite number
+    # above 0 is logged and replaced by the fallback (0.17, 0.24, 0.625).
     max_speed_forward: 1.0
     max_speed_backward: 1.0
     max_steering: 0.625
@@ -14,12 +15,13 @@ throttle_node:
     # change it whenever max_speed_mps changes. Smaller commands pass unchanged;
     # the ESP32 speed loop has no floor. On the floor the dev car's encoder read
     # about 0.55 m/s at this value, with no stall or oscillation (2026-11-12).
-    # A value that is not above 0 is logged and replaced by 0.083.
+    # A value that is not a finite number above 0 is logged and replaced by
+    # 0.083.
     mapping_speed_cap: 0.083
     # While mapping, /motor steering is clipped to this; 1.0 is off. It is a
     # fraction of /motor steering, which max_steering already limits to 0.625,
     # so any value of 0.625 or more is off. Not tuned on the NeoRacer yet. A
-    # value that is not above 0 is logged and replaced by 1.0.
+    # value that is not a finite number above 0 is logged and replaced by 1.0.
     mapping_steering_cap: 1.0
     # Speed clipped to this for every source at all times; 1.0 is off. Unlike
     # max_speed_forward it clips instead of scaling, so a command below the cap
@@ -31,7 +33,8 @@ throttle_node:
     # 1.0 m/s and 0.083 (mapping_speed_cap) is about 0.5 m/s; change it
     # whenever max_speed_mps changes. The per-car value goes in
     # params/throttle.yaml of the car profile (~/.config/racecar). The lowest
-    # active cap wins (mapping_speed_cap while mapping).
+    # active cap wins (mapping_speed_cap while mapping). A value that is not a
+    # finite number above 0 is logged and replaced by 1.0.
     speed_cap: 1.0
     # No steering trim here. The trim is set in the ESP32 firmware with
     # `trim set`, so it also applies to manual driving, and steering_trim_deg

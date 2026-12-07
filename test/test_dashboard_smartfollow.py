@@ -7,10 +7,11 @@ callbacks are driven with hand-built messages. Scans follow the LakiBeam's
 pattern: 1440 points over 360 degrees, scan zero at the nose.
 """
 
+import copy
 import math
 import time
 
-from conftest import load_script
+from conftest import load_script, post_json
 import pytest
 from sensor_msgs.msg import LaserScan
 from vision_msgs.msg import (
@@ -154,6 +155,17 @@ def test_update_group_namespaces_colliding_keys(params):
 def test_update_group_clamps_speed(params):
     sf._update_group('car', sf.CAR_KEYS, {'speed': 9.0})
     assert params['car']['speed'] == sf.MAX_SPEED
+
+
+def test_a_posted_value_that_is_not_a_finite_number_is_skipped(params):
+    # The clamp alone would turn a NaN speed into MAX_SPEED.
+    before = copy.deepcopy(params)
+    wall, car = {'speed': math.inf, 'kp': 0.9}, {'speed': math.nan}
+    body = {'target_hold': math.nan, 'wall': wall, 'car': car}
+    assert post_json(sf.Handler, '/params', body) == b'ok'
+    assert params['wall']['kp'] == 0.9
+    params['wall']['kp'] = before['wall']['kp']
+    assert params == before
 
 
 # ---- wall following ----
@@ -332,6 +344,16 @@ def test_the_model_name_takes_the_profile_override(tmp_path, car_profile_dir):
         'inference_node:\n  ros__parameters:\n    model_path: cars.engine\n'
     )
     assert sf.read_model_name(tmp_path) == 'cars.engine'
+
+
+def test_the_profile_skips_a_value_that_is_not_a_finite_number(params):
+    shipped = copy.deepcopy(params)
+    sf.YAML_PATH.parent.mkdir(parents=True)
+    sf.YAML_PATH.write_text('wall:\n  speed: .nan\n  kp: 0.9\ntarget_hold: .inf\n')
+    sf.load_params()
+    assert sf._params['wall']['speed'] == shipped['wall']['speed'] == 0.0
+    assert sf._params['wall']['kp'] == 0.9
+    assert sf._params['target_hold'] == shipped['target_hold']
 
 
 def test_an_empty_block_in_the_profile_keeps_the_shipped_one(params):

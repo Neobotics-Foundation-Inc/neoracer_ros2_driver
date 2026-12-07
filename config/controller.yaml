@@ -10,12 +10,17 @@ controller_node:
     # without a restart. Upstream waits 2.0 s. The NeoRacer waits 1.0 s because
     # the watchdog restarts the controller when /imu/fused is stale past 2.0 s
     # (scripts/watchdog.py), and a wait of 2 s or more lets it restart the
-    # whole node before the port is open again.
+    # whole node before the port is open again. A value that is not a finite
+    # number above 0 is logged and replaced by 1.0.
     reconnect_period_sec: 1.0
 
     # ---- Drive command mapping (normalized /motor -> firmware "v <m/s> <deg>") ----
     # speed_mps  = clamp(/motor.speed, -1, 1)        * max_speed_mps
     # steer_deg  = clamp(/motor.steering_angle,-1,1) * max_steering_angle_deg + steering_trim_deg
+    # A NaN or infinite /motor field reads as 0 before the clamp (limits.finite).
+    # max_speed_mps and max_steering_angle_deg must be finite numbers above 0: a
+    # NaN there would send `v nan` to the board. A bad value is logged and
+    # replaced by 6.0 or 30.0.
     max_speed_mps: 6.0          # m/s at full normalized throttle (tune on-car)
     max_steering_angle_deg: 30.0
     # Stays 0. The steering trim is set in the ESP32 firmware with `trim set`,
