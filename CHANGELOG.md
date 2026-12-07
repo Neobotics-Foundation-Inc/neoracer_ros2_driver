@@ -9,6 +9,9 @@ All notable changes to this project. Format: Keep a Changelog
 - `speed_cap` in `config/throttle.yaml` clips the `/motor` speed for every source at all times, 1.0 (off) by default. Unlike `max_speed_forward` it clips instead of scaling, so a command below the cap drives as before. 0.167 holds the car to about 1.0 m/s; the per-car value goes in the car profile, `params/throttle.yaml`. While mapping, the lower of `speed_cap` and `mapping_speed_cap` applies.
 - The controller counts the ESP32 link and reports it on `/diagnostics` once a second as `controller: esp32 link`: the lines accepted, the state frame rate, the longest gap between state frames by the Jetson's clock, parse failures, unknown lines and reconnects (`neoracer_ros2_driver/controller_link.py`). An `esp32 link` row in `racecar status` and a Link chip on the 8080 page read it, and both take the rate of `/imu/fused`, `/odom` and `/encoder/speed` from the report in place of counting those topics. On a read error the controller now closes the port, waits `reconnect_period_sec` (1.0 s) and opens it again, in place of leaving its read loop.
 
+### Changed
+- The calibration steps that drive the car (`racecar calibrate lidar`, `steering` and `dynamics`) read `speed_cap` with the other throttle limits. A step whose speed is above the cap stops before any node starts, and its message names the cap and the car profile's `params/throttle.yaml`, where to raise it.
+
 ## [0.9.0] - 2026-11-27
 
 This release v0.9.0 adds mapping and localization, guided calibration, a whole-car status check and bag recording to the NeoRacer. The 8080 page becomes an apps page, the seven lab dashboards now ship in the driver, and setup installs all of it.
