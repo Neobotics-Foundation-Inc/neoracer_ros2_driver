@@ -4,7 +4,8 @@ throttle_node:
     # controller maps to m/s (max_speed_mps) and degrees (max_steering_angle_deg)
     # in controller.yaml. Speed runs the full range. Steering stays at 0.625
     # (the v1 +/-2500 offset): past that the servo is commanded beyond full
-    # lock and stalls against the linkage.
+    # lock and stalls against the linkage. A value that is not a finite number
+    # above 0 is logged and replaced by the fallback (0.17, 0.24, 0.625).
     max_speed_forward: 1.0
     max_speed_backward: 1.0
     max_steering: 0.625

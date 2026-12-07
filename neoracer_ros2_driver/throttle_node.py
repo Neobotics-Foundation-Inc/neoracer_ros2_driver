@@ -58,9 +58,9 @@ class ThrottleNode(Node):
         self.declare_parameter('mapping_steering_cap', 1.0)
         self.declare_parameter('speed_cap', 1.0)
 
-        self._max_fwd = self.get_parameter('max_speed_forward').value
-        self._max_back = self.get_parameter('max_speed_backward').value
-        self._max_steer = self.get_parameter('max_steering').value
+        self._max_fwd = self._positive_param('max_speed_forward', 0.17)
+        self._max_back = self._positive_param('max_speed_backward', 0.24)
+        self._max_steer = self._positive_param('max_steering', 0.625)
         self._mapping_cap = self._positive_param('mapping_speed_cap', 0.083)
         self._mapping_steer = self._positive_param('mapping_steering_cap', 1.0)
         self._speed_cap = self._positive_param('speed_cap', 1.0)
@@ -90,12 +90,13 @@ class ThrottleNode(Node):
 
     def _positive_param(self, name: str, default: float) -> float:
         """
-        Return a cap parameter, or its default when it is not a finite number above 0.
+        Return a cap or scale parameter, or its default when it is not a finite number above 0.
 
         A negative cap would turn every command, a stop included, into the
         positive cap; a cap of 0 would hold the car still; a NaN cap would
         turn every command into NaN, which the controller reads as a stop;
-        an infinite cap is no cap.
+        an infinite cap is no cap. A NaN scale would turn every command, a
+        stop included, into NaN, which cap_speed() turns into the cap.
         """
         value = float(self.get_parameter(name).value)
         if math.isfinite(value) and value > 0.0:

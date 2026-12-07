@@ -642,6 +642,13 @@ def test_a_good_reopen_wait_is_kept_without_an_error(controller):
     assert node.log.lines == []
 
 
+def test_the_drive_scales_are_read_through_the_guard():
+    # A NaN max_speed_mps would send `v nan` to the board for every command.
+    source = (ROOT / 'neoracer_ros2_driver' / 'controller.py').read_text()
+    for name, default in (('max_speed_mps', '6.0'), ('max_steering_angle_deg', '30.0')):
+        assert f"declare_positive_param(self, '{name}', {default})" in source
+
+
 def test_the_reopen_wait_is_under_the_watchdogs_freshness_window():
     # The watchdog restarts the controller when /imu/fused is stale past its
     # freshness window; the reopen must land first (plan D8).

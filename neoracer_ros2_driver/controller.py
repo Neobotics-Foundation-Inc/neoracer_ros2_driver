@@ -176,8 +176,8 @@ class ControllerNode(Node):
         self._reconnect_period = declare_positive_param(self, 'reconnect_period_sec', 1.0)
 
         # Drive command mapping (normalized /motor -> firmware m/s + degrees).
-        self.max_speed_mps = declare_float_param(self, 'max_speed_mps', 6.0)
-        self.max_steering_angle_deg = declare_float_param(self, 'max_steering_angle_deg', 30.0)
+        self.max_speed_mps = declare_positive_param(self, 'max_speed_mps', 6.0)
+        self.max_steering_angle_deg = declare_positive_param(self, 'max_steering_angle_deg', 30.0)
         self.steering_trim_deg = declare_float_param(self, 'steering_trim_deg', 0.0)
 
         # Frames.

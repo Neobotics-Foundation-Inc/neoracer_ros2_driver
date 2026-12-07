@@ -139,6 +139,12 @@ class TestSpeedCap:
     def test_clips_without_scaling(self, speed, expected):
         assert cap_speed(scale_speed(speed, 1.0, 1.0), 0.167) == pytest.approx(expected)
 
+    def test_a_scale_that_is_not_finite_would_drive_at_the_cap(self):
+        # The reason the scales go through the guard: 0.0 * NaN is NaN, and
+        # cap_speed() turns NaN into the cap, so a stop would drive at the cap.
+        assert cap_speed(scale_speed(0.0, NAN, 1.0), 1.0) == 1.0
+        assert scale_steering(0.0, NAN) == 1.0
+
     def test_lowest_cap_wins_while_mapping(self):
         assert cap_speed(cap_speed(1.0, 0.167), 0.083) == pytest.approx(0.083)
         assert cap_speed(cap_speed(1.0, 0.05), 0.083) == pytest.approx(0.05)
@@ -283,7 +289,23 @@ class TestCapGuard:
         assert node._positive_param('speed_cap', 1.0) == 1.0
         assert 'speed_cap must be a finite number above 0' in node.logger.error.call_args[0][0]
 
-    def test_every_cap_is_read_through_the_guard(self):
+    @pytest.mark.parametrize(
+        'name,fallback', [('max_speed_forward', 0.17), ('max_steering', 0.625)]
+    )
+    def test_a_bad_scale_uses_the_fallback(self, name, fallback):
+        node = self._node(**{name: NAN})
+        assert node._positive_param(name, fallback) == fallback
+        assert f'{name} must be a finite number above 0' in node.logger.error.call_args[0][0]
+
+    def test_every_cap_and_scale_is_read_through_the_guard(self):
         source = inspect.getsource(ThrottleNode.__init__)
-        for name in ('mapping_speed_cap', 'mapping_steering_cap', 'speed_cap'):
+        names = (
+            'max_speed_forward',
+            'max_speed_backward',
+            'max_steering',
+            'mapping_speed_cap',
+            'mapping_steering_cap',
+            'speed_cap',
+        )
+        for name in names:
             assert f"self._positive_param('{name}'" in source
