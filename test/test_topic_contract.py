@@ -553,7 +553,7 @@ TABLE = (
         '/battery',
         'sensor_msgs/msg/BatteryState',
         publishers=(End('controller_node', f'{CONTROLLER}:253', BE),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:222', BE),),
+        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:227', BE),),
         evidence=(
             (CONTROLLER, "create_publisher(BatteryState, '/battery', qos_profile_sensor_data)"),
         ),
