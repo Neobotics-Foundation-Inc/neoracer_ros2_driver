@@ -205,8 +205,9 @@ browser buttons/keys ─▶ POST /cmd ─▶ _cmd ─┐                       �
   publishes current as NaN; `battery_reading` turns it into None, because
   JSON cannot carry NaN and the page would stop updating.
 - POST /text records text for the 8x8 dot matrix, and `_actuate` sends it on
-  `/dotmatrix/text` once. The panel holds and scrolls the last text, so
-  sending it again would restart the scroll. The NeoRacer's matrix takes no
+  `/dotmatrix/text` once. The panel holds and scrolls the last text and
+  restarts the scroll on every write, so `led_matrix_node` writes a text only
+  when it differs from the last one written. The NeoRacer's matrix takes no
   pixels and the car has no LED strip, so upstream's pixel and LED editors
   are not here.
 - Charts are drawn by the shared `/ui/charts.js`.

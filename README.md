@@ -52,6 +52,7 @@ FlySky RC ──(ESP32)──> controller ──/joy──> gamepad_node ──/
 LakiBeam1 ──(UDP)──> lakibeam1_scan_node ──/scan
 USB webcam ────────> camera ──/camera/color  (JPEG-in-Image) ──> inference_node ──/edgetpu/inference
 student library ──/dotmatrix/text──> led_matrix ──(USB-UART)──> 8×8 display
+battery_guard ──/dotmatrix/alert──> led_matrix  (LOW BATT or CHARGE NOW while the pack is low, ahead of the student's text)
 ```
 
 Published topics:
@@ -76,7 +77,7 @@ Safety and uptime layers:
 - **Mux** forwards fresh `/drive` and publishes zero once it is older than `command_timeout_sec` (0.5 s), so a stopped program stops the car. A lost handset does not zero it; see `config/mux.yaml`.
 - **Watchdog** (`scripts/watchdog.py`) supervises the control and sensor nodes, restarts a dead node, and monitors `/imu/fused` and `/scan` freshness.
 - **Seven systemd units at boot** (`neoracer-{data,teleop,watchdog,dashboard,jupyter,mapview,battery-guard}.service`), wired with `BindsTo=`/`Wants=` so the watchdog follows teleop up and down. `neoracer-autonomy.service` runs SLAM on top of teleop on demand. Setup installs it but does not enable it; see [Autonomy: SLAM](#autonomy-slam).
-- **Battery guard** (`scripts/battery_guard.py`) warns on every terminal when the pack voltage is low. It warns only; the board stops the motor by itself below 10.8 V. See [Battery guard](#battery-guard).
+- **Battery guard** (`scripts/battery_guard.py`) warns on every terminal and on the 8x8 display when the pack voltage is low. It warns only; the board stops the motor by itself below 10.8 V. See [Battery guard](#battery-guard).
 - **Launch wrapper** (`scripts/launch_teleop.sh`) creates `~/logs/<timestamp>/`, updates `~/logs/latest`, sweeps FastRTPS SHM orphans, and `exec`s `ros2 launch` so systemd tracks the launch PID.
 
 ## Quickstart (fresh JetPack 6.2 install)
@@ -381,13 +382,14 @@ The guard reads `/battery/state` (one reading about every 2 s) and compares the 
 
 | Level | When | What happens |
 |---|---|---|
-| `warn` | the median at or under `warn_cell_volts` per cell (3.7 V, 11.1 V for the 3S pack): the voltage the 8080 page's battery card calls low | A red line on every terminal of the racecar user (SSH, local consoles) and in the tmux status bar: "Low battery: Charge or swap the battery." |
-| `floor` | the median at or under `floor_cell_volts` per cell (3.65 V, 10.95 V), upstream's floor, between the first level and the board's stop | A red line on the same terminals and in the tmux status bar: "Low battery: charge now." The level on `/battery/estimate` reads `floor`. |
+| `warn` | the median at or under `warn_cell_volts` per cell (3.7 V, 11.1 V for the 3S pack): the voltage the 8080 page's battery card calls low | A red line on every terminal of the racecar user (SSH, local consoles) and in the tmux status bar: "Low battery: Charge or swap the battery." LOW and BATT in turn on the 8x8 display. |
+| `floor` | the median at or under `floor_cell_volts` per cell (3.65 V, 10.95 V), upstream's floor, between the first level and the board's stop | A red line on the same terminals and in the tmux status bar: "Low battery: charge now." The level on `/battery/estimate` reads `floor`. CHARGE and NOW in turn on the display. |
 
 A level is set as soon as the median reaches it, from at least 12 readings in the 30 s window, and it clears once the median has stayed above it for 60 s. Readings older than 5 s or outside 3.0 to 4.3 V per cell never warn, so a car running from USB power alone, where the board reads about 1 V, stays quiet.
 
 - Status: `/battery/estimate` (`diagnostic_msgs/DiagnosticStatus`, latched, 1 Hz) carries `level`, `valid`, `volts` and `cells`; `soc`, `power_w` and `minutes_left` are empty, because the board reports no current. `journalctl -u neoracer-battery-guard -f` shows each level change.
 - Log: `<data root>/health/battery/<start>_guard.csv`, one line per reading, saved line by line. A bench run with one of the flags below writes `<start>_guard_bench.csv` instead, so a forced level never reads as a real event later.
+- Display: while a level holds, the guard sends its word on `/dotmatrix/alert` (`std_msgs/String`) every 0.5 s, one word a second (`WORD_SEC` in `scripts/battery_display.py`). `led_matrix_node` writes the word ahead of a student's `/dotmatrix/text`, and writes the student's text, or the idle text, back about 2 s after the last word (`alert_timeout_sec` in `config/led_matrix.yaml`). The node writes a text only when it differs from the last one written, because the panel restarts its scroll on every write.
 - Settings: `config/battery.yaml`; the car profile's `params/battery.yaml` overrides it, as [Launch](#launch) describes.
 - Bench check without draining the battery: stop the service with `racecar service stop battery-guard`, then from the driver folder run `python3 scripts/battery_guard.py --warn-cell-volts 4.3` for the first level or `python3 scripts/battery_guard.py --floor-cell-volts 4.3` for the stronger one. Each flag raises its level above the pack voltage for that run only, so the level shows after about 25 s, with the level's red line on the terminals. Ctrl+C ends the run; then start the service again with `racecar service start battery-guard`.
 
@@ -566,7 +568,7 @@ ros2 launch neoracer_ros2_driver teleop.launch.py inference_enable:=false
 
 The systemd service is the normal way to run the car: headless, started on every boot once enabled. `racecar teleop` runs the same stack in the foreground for interactive debugging. Startup logs stream, then it goes quiet and holds the terminal while the car is live; the quiet period is normal operation, not a hang. Ctrl+C stops it. Stop the service first, as the two cannot share the serial ports.
 
-Configuration lives in `config/`, loaded by each node's launch file: `controller.yaml` (serial port, m/s mapping, FlySky channel map), `throttle.yaml` (speed and steering caps, the lower caps used while mapping, and `speed_cap`, a clip on the speed of every source; a cap that is not a finite number above 0 is logged and replaced by its default), `gamepad.yaml` and `mux.yaml` (axis indices, arming buttons), `autonomy.yaml` (the localized limits and the scan fit for `autonomy_node`), `slam_mapping.yaml`, `slam_localization.yaml` and `amcl.yaml` (the autonomy launch), `foxglove.yaml` (the Foxglove bridge, with `foxglove:=true`), `camera.yaml`, `led_matrix.yaml`, `inference.yaml` (weights, thresholds, inference rate), `battery.yaml` (the battery guard's two levels and its plausible range; the guard reads it, not a launch file).
+Configuration lives in `config/`, loaded by each node's launch file: `controller.yaml` (serial port, m/s mapping, FlySky channel map), `throttle.yaml` (speed and steering caps, the lower caps used while mapping, and `speed_cap`, a clip on the speed of every source; a cap that is not a finite number above 0 is logged and replaced by its default), `gamepad.yaml` and `mux.yaml` (axis indices, arming buttons), `autonomy.yaml` (the localized limits and the scan fit for `autonomy_node`), `slam_mapping.yaml`, `slam_localization.yaml` and `amcl.yaml` (the autonomy launch), `foxglove.yaml` (the Foxglove bridge, with `foxglove:=true`), `camera.yaml`, `led_matrix.yaml` (the display's port and idle text, and the battery guard's alert input with its 2 s window), `inference.yaml` (weights, thresholds, inference rate), `battery.yaml` (the battery guard's two levels and its plausible range; the guard reads it, not a launch file).
 
 A car's own values go in the car profile, `~/.config/racecar/params/<name>.yaml`, which each launch file loads after the shipped file, so the profile's keys win and a driver update keeps them. The file has the shape of the shipped one: the node name, `ros__parameters`, then only the keys this car changes, written as floats. This `params/throttle.yaml` holds the car to about 1.0 m/s for every command from the Jetson, the student library included, after `racecar service restart teleop`:
 
@@ -598,7 +600,7 @@ The battery guard's settings work the same way: `params/battery.yaml` in the car
 
 **`/imu/fused`, `/odom` or `/encoder/speed` is silent for a moment after a program starts.** The controller publishes these three topics only while they have a subscriber, and reads the subscriber counts once a second (`LISTENER_REFRESH_SEC` in `neoracer_ros2_driver/controller.py`), so a new subscriber gets its first message within about 2 s (discovery plus that second) and the full rate from then on. The student library's `rc.physics` reads zeros until then, and the System Health page's IMU and encoder panels fill about 2 s after the page opens. Every other topic is never gated, so `racecar status` counts them over its whole window.
 
-**A red "Low battery" line on the terminal.** The battery guard's first level: the pack's 30 s median voltage is at or under `warn_cell_volts` per cell (`config/battery.yaml`). The line is written when the first level is entered, and the tmux status bar shows it for 15 s. Charge or swap the battery. The car keeps running; the board stops the motor by itself once the pack reads below 10.8 V for 3 s. `ros2 topic echo /battery/estimate` shows the level and the voltage. See [Battery guard](#battery-guard).
+**A red "Low battery" line on the terminal, LOW and BATT on the display.** The battery guard's first level: the pack's 30 s median voltage is at or under `warn_cell_volts` per cell (`config/battery.yaml`). The line is written when the first level is entered, and the tmux status bar shows it for 15 s. The display shows the words while the level holds, ahead of a student's text, and gives the text back about 2 s after the level clears; CHARGE and NOW mean the stronger level. Charge or swap the battery. The car keeps running; the board stops the motor by itself once the pack reads below 10.8 V for 3 s. `ros2 topic echo /battery/estimate` shows the level and the voltage. See [Battery guard](#battery-guard).
 
 **JetPack dpkg errors.** Reset the dpkg info directory:
 
