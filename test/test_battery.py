@@ -1,9 +1,9 @@
 """Unit tests for battery: charge curve, cell count, config, estimate, capacity learning."""
 
 from itertools import pairwise
+import math
 from pathlib import Path
 
-import pytest
 from neoracer_ros2_driver.battery import (
     battery_soc,
     BatteryConfig,
@@ -15,17 +15,29 @@ from neoracer_ros2_driver.battery import (
     estimate,
     soc_percent,
 )
+import pytest
 import yaml
 
 CONFIG = Path(__file__).parent.parent / 'config' / 'battery.yaml'
 NOW = 1000.0
-# Charge left at the 7.1 V floor on the default curve: 2% at 7195 mV, 0% at 7000.
-FLOOR_SOC = 2.0 * 100 / 195
+# The shipped floor on a 2S battery, and the charge left there on the default
+# curve. Upstream's cases run on its 2S curve; the floor is read from the
+# config, so a change there moves these with it.
+FLOOR_2S_V = 2 * BatteryConfig().floor_cell_volts
+FLOOR_SOC = soc_percent(FLOOR_2S_V, CURVE_MV, CURVE_PCT)
+CAPACITY_AH = BatteryConfig().capacity_mah / 1000.0
+# The board stops the motor below this pack voltage, held 3 s.
+BOARD_STOP_V = 10.8
 
 
 def _steady(volts, amps, n=300, now=NOW):
     """Return n samples at 1 Hz ending at `now`."""
     return [(now - n + 1 + k, volts, amps) for k in range(n)]
+
+
+def _board(volts, n=60, now=NOW, amps=math.nan):
+    """Return n samples at the board's 0.5 Hz with no current reading, ending at `now`."""
+    return [(now - 2.0 * (n - 1 - k), volts, amps) for k in range(n)]
 
 
 class TestSocPercent:
@@ -84,12 +96,22 @@ class TestConfig:
         cfg = BatteryConfig.from_params({'curve_mv': [8400, 7000], 'curve_pct': [100, 0]})
         assert cfg.curve_mv == (8400, 7000)
 
-    def test_floor_and_plausible_scale_with_cells(self):
+    def test_levels_and_plausible_scale_with_cells(self):
         cfg = BatteryConfig()
-        assert cfg.floor_volts(2) == pytest.approx(7.1)
-        assert cfg.floor_volts(3) == pytest.approx(10.65)
+        assert cfg.warn_volts(3) == pytest.approx(1.5 * cfg.warn_volts(2))
+        assert cfg.floor_volts(3) == pytest.approx(1.5 * cfg.floor_volts(2))
         assert cfg.plausible(7.5, 2) and not cfg.plausible(11.1, 2)
         assert cfg.plausible(11.1, 3) and not cfg.plausible(7.5, 3)
+
+    def test_shipped_levels_fit_the_3s_pack_and_the_board_stop(self):
+        # Three cells fixed, the first level above the stronger one, and both
+        # above the voltage at which the board stops the motor, so the guard
+        # warns before the board acts. About 1 V on USB power alone is
+        # outside the plausible range, so a car on the bench never warns.
+        cfg = BatteryConfig()
+        assert cfg.cells == 3
+        assert cfg.warn_volts(3) > cfg.floor_volts(3) > BOARD_STOP_V
+        assert not cfg.plausible(1.0, 3)
 
     @pytest.mark.parametrize(
         'mv,pct',
@@ -121,7 +143,8 @@ class TestConfig:
 
 
 class TestEstimate:
-    # The curve and window math without the load correction.
+    # The curve and window math without the load correction, on upstream's
+    # 2S curve with a current reading, as upstream's car gives one.
     cfg = BatteryConfig(r_internal_ohm=0.0)
 
     def test_steady_discharge(self):
@@ -129,8 +152,8 @@ class TestEstimate:
         assert est.valid
         assert est.soc == pytest.approx(50.0)
         assert est.power_w == pytest.approx(15.09)
-        # The charge above the floor, of 4.7 Ah, at 2 A.
-        assert est.minutes_left == pytest.approx((50.0 - FLOOR_SOC) / 100 * 4.7 / 2.0 * 60)
+        # The charge above the floor, of the shipped capacity, at 2 A.
+        assert est.minutes_left == pytest.approx((50.0 - FLOOR_SOC) / 100 * CAPACITY_AH / 2.0 * 60)
 
     def test_capacity_override(self):
         est = estimate(_steady(7.545, 2.0), NOW, self.cfg, cells=2, capacity_mah=4000.0)
@@ -185,13 +208,46 @@ class TestEstimate:
         cfg = BatteryConfig(r_internal_ohm=0.03, curve_amps=2.0)
         assert estimate(_steady(7.545, 2.0), NOW, cfg, cells=2).soc == pytest.approx(50.0)
 
-    def test_shipped_defaults_correct_and_shut_down(self):
+    def test_shipped_defaults_correct_and_warn_only(self):
         cfg = BatteryConfig()
-        assert (cfg.r_internal_ohm, cfg.curve_amps, cfg.shutdown_enabled) == (0.030, 2.3, True)
+        assert (cfg.r_internal_ohm, cfg.curve_amps, cfg.shutdown_enabled) == (0.030, 2.3, False)
 
-    @pytest.mark.parametrize('volts', [7.1, 7.05, 7.0])
+    @pytest.mark.parametrize('volts', [FLOOR_2S_V, FLOOR_2S_V - 0.05, 7.0])
     def test_no_time_left_at_or_below_the_floor(self, volts):
         assert estimate(_steady(volts, 2.5), NOW, self.cfg, cells=2).minutes_left == 0.0
+
+
+class TestNoCurrent:
+    """The NeoRacer case: the board reports the pack voltage and the current is NaN."""
+
+    cfg = BatteryConfig()
+
+    @pytest.mark.parametrize('amps', [math.nan, math.inf, -math.inf])
+    def test_volts_only(self, amps):
+        est = estimate(_board(11.5, amps=amps), NOW, self.cfg, cells=3)
+        assert est.valid and est.volts == 11.5
+        assert est.soc is None and est.power_w is None and est.minutes_left is None
+
+    def test_one_bad_current_in_the_window_drops_the_values(self):
+        samples = _steady(11.3, 2.0)
+        samples[100] = (samples[100][0], 11.3, math.nan)
+        est = estimate(samples, NOW, self.cfg, cells=3)
+        assert est.valid and est.volts == 11.3
+        assert est.soc is None and est.power_w is None and est.minutes_left is None
+
+    def test_bad_current_outside_the_window_is_ignored(self):
+        old = [(t - 600, v, math.nan) for t, v, _ in _steady(11.3, 0.0)]
+        est = estimate(old + _steady(11.3, 2.0), NOW, BatteryConfig(r_internal_ohm=0.0), cells=3)
+        assert est.soc is not None and est.power_w == pytest.approx(11.3 * 2.0)
+
+    def test_half_hertz_readings_stay_fresh_within_stale_sec(self):
+        # One reading every 2 s: the newest is at most 2 s old, and one missed
+        # reading leaves it 4 s old, still under stale_sec.
+        assert estimate(_board(11.5), NOW + 4.0, self.cfg, cells=3).valid
+        assert not estimate(_board(11.5), NOW + 6.0, self.cfg, cells=3).valid
+
+    def test_usb_power_reading_is_implausible(self):
+        assert not estimate(_board(1.0), NOW, self.cfg, cells=3).valid
 
 
 def _discharge(learner, true_mah, amps=2.0, to_drop=50.0, start_soc=95.0, skip=()):
@@ -212,7 +268,7 @@ class TestCapacityLearner:
     def test_config_value_before_the_minimum_drop(self):
         learner = _discharge(CapacityLearner(self.cfg), 4000.0, to_drop=15.0)
         assert learner.measured_mah is None
-        assert learner.capacity_mah == 4700.0
+        assert learner.capacity_mah == self.cfg.capacity_mah
 
     def test_measures_a_smaller_battery(self):
         learner = _discharge(CapacityLearner(self.cfg), 4000.0, to_drop=45.0)
@@ -221,11 +277,12 @@ class TestCapacityLearner:
 
     def test_blends_between_the_drops(self):
         learner = _discharge(CapacityLearner(self.cfg), 4000.0, to_drop=30.0)
-        assert learner.capacity_mah == pytest.approx(4350.0, rel=0.01)
+        halfway = (self.cfg.capacity_mah + 4000.0) / 2
+        assert learner.capacity_mah == pytest.approx(halfway, rel=0.01)
 
     def test_clamps_to_the_ratio(self):
         learner = _discharge(CapacityLearner(self.cfg), 10000.0, to_drop=45.0)
-        assert learner.capacity_mah == pytest.approx(1.2 * 4700.0)
+        assert learner.capacity_mah == pytest.approx(1.2 * self.cfg.capacity_mah)
 
     def test_fills_a_gap_at_the_last_current(self):
         learner = _discharge(CapacityLearner(self.cfg), 4000.0, to_drop=45.0, skip=[(600, 1200)])
@@ -243,4 +300,14 @@ class TestCapacityLearner:
         learner = _discharge(CapacityLearner(self.cfg), 4000.0, to_drop=45.0)
         learner.update(1e6, 2.0, 95.0)
         assert learner.drop_pct == 0.0
-        assert learner.capacity_mah == 4700.0
+        assert learner.capacity_mah == self.cfg.capacity_mah
+
+    def test_off_with_no_current(self):
+        # Two hours of the board's readings with the charge falling 45 points
+        # and no current: nothing is counted, and the capacity stays as shipped.
+        learner = CapacityLearner(self.cfg)
+        for k in range(3600):
+            learner.update(2.0 * k, math.nan, 95.0 - k * 45.0 / 3600)
+        assert learner.drop_pct == 0.0 and learner.measured_mah is None
+        assert learner.capacity_mah == self.cfg.capacity_mah
+        assert not any(math.isnan(v) for v in (learner.capacity_mah, learner.drop_pct))

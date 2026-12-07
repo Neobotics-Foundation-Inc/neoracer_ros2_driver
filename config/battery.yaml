@@ -1,64 +1,76 @@
 battery_guard:
   ros__parameters:
-    # Gens ace 5000 mAh 2S LiPo. Charge usable down to 3.5 V per cell under
-    # the car's load; the rated 5000 includes charge below that. The guard
-    # also measures the battery in the car during the run and moves toward
-    # that value (learn_* below).
-    capacity_mah: 4700.0
+    # The drive battery is a 3S LiPo the owner supplies; the reference pack is
+    # rated 5200 mAh. The capacity feeds the time-left estimate and the
+    # learner (learn_* below), which both need a current reading. The board
+    # reports none, so this release never uses the value.
+    capacity_mah: 5200.0
 
-    # Cells in series. 0 reads the count from the first voltage (3.3 to
-    # 4.35 V per cell).
-    cells: 0
+    # Cells in series. The NeoRacer pack is 3S, so the count is fixed here.
+    # 0 reads the count from the first voltage (3.3 to 4.35 V per cell), as
+    # upstream ships it. On USB power alone the board reads about 1 V, and a
+    # count read then would hold for the whole run.
+    cells: 3
 
     # Charge left (%) against battery voltage under load (mV), highest first,
     # for a battery of curve_cells cells; other counts scale it per cell.
-    # Measured on full discharges; the PIT firmware's LED bar uses the same
-    # table. Both lists must keep the same length.
+    # Upstream's curve, measured on its 2S pack; kept for the estimate, which
+    # needs a current. Both lists must keep the same length.
     curve_cells: 2
     curve_mv: [8400, 8200, 8110, 8050, 7860, 7740, 7620, 7545,
                7485, 7450, 7395, 7305, 7280, 7195, 7000]
     curve_pct: [100, 100, 95, 90, 80, 70, 60, 50,
                 40, 30, 20, 10, 5, 2, 0]
 
-    # The curve was measured at curve_amps (the car idling with teleop). Each
-    # reading is raised by r_internal_ohm times its current above that, so the
-    # sag while driving does not read as charge used. 0.030: fitted from the
-    # voltage against the current on idle and driving discharges.
+    # The curve was measured at curve_amps (upstream's car idling with teleop).
+    # Each reading is raised by r_internal_ohm times its current above that, so
+    # the sag while driving does not read as charge used. Upstream's values.
     r_internal_ohm: 0.030
     curve_amps: 2.3
 
     # Power and mean current average over window_sec; charge uses the median
     # voltage over soc_window_sec. No estimate until min_samples are in the
-    # window, and no time left while the mean current is under min_current_a.
+    # window (at the board's 0.5 Hz, 60 s), and no time left while the mean
+    # current is under min_current_a. With no current reading the estimate
+    # carries the voltage only, so these set nothing in this release.
     window_sec: 300.0
     soc_window_sec: 60.0
     min_samples: 30
     min_current_a: 0.1
 
     # Readings older than stale_sec, or outside the plausible range per cell,
-    # never warn or shut down.
+    # never warn. The board sends a reading every 2 s, so 5 s allows one
+    # missed reading. On USB power alone the board reads about 1 V, which is
+    # outside the range, so a car on the bench never warns.
     stale_sec: 5.0
     plausible_min_cell_volts: 3.0
     plausible_max_cell_volts: 4.3
 
-    # The shutdown countdown starts at this voltage per cell whatever the
-    # estimate says (3.55: 7.1 V on 2S). Time left counts down to it. Set
-    # above the curve's empty point to leave room for the drop while driving.
-    floor_cell_volts: 3.55
+    # The two warning levels, per cell, read against the 30 s median voltage.
+    # The guard only warns: nothing counts down, stops or powers off. The
+    # board itself stops the motor below 10.8 V held for 3 s, so both levels
+    # sit above that. warn_cell_volts is the first level, "warn" (3.7: 11.1 V
+    # on 3S, the voltage the 8080 page's battery card calls low).
+    # floor_cell_volts is the stronger level, "floor" (3.65: 10.95 V on 3S),
+    # upstream's key, where upstream starts its shutdown countdown.
+    warn_cell_volts: 3.7
+    floor_cell_volts: 3.65
 
     # Capacity measured during the run: from a drop of learn_min_drop_pct on
     # the curve, moving fully to the measured value by learn_full_drop_pct,
-    # within learn_min_ratio to learn_max_ratio of capacity_mah.
+    # within learn_min_ratio to learn_max_ratio of capacity_mah. Off while
+    # the current is not a number.
     learn_min_drop_pct: 20.0
     learn_full_drop_pct: 40.0
     learn_min_ratio: 0.5
     learn_max_ratio: 1.2
 
-    # Minutes left that start the warning and the shutdown countdown.
+    # Minutes left that start upstream's warning and shutdown countdown. Kept
+    # for the estimate; the time left is never known without a current.
     warn_min: 15.0
     shutdown_min: 5.0
 
-    # true: the countdown also starts at shutdown_min left (held 60 s, can be
-    # canceled once). false: that estimate only warns; the floor still shuts
-    # down.
-    shutdown_enabled: true
+    # false: the guard warns only. The NeoRacer guard has no shutdown
+    # sequence, so true changes nothing in this release; the key is kept for
+    # the later clean shutdown piece.
+    shutdown_enabled: false

@@ -1,12 +1,11 @@
 """
 Battery charge and time-left estimate from /battery/state samples.
 
-Charge comes from a measured discharge curve: 2S battery voltage under the
-car's load against the share of usable charge left. The PIT firmware's LED bar
-uses the same table, so the bar and the estimate agree. Voltages are per cell
-where a battery's cell count matters: the cell count is read from the first
-voltage (detect_cells) or set in the config, and the curve and limits scale
-with it.
+Charge comes from a measured discharge curve: battery voltage under the car's
+load against the share of usable charge left. Voltages are per cell where a
+battery's cell count matters: the cell count is set in the config (the
+NeoRacer pack is 3S) or read from the first voltage (detect_cells), and the
+curve and limits scale with it.
 
 - Charge: median voltage over the last soc_window_sec, each reading raised
   by r_internal_ohm times its current above curve_amps, mapped through the
@@ -15,11 +14,16 @@ with it.
   a throttle spike from moving it.
 - Power: mean of volts times amps over window_sec.
 - Time left: the charge above the floor times the capacity over the mean
-  current in the same window, so it reaches 0 when the guard turns the car
-  off.
+  current in the same window, so it reaches 0 at the floor.
 - Capacity: CapacityLearner counts the charge drawn since the first reading
   and compares it with the drop on the curve, so a battery that holds more or
   less than capacity_mah is measured during the run.
+
+The NeoRacer's board reports the pack voltage and no current, so the
+controller publishes /battery/state with current NaN. Charge, power and time
+left all need the current: estimate() returns them as None whenever a current
+in the window is not finite, and CapacityLearner skips such a sample. The
+voltage, the plausible range and the per-cell levels work without it.
 
 No ROS dependency, so it is unit-testable. Samples are (time s, volts, amps),
 oldest first, amps positive on discharge.
@@ -30,12 +34,15 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from itertools import pairwise
+from math import isfinite
 from statistics import median
 from typing import Any
 
 Sample = tuple[float, float, float]
 
-# (mV, charge left %) under load for a 2S battery, highest first.
+# (mV, charge left %) under load for a 2S battery, highest first. Upstream's
+# curve, measured on its car; the NeoRacer uses it only once the board
+# reports a current (see the module docstring).
 _CURVE = (
     (8400, 100),
     (8200, 100),
@@ -60,8 +67,8 @@ CURVE_PCT = tuple(pct for _, pct in _CURVE)
 # ranges for 1 to 6 cells do not overlap, so one voltage gives one count.
 DETECT_CELL_VOLTS = (3.3, 4.35)
 MAX_CELLS = 6
-# A battery change without a reboot (a bench supply carrying the Pi) shows as
-# charge rising this far above the start; learning starts over.
+# A battery change without a reboot (a bench supply carrying the Jetson) shows
+# as charge rising this far above the start; learning starts over.
 LEARN_RESET_RISE_PCT = 10.0
 
 
@@ -69,8 +76,8 @@ LEARN_RESET_RISE_PCT = 10.0
 class BatteryConfig:
     """Estimator and guard settings; the parameters of config/battery.yaml."""
 
-    capacity_mah: float = 4700.0
-    cells: int = 0
+    capacity_mah: float = 5200.0
+    cells: int = 3
     curve_cells: int = 2
     curve_mv: tuple[int, ...] = CURVE_MV
     curve_pct: tuple[int, ...] = CURVE_PCT
@@ -83,14 +90,15 @@ class BatteryConfig:
     stale_sec: float = 5.0
     plausible_min_cell_volts: float = 3.0
     plausible_max_cell_volts: float = 4.3
-    floor_cell_volts: float = 3.55
+    warn_cell_volts: float = 3.7
+    floor_cell_volts: float = 3.65
     learn_min_drop_pct: float = 20.0
     learn_full_drop_pct: float = 40.0
     learn_min_ratio: float = 0.5
     learn_max_ratio: float = 1.2
     warn_min: float = 15.0
     shutdown_min: float = 5.0
-    shutdown_enabled: bool = True
+    shutdown_enabled: bool = False
 
     def __post_init__(self) -> None:
         mv, pct = self.curve_mv, self.curve_pct
@@ -117,6 +125,9 @@ class BatteryConfig:
                 values[key] = tuple(int(x) for x in values[key])
         return cls(**values)
 
+    def warn_volts(self, cells: int) -> float:
+        return self.warn_cell_volts * cells
+
     def floor_volts(self, cells: int) -> float:
         return self.floor_cell_volts * cells
 
@@ -133,8 +144,8 @@ class Estimate:
 
     `valid` is False when the newest sample is stale or out of the plausible
     range; every value is then None. A valid estimate still has None values
-    while the window holds too few samples, and None minutes while the mean
-    current is under min_current_a.
+    while the window holds too few samples or a current that is not finite,
+    and None minutes while the mean current is under min_current_a.
     """
 
     valid: bool
@@ -179,7 +190,9 @@ def estimate(
     """
     Return the estimate at `now` from samples, oldest first.
 
-    `capacity_mah` overrides cfg.capacity_mah, for a learned capacity.
+    `capacity_mah` overrides cfg.capacity_mah, for a learned capacity. With a
+    current that is not finite anywhere in the window, the estimate carries
+    the voltage only: the charge, the power and the time left stay None.
     """
     if not samples:
         return Estimate(valid=False)
@@ -187,7 +200,7 @@ def estimate(
     if now - t_last > cfg.stale_sec or not cfg.plausible(v_last, cells):
         return Estimate(valid=False)
     window = [s for s in samples if s[0] >= now - cfg.window_sec]
-    if len(window) < cfg.min_samples:
+    if len(window) < cfg.min_samples or not all(isfinite(a) for _, _, a in window):
         return Estimate(valid=True, volts=v_last)
 
     since = now - cfg.soc_window_sec
@@ -213,7 +226,8 @@ class CapacityLearner:
     charge over the fraction used; the result moves from capacity_mah to the
     measured value as the drop reaches learn_full_drop_pct, clamped to
     learn_min_ratio to learn_max_ratio of capacity_mah. A gap between samples
-    is filled at the last current.
+    is filled at the last current. A sample whose current is not finite is
+    skipped, so with no current reading the capacity stays at capacity_mah.
     """
 
     def __init__(self, cfg: BatteryConfig) -> None:
@@ -228,6 +242,8 @@ class CapacityLearner:
 
     def update(self, t: float, amps: float, soc: float | None) -> None:
         """Add a sample; `soc` is the current estimate's charge, None until it has one."""
+        if not isfinite(amps):
+            return
         if self._last is not None:
             dt = max(0.0, t - self._last[0])
             self._mah += self._last[1] * dt / 3.6
