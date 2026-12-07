@@ -66,6 +66,8 @@ Published topics:
 - `/edgetpu/inference` (vision_msgs/Detection2DArray): YOLO boxes for the frames on `/camera/color`, stamped with that frame's header. Off at boot by default; see [Object detection](#object-detection).
 - `/diagnostics` (diagnostic_msgs/DiagnosticArray): the controller's ESP32 link report once a second (`controller: esp32 link`), and the inference node's health while it runs
 
+The controller publishes `/imu/fused`, `/odom` and `/encoder/speed` only while each has a subscriber, and reads the subscriber counts once a second, so a program that subscribes gets its first message within about 2 s and the full rate from then on. Every other topic publishes on every frame. See [Troubleshooting](#troubleshooting).
+
 The control pipeline (`gamepad` → `mux` → `throttle` → `/motor`) carries the Jetson's commands through one speed-limited path. The handset's mode switch selects who drives: **up** is manual, and the ESP32 drives from the sticks; **down** is autonomy, and the ESP32 follows the Jetson. The mux forwards any fresh `/drive` and publishes zero once it goes stale (`autonomy_passthrough`, the default; see `config/mux.yaml`). Every topic in the pipeline is normalized to `[-1, 1]`; top speed and steering limits live in `config/throttle.yaml`, and the normalized→m/s mapping in `config/controller.yaml`.
 
 Safety and uptime layers:
@@ -571,6 +573,8 @@ Remove the key and restart teleop to lift it. Manual driving with the mode switc
 **A lab dashboard won't come up.** It is disabled on purpose; start it with `racecar service start camlabel`. `racecar service status` shows `not installed` if phase 8 never installed it: re-run `racecar service install`. A dashboard that starts and dies is usually a port already held by a sibling dashboard, so stop the other one; `racecar service logs camlabel` names the bind failure.
 
 **FlySky channels are wrong.** The shipped mapping fits the FlySky handset the NeoRacer ships with. For another handset, run `ros2 topic echo /joy` while moving each stick and switch, then set `throttle_channel`, `steering_channel` and `mode_channel` in the car profile, `~/.config/racecar/params/controller.yaml`. With the mode switch up, a handset that goes off reads `-1` on every channel within a second, which maps to neutral. With the switch down the loss is not reported: the channels repeat their last values.
+
+**`/imu/fused`, `/odom` or `/encoder/speed` is silent for a moment after a program starts.** The controller publishes these three topics only while they have a subscriber, and reads the subscriber counts once a second (`LISTENER_REFRESH_SEC` in `neoracer_ros2_driver/controller.py`), so a new subscriber gets its first message within about 2 s (discovery plus that second) and the full rate from then on. The student library's `rc.physics` reads zeros until then, and the System Health page's IMU and encoder panels fill about 2 s after the page opens. Every other topic publishes on every frame, so `racecar status` counts them over its whole window.
 
 **JetPack dpkg errors.** Reset the dpkg info directory:
 

@@ -13,11 +13,12 @@ one student library serves both cars; see [Topic contract](#topic-contract).
 
 | Module (path) | Responsibility | Depends on |
 | --- | --- | --- |
-| `controller` (neoracer_ros2_driver/controller.py) | ESP32 serial bridge; maps `/motor` to the `v` command, publishes `/imu/fused`, `/odom`, `/odom/integrated` and its TF `odom -> base_link`, `/joy`, `/mag`, `/battery/state` (and `/battery` for one more release), the scalar `rc.physics` topics, and its link report on `/diagnostics` once a second from the reader thread; on a read error it closes the port, waits `reconnect_period_sec` and opens it again | controller_lib, controller_link, odometry, pyserial |
+| `controller` (neoracer_ros2_driver/controller.py) | ESP32 serial bridge; maps `/motor` to the `v` command, publishes `/imu/fused`, `/odom`, `/odom/integrated` and its TF `odom -> base_link`, `/joy`, `/mag`, `/battery/state` (and `/battery` for one more release), the scalar `rc.physics` topics, and its link report on `/diagnostics` once a second from the reader thread; `/imu/fused`, `/odom` and `/encoder/speed` go out only while each has a subscriber, read once a second ([Node CPU](#node-cpu)); on a read error it closes the port, waits `reconnect_period_sec` and opens it again | controller_lib, controller_link, odometry, pyserial |
 | `controller_lib` (neoracer_ros2_driver/controller_lib.py) | pure parsing + FlySky-to-Joy mapping (unit-tested) | - |
 | `controller_link` (neoracer_ros2_driver/controller_link.py) | the ESP32 link statistics: lines accepted, parse failures, unknown lines, reconnects, the state frame rate and the longest host-clock gap, as a `DiagnosticStatus` in dictionary form (`controller: esp32 link`; no ROS, unit-tested). The rate sits under the RealSense driver's rate key, so `sysinfo.DIAGNOSTIC_RATE_NAMES` gives `racecar status` and the 8080 page the rate of `/imu/fused`, `/odom` and `/encoder/speed` without a subscription | - |
 | `gamepad_node` (neoracer_ros2_driver/gamepad_node.py) | `/joy` to `/gamepad_drive` | ackermann_msgs |
 | `mux_node` (neoracer_ros2_driver/mux_node.py) | forward fresh `/drive` to `/mux_out`, zero once stale (`autonomy_passthrough`, the default); with it off, gate `/gamepad_drive` (LB) or `/drive` (RB) | - |
+| `spin` (neoracer_ros2_driver/spin.py) | spins a node on rclpy's `EventsExecutor` where `rclpy.experimental` exists and on the default executor otherwise, which on Humble is always; `mux_node`, `throttle_node` and the controller spin through it | rclpy |
 | `throttle_node` (neoracer_ros2_driver/throttle_node.py) | speed/steer caps, the mapping caps while `/autonomy/status` reports mapping, and `speed_cap`, a clip on the speed of every source at all times (1.0, off); `/mux_out` to `/motor` | - |
 | `autonomy_node` (neoracer_ros2_driver/autonomy_node.py) | the one SLAM interface. It reads `/scan`, the localizer's pose (`/pose` from slam_toolbox, `/amcl_pose` from AMCL) and, in localization, `/map`. It publishes `/autonomy/status` (latched, carries the mode the throttle and inference nodes read), `/autonomy/pose` and, for AMCL, `/initialpose`, and serves `/autonomy/save_map`, `/autonomy/autosave` and `/autonomy/global_localization`. Maps go under the data root's `maps/` folder (`~/neoracer_data/maps`; `RACECAR_MAP_ROOT` overrides it). It reads TF and publishes none. The autonomy launch starts it | autonomy, maps, slam_toolbox, nav2_map_server |
 | `autonomy` (neoracer_ros2_driver/autonomy.py) | pure localized test, scan fit and map files (unit-tested) | numpy, scipy |
@@ -158,6 +159,38 @@ moved in-tree, setup cloned each one's repository to
 `checkouts.py` carries a car across, as [docs/dashboards.md](dashboards.md)
 describes. `racecar service restart` acts only on enabled units, so a field
 update never brings a dashboard up on its own.
+
+## Node CPU
+
+`mux_node`, `throttle_node` and the controller spin through
+`neoracer_ros2_driver/spin.py`, upstream's wrapper: it spins the node on
+rclpy's `EventsExecutor` where `rclpy.experimental` exists, and on the default
+executor otherwise. The default executor rebuilds its wait set over every
+entity of the node on each wake-up, which at 200 Hz inputs costs more than the
+callbacks; the EventsExecutor queues events instead. ROS 2 Humble has no
+`rclpy.experimental`, so on the NeoRacer the default executor runs, and the
+wrapper stays so the nodes take the EventsExecutor on a later release without
+edits.
+
+The controller publishes `/imu/fused`, `/odom` and `/encoder/speed` only while
+each has a subscriber, read once a second (`LISTENER_REFRESH_SEC`); a new
+subscriber gets the full rate about 2 s after it subscribes (discovery plus
+that second). Every other topic publishes on every frame, as do
+`/battery/state`, `/diagnostics` and the `odom -> base_link` transform:
+`racecar status` counts the low-rate topics and `/odom/integrated` over a 5 s
+window, where a gated start would read short, and reads the three gated rates
+from the controller's link report. Upstream's `pit_node` gates every telemetry
+topic, because upstream's `racecar status` reads all of its board topics from
+the link report.
+
+The controller's CPU share before the gate, measured with `top -b -d 2` with
+teleop idle, the handset off and no page open on port 8080 for 15 s (one core
+is 100 percent): 67 to 70 percent on one car at the 0.9.0 base, and 47 to 71
+percent, about 62 on average, on the test car just before this change. The
+watchdog's freshness monitor holds a subscription on `/imu/fused` for its
+whole run and the mux holds one on `/joy`, so those two topics never gate in
+service; the saving is the `/odom` and `/encoder/speed` work while no page or
+program reads them.
 
 ## Constraints
 
