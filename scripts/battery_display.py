@@ -22,10 +22,13 @@ from __future__ import annotations
 
 import math
 
-# Seconds each word holds before the next (upstream's FRAME_SEC). A word
-# wider than the panel scrolls through it inside this time, so the value
-# follows the panel's measured scroll time of one four-letter word.
-WORD_SEC = 1.0
+# Seconds each word holds before the next (upstream's FRAME_SEC, 1.0 s on a
+# matrix that shows a word whole). Every word here is wider than the 8x8
+# panel and scrolls through it, so the hold covers the longest word's pass:
+# the panel took 2 s for the four letters of BATT (measured on a car on
+# 2026-12-07), so the six letters of CHARGE take 2 x 6 / 4, 3 s. Change this
+# one value to retime the words.
+WORD_SEC = 3.0
 WARN_CYCLE = ('LOW', 'BATT')
 FLOOR_CYCLE = ('CHARGE', 'NOW')
 # The words of each level that shows one; ok shows nothing.
