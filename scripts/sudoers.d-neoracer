@@ -27,7 +27,10 @@ Cmnd_Alias NEORACER_CORE = \
     /usr/bin/systemctl restart neoracer-autonomy.service, \
     /usr/bin/systemctl start neoracer-mapview.service, \
     /usr/bin/systemctl stop neoracer-mapview.service, \
-    /usr/bin/systemctl restart neoracer-mapview.service
+    /usr/bin/systemctl restart neoracer-mapview.service, \
+    /usr/bin/systemctl start neoracer-battery-guard.service, \
+    /usr/bin/systemctl stop neoracer-battery-guard.service, \
+    /usr/bin/systemctl restart neoracer-battery-guard.service
 
 Cmnd_Alias NEORACER_LABS = \
     /usr/bin/systemctl start neoracer-camlabel.service, \

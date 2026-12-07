@@ -76,7 +76,16 @@ ON_DEMAND_UNITS = ['autonomy']
 LAB_UNITS = ['wallfollow', 'camlabel', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop']
 # Started and stopped with no password. neoracer-data is a oneshot that runs
 # only at boot.
-SUDO_UNITS = ['teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'autonomy', *LAB_UNITS]
+SUDO_UNITS = [
+    'teleop',
+    'watchdog',
+    'dashboard',
+    'jupyter',
+    'mapview',
+    'battery-guard',
+    'autonomy',
+    *LAB_UNITS,
+]
 SUDOERS = SCRIPTS / 'sudoers.d-neoracer'
 
 
@@ -741,7 +750,7 @@ class TestSystemdServices:
 class TestSudoers:
     """/etc/sudoers.d/neoracer, installed from scripts/sudoers.d-neoracer."""
 
-    RULE = re.compile(r'/usr/bin/systemctl (start|stop|restart) (neoracer-[a-z]+\.service)')
+    RULE = re.compile(r'/usr/bin/systemctl (start|stop|restart) (neoracer-[a-z-]+\.service)')
 
     def rules(self):
         text = SUDOERS.read_text()
