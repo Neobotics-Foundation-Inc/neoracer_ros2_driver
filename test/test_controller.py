@@ -453,6 +453,20 @@ class _Port:
         self.closed += 1
 
 
+class _Pub:
+    """A publisher with a subscriber count under test control, that keeps what it sent."""
+
+    def __init__(self, subscribers):
+        self.subscribers = subscribers
+        self.sent = []
+
+    def get_subscription_count(self):
+        return self.subscribers
+
+    def publish(self, msg):
+        self.sent.append(msg)
+
+
 class _Log:
     def __init__(self):
         self.lines = []
@@ -477,6 +491,9 @@ def _reader(controller, monkeypatch, port, iterations):
     node._reconnect_period = 1.0
     node._link = controller.controller_link.LinkStats(clock.t)
     node._unknown_tags = set()
+    node.imu_pub, node.odom_pub, node.encoder_pub = _Pub(0), _Pub(0), _Pub(0)
+    node._listened = {}
+    node._listeners_at = 0.0
     node.published = []
     node._pub_diagnostics = SimpleNamespace(publish=node.published.append)
     node.dispatched = []
@@ -611,3 +628,133 @@ def test_the_reopen_wait_is_under_the_watchdogs_freshness_window():
     assert default and float(default.group(1)) == wait == 1.0
     watchdog = load_script('watchdog')
     assert wait < watchdog.NODES['controller']['freshness_sec'] == 2.0
+
+
+# ---- The subscriber gate ----
+#
+# Upstream's TestSubscriberGate over pit_node's gate, on the controller's, and
+# what the NeoRacer's gate holds: /imu/fused, /odom and /encoder/speed only,
+# never the transform.
+
+
+def _gate(controller, pubs):
+    """Return the controller's subscriber gate over plain publishers."""
+    node = controller.ControllerNode
+
+    class _Gate:
+        _refresh_listeners = node._refresh_listeners
+        _wanted = node._wanted
+
+        def __init__(self):
+            self._listened = {}
+            self._listeners_at = 0.0
+
+        def _gated_publishers(self):
+            return pubs
+
+    return _Gate()
+
+
+def _frame_node(controller):
+    """Return a controller with only what pub_imu, pub_odom and pub_encoder touch."""
+    node = controller.ControllerNode.__new__(controller.ControllerNode)
+    node.imu_pub, node.odom_pub, node.encoder_pub = _Pub(0), _Pub(0), _Pub(0)
+    transforms = []
+    node.tf_broadcaster = SimpleNamespace(sent=transforms, sendTransform=transforms.append)
+    node.imu_frame, node.odom_frame, node.base_frame = 'imu_link', 'odom', 'base_link'
+    node._orientation_valid = True
+    node._ag_order = list(cl.IDENTITY_AXIS_ORDER)
+    node._ag_sign = list(cl.IDENTITY_AXIS_SIGN)
+    node._listened = {}
+    node.get_clock = lambda: SimpleNamespace(
+        now=lambda: controller.Time(nanoseconds=1_000_000_000)
+    )
+    return node
+
+
+def _state():
+    """Return the parsed STATE_LINE: the car level and still, moving at 0.5 m/s."""
+    data, tag = cl.parse_serial_data(STATE_LINE.decode().strip())
+    assert tag == 's'
+    return data
+
+
+class TestSubscriberGate:
+    def test_publishes_until_the_first_count(self, controller):
+        pub = _Pub(0)
+        assert _gate(controller, [pub])._wanted(pub)
+
+    def test_topic_with_no_subscriber_is_skipped(self, controller, monkeypatch):
+        listened, idle = _Pub(1), _Pub(0)
+        gate = _gate(controller, [listened, idle])
+        monkeypatch.setattr(controller, 'time', SimpleNamespace(monotonic=lambda: 100.0))
+        gate._refresh_listeners()
+        assert gate._wanted(listened) and not gate._wanted(idle)
+        assert not gate._wanted(None)
+
+    def test_new_subscriber_is_seen_at_the_next_refresh(self, controller, monkeypatch):
+        pub = _Pub(0)
+        gate = _gate(controller, [pub])
+        clock = [100.0]
+        monkeypatch.setattr(controller, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+        gate._refresh_listeners()
+        pub.subscribers = 1
+        clock[0] = 100.5
+        gate._refresh_listeners()
+        assert not gate._wanted(pub)
+        clock[0] = 101.0
+        gate._refresh_listeners()
+        assert gate._wanted(pub)
+
+    def test_only_the_three_200_hz_topics_are_gated(self, controller):
+        # racecar status reads these three rates from the link report and
+        # counts every other topic over its 5 s window, where a gated start
+        # would read short. No other publisher consults the gate.
+        node = _frame_node(controller)
+        assert node._gated_publishers() == [node.imu_pub, node.odom_pub, node.encoder_pub]
+        source = (ROOT / 'neoracer_ros2_driver' / 'controller.py').read_text()
+        consulted = sorted(set(re.findall(r'self\._wanted\(self\.(\w+)\)', source)))
+        assert consulted == ['encoder_pub', 'imu_pub', 'odom_pub']
+
+    def test_a_frame_skips_the_unread_topics_and_sends_the_transform(self, controller):
+        node = _frame_node(controller)
+        node._listened = {id(p): False for p in node._gated_publishers()}
+        data = _state()
+        imu = node.pub_imu(data)
+        node.pub_odom(data)
+        node.pub_encoder(data)
+        assert node.imu_pub.sent == node.odom_pub.sent == node.encoder_pub.sent == []
+        # Built either way: pub_odom_integrated takes its stamp and gyro.
+        assert imu.header.frame_id == 'imu_link' and imu.linear_acceleration.z == 9.81
+        assert len(node.tf_broadcaster.sent) == 1
+
+    def test_a_frame_reaches_every_subscribed_topic(self, controller):
+        node = _frame_node(controller)
+        node._listened = {id(p): True for p in node._gated_publishers()}
+        data = _state()
+        node.pub_imu(data)
+        node.pub_odom(data)
+        node.pub_encoder(data)
+        assert [len(p.sent) for p in node._gated_publishers()] == [1, 1, 1]
+        (odom,), (tf,) = node.odom_pub.sent, node.tf_broadcaster.sent
+        assert (odom.header.stamp.sec, odom.header.stamp.nanosec) == (1, 0)
+        assert (tf.header.stamp.sec, tf.header.stamp.nanosec) == (1, 0)
+        assert odom.twist.twist.linear.x == node.encoder_pub.sent[0].data == 0.5
+
+
+def test_the_reader_refreshes_the_listeners_and_reports_the_link_either_way(
+    controller, monkeypatch
+):
+    port = _Port([STATE_LINE] * 2)
+    node, clock = _reader(controller, monkeypatch, port, iterations=3)
+    node.encoder_pub.subscribers = 1
+    node.read_serial_loop()
+    assert [node._wanted(p) for p in node._gated_publishers()] == [False, False, True]
+    node.imu_pub.subscribers = 1
+    clock.t += 1.0
+    flags = iter([True])
+    monkeypatch.setattr(controller, 'rclpy', SimpleNamespace(ok=lambda: next(flags, False)))
+    node.read_serial_loop()
+    assert [node._wanted(p) for p in node._gated_publishers()] == [True, False, True]
+    # The link report is no gated publisher: it went out with /odom unread.
+    assert len(node.published) == 1

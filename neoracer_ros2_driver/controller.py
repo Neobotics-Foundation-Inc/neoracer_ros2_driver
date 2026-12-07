@@ -27,6 +27,10 @@ IMU, wheel odometry, FlySky RC receiver, and the motor/steering ESC. It:
 - counts the serial link (controller_link.py) and publishes the report on
   ``/diagnostics`` (diagnostic_msgs/DiagnosticArray) once a second.
 
+``/imu/fused``, ``/odom`` and ``/encoder/speed`` are published only while each
+has a subscriber, read once a second (LISTENER_REFRESH_SEC); every other topic
+and the transform publish on every frame.
+
 The exact FlySky channel order depends on the transmitter mixer and is exposed
 entirely as ROS parameters (see config/controller.yaml) for on-car tuning.
 
@@ -35,6 +39,7 @@ Dependencies: pyserial (``serial``), controller_lib, controller_link, odometry.
 
 from collections.abc import Sequence
 import math
+from typing import Any
 
 # ===== IMPORT ROS2 CORE ======
 import rclpy
@@ -68,6 +73,14 @@ _INT_ARRAY = ParameterDescriptor(type=ParameterType.PARAMETER_INTEGER_ARRAY)
 ODOM_SOURCES = ('firmware', 'integrated')
 # Odometry: logged when the gyro bias estimate moves by more than this.
 ODOM_BIAS_LOG_STEP = math.radians(0.05)
+# The three 200 Hz topics, /imu/fused, /odom and /encoder/speed, are not
+# published while they have no subscriber, which is most of the per-frame
+# work. Subscriber counts are read this often, so a new subscriber gets data
+# within this time. Every other topic, the transform, /battery/state and
+# /diagnostics publish on every frame: racecar status counts them over a 5 s
+# window, where a gated start would read short, and takes the three gated
+# topics' rate from the link report.
+LISTENER_REFRESH_SEC = 1.0
 
 
 def declare_float_param(node: Node, name: str, default: float) -> float:
@@ -254,6 +267,10 @@ class ControllerNode(Node):
             else None
         )
         self._setup_odometry()
+        # Which gated publisher had a subscriber at the last count
+        # (_refresh_listeners). The reader thread alone reads and writes it.
+        self._listened: dict[int, bool] = {}
+        self._listeners_at = 0.0
         self._setup_board_trim()
 
         # ===== STATE + SERIAL READ THREAD =====
@@ -410,13 +427,15 @@ class ControllerNode(Node):
         """
         Read incoming serial lines and fan them out to the sensor topics.
 
-        The loop also counts the link (controller_link.py) and publishes the
-        report once a second. On a read error it closes the port, counts a
+        The loop also counts the link (controller_link.py), publishes the
+        report once a second and reads the gated topics' subscriber counts
+        as often (_refresh_listeners). On a read error it closes the port, counts a
         reconnect, waits reconnect_period_sec and opens the port again, so a
         board that is unplugged and plugged back comes back without a restart.
         """
         while rclpy.ok():
             self._report_link()
+            self._refresh_listeners()
             if self.serial is None or not self.serial.is_open:
                 time.sleep(self._reconnect_period)
                 problem = self._open_serial()
@@ -481,6 +500,24 @@ class ControllerNode(Node):
             port.close()
         except (serial.SerialException, OSError):
             pass
+
+    def _gated_publishers(self) -> list[Any]:
+        # The three 200 Hz topics only. racecar status reads their rate from
+        # the link report; it counts every other topic over a 5 s window,
+        # where a gated start would read short.
+        return [self.imu_pub, self.odom_pub, self.encoder_pub]
+
+    def _refresh_listeners(self) -> None:
+        """Read each gated topic's subscriber count once a LISTENER_REFRESH_SEC."""
+        now = time.monotonic()
+        if now - self._listeners_at < LISTENER_REFRESH_SEC:
+            return
+        self._listeners_at = now
+        self._listened = {id(p): p.get_subscription_count() > 0 for p in self._gated_publishers()}
+
+    def _wanted(self, pub: Any) -> bool:
+        """Return True when `pub` has a subscriber, or before the first count."""
+        return pub is not None and self._listened.get(id(pub), True)
 
     def _report_link(self):
         """Publish the link statistics once a second (controller_link.py)."""
@@ -560,14 +597,20 @@ class ControllerNode(Node):
         self.voltage_pub.publish(Float32(data=msg.voltage))
 
     def pub_encoder(self, data):
-        """Publish forward speed (m/s) from a parsed state or odometry record."""
+        """Publish the forward speed (m/s) from a parsed record while /encoder/speed is read."""
         # Signed body-frame x velocity, so reverse reads negative. The OSRbot
         # firmware integrates this from the same wheel encoder the Teensy
         # reports on the reference platform.
-        self.encoder_pub.publish(Float32(data=float(data['v_x'])))
+        if self._wanted(self.encoder_pub):
+            self.encoder_pub.publish(Float32(data=float(data['v_x'])))
 
     def pub_imu(self, data):
-        """Publish an Imu message from a parsed ``i`` or ``s`` record, and return it."""
+        """
+        Build the Imu message from a parsed ``i`` or ``s`` record, publish it if wanted, return it.
+
+        The message is built either way: pub_odom_integrated takes its stamp
+        and gyro, so /odom/integrated runs with no subscriber on /imu/fused.
+        """
         imu_msg = Imu()
         imu_msg.header.stamp = self.get_clock().now().to_msg()
         imu_msg.header.frame_id = self.imu_frame
@@ -591,38 +634,45 @@ class ControllerNode(Node):
         g = imu_msg.angular_velocity
         g.x, g.y, g.z = gyro
 
-        self.imu_pub.publish(imu_msg)
+        if self._wanted(self.imu_pub):
+            self.imu_pub.publish(imu_msg)
         return imu_msg
 
     def pub_odom(self, data):
-        """Publish an Odometry message from a parsed ``o`` record."""
-        odom_msg = Odometry()
-        odom_msg.header.stamp = self.get_clock().now().to_msg()
-        odom_msg.header.frame_id = self.odom_frame
-        odom_msg.child_frame_id = self.base_frame
+        """
+        Publish an Odometry message from a parsed ``o`` or ``s`` record, and its transform.
 
-        odom_msg.pose.pose.position.x = data['p_x']
-        odom_msg.pose.pose.position.y = data['p_y']
-        odom_msg.pose.pose.position.z = data['p_z']
-
+        /odom goes out only while it has a subscriber. The transform, with
+        publish_tf on, goes out on every frame: a transform is never gated.
+        """
+        stamp = self.get_clock().now().to_msg()
         q = controller_lib.quaternion_from_euler(0, 0, data['yaw'])
-        odom_msg.pose.pose.orientation.x = q[0]
-        odom_msg.pose.pose.orientation.y = q[1]
-        odom_msg.pose.pose.orientation.z = q[2]
-        odom_msg.pose.pose.orientation.w = q[3]
 
-        odom_msg.twist.twist.linear.x = data['v_x']
-        odom_msg.twist.twist.linear.y = data['v_y']
-        odom_msg.twist.twist.linear.z = data['v_z']
-        odom_msg.twist.twist.angular.x = 0.0
-        odom_msg.twist.twist.angular.y = 0.0
-        odom_msg.twist.twist.angular.z = 0.0
+        if self._wanted(self.odom_pub):
+            odom_msg = Odometry()
+            odom_msg.header.stamp = stamp
+            odom_msg.header.frame_id = self.odom_frame
+            odom_msg.child_frame_id = self.base_frame
 
-        self.odom_pub.publish(odom_msg)
+            odom_msg.pose.pose.position.x = data['p_x']
+            odom_msg.pose.pose.position.y = data['p_y']
+            odom_msg.pose.pose.position.z = data['p_z']
+            odom_msg.pose.pose.orientation.x = q[0]
+            odom_msg.pose.pose.orientation.y = q[1]
+            odom_msg.pose.pose.orientation.z = q[2]
+            odom_msg.pose.pose.orientation.w = q[3]
+
+            odom_msg.twist.twist.linear.x = data['v_x']
+            odom_msg.twist.twist.linear.y = data['v_y']
+            odom_msg.twist.twist.linear.z = data['v_z']
+            odom_msg.twist.twist.angular.x = 0.0
+            odom_msg.twist.twist.angular.y = 0.0
+            odom_msg.twist.twist.angular.z = 0.0
+            self.odom_pub.publish(odom_msg)
 
         if self.tf_broadcaster is not None:
             t = TransformStamped()
-            t.header.stamp = odom_msg.header.stamp
+            t.header.stamp = stamp
             t.header.frame_id = self.odom_frame
             t.child_frame_id = self.base_frame
             t.transform.translation.x = data['p_x']
