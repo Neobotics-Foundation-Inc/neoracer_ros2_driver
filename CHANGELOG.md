@@ -5,6 +5,9 @@ All notable changes to this project. Format: Keep a Changelog
 
 ## [Unreleased]
 
+### Added
+- `speed_cap` in `config/throttle.yaml` clips the `/motor` speed for every source at all times, 1.0 (off) by default. Unlike `max_speed_forward` it clips instead of scaling, so a command below the cap drives as before. 0.167 holds the car to about 1.0 m/s; the per-car value goes in the car profile, `params/throttle.yaml`. While mapping, the lower of `speed_cap` and `mapping_speed_cap` applies.
+
 ## [0.9.0] - 2026-11-27
 
 This release v0.9.0 adds mapping and localization, guided calibration, a whole-car status check and bag recording to the NeoRacer. The 8080 page becomes an apps page, the seven lab dashboards now ship in the driver, and setup installs all of it.

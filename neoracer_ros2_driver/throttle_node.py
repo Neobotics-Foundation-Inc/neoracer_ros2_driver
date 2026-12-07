@@ -8,8 +8,9 @@ the m/s it is sent, with no floor. While /autonomy/status reports mode
 'mapping', speed is also clipped to mapping_speed_cap and steering to
 mapping_steering_cap (1.0, off, by default). The caps lift when the status
 reports another mode. With nothing publishing /autonomy/status, the mapping
-caps stay off. The steering trim lives in the ESP32 firmware (`trim set`), not
-here.
+caps stay off. speed_cap clips speed for every source at all times (1.0, off,
+by default); the lowest active cap wins. The steering trim lives in the ESP32
+firmware (`trim set`), not here.
 """
 
 from ackermann_msgs.msg import AckermannDriveStamped
@@ -51,12 +52,14 @@ class ThrottleNode(Node):
         self.declare_parameter('max_steering', 0.625)
         self.declare_parameter('mapping_speed_cap', 0.083)
         self.declare_parameter('mapping_steering_cap', 1.0)
+        self.declare_parameter('speed_cap', 1.0)
 
         self._max_fwd = self.get_parameter('max_speed_forward').value
         self._max_back = self.get_parameter('max_speed_backward').value
         self._max_steer = self.get_parameter('max_steering').value
         self._mapping_cap = self._positive_param('mapping_speed_cap', 0.083)
         self._mapping_steer = self._positive_param('mapping_steering_cap', 1.0)
+        self._speed_cap = float(self.get_parameter('speed_cap').value)
         self._mapping = False
 
         qos = QoSProfile(
@@ -77,7 +80,7 @@ class ThrottleNode(Node):
         self.get_logger().info(
             f'Throttle ready: max_fwd={self._max_fwd}, max_back={self._max_back}, '
             f'max_steer={self._max_steer}, mapping_speed_cap={self._mapping_cap:g}, '
-            f'mapping_steering_cap={self._mapping_steer:g} '
+            f'mapping_steering_cap={self._mapping_steer:g}, speed_cap={self._speed_cap:g} '
             '(fractions of /motor, which the controller maps to m/s and degrees)'
         )
 
@@ -97,7 +100,9 @@ class ThrottleNode(Node):
     def _drive_cb(self, msg: AckermannDriveStamped) -> None:
         out = AckermannDriveStamped()
         out.header = msg.header
-        out.drive.speed = scale_speed(msg.drive.speed, self._max_fwd, self._max_back)
+        out.drive.speed = cap_speed(
+            scale_speed(msg.drive.speed, self._max_fwd, self._max_back), self._speed_cap
+        )
         if self._mapping:
             out.drive.speed = cap_speed(out.drive.speed, self._mapping_cap)
         out.drive.steering_angle = scale_steering(

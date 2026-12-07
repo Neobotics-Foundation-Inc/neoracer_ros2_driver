@@ -21,6 +21,18 @@ throttle_node:
     # so any value of 0.625 or more is off. Not tuned on the NeoRacer yet. A
     # value that is not above 0 is logged and replaced by 1.0.
     mapping_steering_cap: 1.0
+    # Speed clipped to this for every source at all times; 1.0 is off. Unlike
+    # max_speed_forward it clips instead of scaling, so a command below the cap
+    # keeps its meaning. Like the caps above it acts on /motor, so on commands
+    # from the Jetson; manual driving with the mode switch UP goes from the
+    # receiver to the ESP32. At /motor 1.0 the controller asks the board for
+    # max_speed_mps, 6.0 m/s in controller.yaml, and the car does not reach it
+    # (about 4 m/s on the floor). Inside the range the board holds, 0.167 is
+    # 1.0 m/s and 0.083 (mapping_speed_cap) is about 0.5 m/s; change it
+    # whenever max_speed_mps changes. The per-car value goes in
+    # params/throttle.yaml of the car profile (~/.config/racecar). The lowest
+    # active cap wins (mapping_speed_cap while mapping).
+    speed_cap: 1.0
     # No steering trim here. The trim is set in the ESP32 firmware with
     # `trim set`, so it also applies to manual driving, and steering_trim_deg
     # in controller.yaml stays 0.
