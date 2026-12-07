@@ -201,6 +201,11 @@ def status_values(guard: Guard) -> dict[str, str]:
     }
 
 
+
+def csv_name(stamp: str, bench: bool) -> str:
+    """Return the log file name; a bench run (a level forced by a flag) gets its own suffix."""
+    return stamp + ('_guard_bench.csv' if bench else '_guard.csv')
+
 class CsvLog:
     """Append rows to a CSV, flushed and synced per row so a power cut loses at most one."""
 
@@ -274,7 +279,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(args.warn_cell_volts, args.floor_cell_volts)
     guard = Guard(cfg)
     folder = data_root.data_dir('health') / 'battery'
-    csv_log = CsvLog(folder / (time.strftime('%Y%m%d_%H%M%S') + '_guard.csv'))
+    bench = args.warn_cell_volts is not None or args.floor_cell_volts is not None
+    csv_log = CsvLog(folder / csv_name(time.strftime('%Y%m%d_%H%M%S'), bench))
     log.info(
         'Battery guard: warn %.2f V per cell, floor %.2f V per cell, %s; warns only; log %s',
         cfg.warn_cell_volts,

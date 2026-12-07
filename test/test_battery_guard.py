@@ -283,3 +283,8 @@ class TestConfigAndFlags:
         assert '--dry-run' not in text
         for gone in ('shutdown_sequence', 'cancel_shutdown', 'poweroff'):
             assert gone not in text, gone
+
+
+def test_a_bench_run_logs_to_its_own_file():
+    assert bg.csv_name('20261207_170000', False) == '20261207_170000_guard.csv'
+    assert bg.csv_name('20261207_170000', True) == '20261207_170000_guard_bench.csv'
