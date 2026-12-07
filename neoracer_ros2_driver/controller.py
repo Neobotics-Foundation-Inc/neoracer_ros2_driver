@@ -29,7 +29,7 @@ IMU, wheel odometry, FlySky RC receiver, and the motor/steering ESC. It:
 
 ``/imu/fused``, ``/odom`` and ``/encoder/speed`` are published only while each
 has a subscriber, read once a second (LISTENER_REFRESH_SEC); every other topic
-and the transform publish on every frame.
+and the transform are never gated.
 
 The exact FlySky channel order depends on the transmitter mixer and is exposed
 entirely as ROS parameters (see config/controller.yaml) for on-car tuning.
@@ -77,8 +77,8 @@ ODOM_BIAS_LOG_STEP = math.radians(0.05)
 # published while they have no subscriber, which is most of the per-frame
 # work. Subscriber counts are read this often, so a new subscriber gets data
 # within this time. Every other topic, the transform, /battery/state and
-# /diagnostics publish on every frame: racecar status counts them over a 5 s
-# window, where a gated start would read short, and takes the three gated
+# /diagnostics are never gated: racecar status counts the other topics over a
+# 5 s window, where a gated start would read short, and takes the three gated
 # topics' rate from the link report.
 LISTENER_REFRESH_SEC = 1.0
 

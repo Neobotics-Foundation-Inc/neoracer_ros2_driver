@@ -175,22 +175,22 @@ edits.
 The controller publishes `/imu/fused`, `/odom` and `/encoder/speed` only while
 each has a subscriber, read once a second (`LISTENER_REFRESH_SEC`); a new
 subscriber gets the full rate about 2 s after it subscribes (discovery plus
-that second). Every other topic publishes on every frame, as do
-`/battery/state`, `/diagnostics` and the `odom -> base_link` transform:
+that second). Every other topic is never gated, nor are `/battery/state`,
+`/diagnostics` and the `odom -> base_link` transform:
 `racecar status` counts the low-rate topics and `/odom/integrated` over a 5 s
 window, where a gated start would read short, and reads the three gated rates
 from the controller's link report. Upstream's `pit_node` gates every telemetry
-topic, because upstream's `racecar status` reads all of its board topics from
-the link report.
+topic; upstream's `racecar status` reads the PIT IMU rate from the link report
+and counts the other PIT topics over the same window, at a floor of 0.8 of
+nominal.
 
 The controller's CPU share before the gate, measured with `top -b -d 2` with
 teleop idle, the handset off and no page open on port 8080 for 15 s (one core
 is 100 percent): 67 to 70 percent on one car at the 0.9.0 base, and 47 to 71
 percent, about 62 on average, on the test car just before this change. The
 watchdog's freshness monitor holds a subscription on `/imu/fused` for its
-whole run and the mux holds one on `/joy`, so those two topics never gate in
-service; the saving is the `/odom` and `/encoder/speed` work while no page or
-program reads them.
+whole run, so that topic never gates in service; the saving is the `/odom` and
+`/encoder/speed` work while no page or program reads them.
 
 ## Constraints
 
