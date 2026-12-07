@@ -275,6 +275,16 @@ class TestBattery:
         monkeypatch.setattr(dashboard, '_sampler', SimpleNamespace(battery=lambda: None))
         assert dashboard._battery_host() is None and dashboard._battery_card() is None
 
+    def test_the_page_reads_battery_state(self):
+        # Plan D14: /battery, kept one release for this page, is gone; the page
+        # reads the topic the library and the guard read, RELIABLE as they do.
+        source = (SCRIPTS / 'dashboard.py').read_text()
+        call = "create_subscription(BatteryState, '/battery/state', self._record_battery, 10)"
+        assert call.replace(' ', '') in re.sub(r'\s+', '', source)
+        assert "'/battery'" not in source
+        controller = (SCRIPTS.parent / 'neoracer_ros2_driver' / 'controller.py').read_text()
+        assert "'/battery'" not in controller and 'battery_pub' not in controller
+
     def test_the_card_keeps_the_voltage_and_the_percent(self, dashboard):
         # Plan D11: the 3S card stays beside the guard's words; CHARGE NOW is
         # the guard's stronger level now, so the card below 10.8 V reads Empty.

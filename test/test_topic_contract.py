@@ -181,7 +181,7 @@ TABLE = (
     Row(
         '/joy',
         'sensor_msgs/msg/Joy',
-        publishers=(End('controller_node', f'{CONTROLLER}:282', REL),),
+        publishers=(End('controller_node', f'{CONTROLLER}:280', REL),),
         subscribers=(
             End(LIB, 'library/real/controller_real.py:88 (depth 1)', REL),
             End('mux_node', 'neoracer_ros2_driver/mux_node.py:269', BE),
@@ -209,7 +209,7 @@ TABLE = (
     Row(
         '/imu/fused',
         'sensor_msgs/msg/Imu',
-        publishers=(End('controller_node', f'{CONTROLLER}:250', REL),),
+        publishers=(End('controller_node', f'{CONTROLLER}:249', REL),),
         subscribers=(
             End(LIB, PHYSICS, BE),
             _overview(62),
@@ -220,7 +220,7 @@ TABLE = (
     Row(
         '/mag',
         'sensor_msgs/msg/MagneticField',
-        publishers=(End('controller_node', f'{CONTROLLER}:283', BE),),
+        publishers=(End('controller_node', f'{CONTROLLER}:281', BE),),
         subscribers=(
             End(LIB, PHYSICS, BE),
             _dash('webteleop', 'teleop', 327, 'qos_profile_sensor_data, raw'),
@@ -233,7 +233,7 @@ TABLE = (
     Row(
         '/encoder/speed',
         'std_msgs/msg/Float32',
-        publishers=(End('controller_node', f'{CONTROLLER}:266', BE),),
+        publishers=(End('controller_node', f'{CONTROLLER}:264', BE),),
         subscribers=(End(LIB, PHYSICS, BE), _overview(63)),
         evidence=(
             (CONTROLLER, "create_publisher(Float32, '/encoder/speed', qos_profile_sensor_data)"),
@@ -242,19 +242,33 @@ TABLE = (
     Row(
         '/battery/state',
         'sensor_msgs/msg/BatteryState',
-        publishers=(End('controller_node', f'{CONTROLLER}:256', REL),),
+        publishers=(End('controller_node', f'{CONTROLLER}:254', REL),),
         subscribers=(
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
             _dash('webteleop', 'teleop', 331, 'depth 10', REL),
+            End('8080 dashboard', 'scripts/dashboard.py:227 (depth 10)', REL),
             End('battery guard', 'scripts/battery_guard.py:339 (depth 10)', REL),
         ),
-        evidence=((CONTROLLER, "create_publisher(BatteryState, '/battery/state', 10)"),),
-        note='added by F07; the library subscribes RELIABLE, so /battery/state must stay RELIABLE',
+        evidence=(
+            (CONTROLLER, "create_publisher(BatteryState, '/battery/state', 10)"),
+            (
+                'scripts/dashboard.py',
+                "create_subscription(BatteryState, '/battery/state', self._record_battery, 10)",
+            ),
+            (
+                'scripts/battery_guard.py',
+                "create_subscription(BatteryState, '/battery/state', self._on_state, 10)",
+            ),
+        ),
+        note=(
+            'added by 0.9.0 F07; the library subscribes RELIABLE, so /battery/state must stay '
+            'RELIABLE. The 8080 page reads it since 0.9.1 F07, in place of /battery'
+        ),
     ),
     Row(
         '/rc/channels',
         'std_msgs/msg/Float32MultiArray',
-        publishers=(End('controller_node', f'{CONTROLLER}:269', BE),),
+        publishers=(End('controller_node', f'{CONTROLLER}:267', BE),),
         subscribers=(End(LIB, PHYSICS, BE), MUX_RC),
         evidence=(
             (
@@ -301,7 +315,7 @@ TABLE = (
         'diagnostic_msgs/msg/DiagnosticArray',
         publishers=(
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:147', REL),
-            End('controller_node', f'{CONTROLLER}:279 (the ESP32 link report, 1 Hz)', REL),
+            End('controller_node', f'{CONTROLLER}:277 (the ESP32 link report, 1 Hz)', REL),
         ),
         subscribers=(
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
@@ -495,7 +509,7 @@ TABLE = (
     Row(
         '/odom',
         'nav_msgs/msg/Odometry',
-        publishers=(End('controller_node', f'{CONTROLLER}:251', REL),),
+        publishers=(End('controller_node', f'{CONTROLLER}:250', REL),),
         subscribers=(
             *ODOM_READERS,
             # The firmware pose beside the integrated estimate, on either source.
@@ -536,7 +550,7 @@ TABLE = (
         '/motor',
         'ackermann_msgs/msg/AckermannDriveStamped',
         publishers=(End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:76', BE),),
-        subscribers=(End('controller_node', f'{CONTROLLER}:241', BE),),
+        subscribers=(End('controller_node', f'{CONTROLLER}:240', BE),),
         evidence=(
             (
                 'neoracer_ros2_driver/throttle_node.py',
@@ -550,19 +564,39 @@ TABLE = (
         ),
     ),
     Row(
-        '/battery',
-        'sensor_msgs/msg/BatteryState',
-        publishers=(End('controller_node', f'{CONTROLLER}:253', BE),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:227', BE),),
+        '/battery/estimate',
+        'diagnostic_msgs/msg/DiagnosticStatus',
+        publishers=(End('battery guard', 'scripts/battery_guard.py:325 (latched)', REL, TL),),
+        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:220 (latched)', REL, TL),),
         evidence=(
-            (CONTROLLER, "create_publisher(BatteryState, '/battery', qos_profile_sensor_data)"),
+            (
+                'scripts/battery_guard.py',
+                "create_publisher(DiagnosticStatus, '/battery/estimate', latched)",
+            ),
+            ('scripts/battery_guard.py', 'durability=QoSDurabilityPolicy.TRANSIENT_LOCAL'),
+            (
+                'scripts/dashboard.py',
+                "create_subscription(DiagnosticStatus, '/battery/estimate', "
+                'self._record_estimate, latched)',
+            ),
         ),
-        note='kept one more release for the 8080 page (F07)',
+        note=(
+            "added by 0.9.1 F05 and F07: the guard's level (ok, warn, floor) with the voltage and "
+            'the cell count; soc, power_w and minutes_left are empty strings without a current'
+        ),
+    ),
+    Row(
+        '/battery/cancel_shutdown',
+        'std_msgs/msg/Empty',
+        absent=(
+            'the battery guard only warns: nothing counts down, so nothing is canceled, and the '
+            '8080 page has no Cancel button'
+        ),
     ),
     Row(
         '/battery/voltage',
         'std_msgs/msg/Float32',
-        publishers=(End('controller_node', f'{CONTROLLER}:263', BE),),
+        publishers=(End('controller_node', f'{CONTROLLER}:261', BE),),
         subscribers=(End('racecar status', 'scripts/diagnose.py:119 (best effort)', BE),),
         evidence=(
             (CONTROLLER, "create_publisher(Float32, '/battery/voltage', qos_profile_sensor_data)"),
@@ -575,7 +609,7 @@ TABLE = (
     Row(
         '/rc/link',
         'std_msgs/msg/Bool',
-        publishers=(End('controller_node', f'{CONTROLLER}:273', BE),),
+        publishers=(End('controller_node', f'{CONTROLLER}:271', BE),),
         subscribers=(MUX_RC_LINK,),
         evidence=(
             (CONTROLLER, "create_publisher(Bool, '/rc/link', qos_profile_sensor_data)"),
@@ -593,7 +627,7 @@ TABLE = (
     Row(
         '/odom/integrated',
         'nav_msgs/msg/Odometry',
-        publishers=(End('controller_node', f'{CONTROLLER}:392', BE),),
+        publishers=(End('controller_node', f'{CONTROLLER}:390', BE),),
         subscribers=(
             End(
                 'calibrate_odom (F37)',
@@ -630,7 +664,7 @@ TABLE = (
         publishers=(
             End(
                 'TransformBroadcaster (controller_node, odom -> base_link)',
-                f'{CONTROLLER}:394',
+                f'{CONTROLLER}:392',
                 REL,
             ),
             End('slam_toolbox (map -> odom)', f'{AUTONOMY} mode:=mapping', REL),
@@ -680,15 +714,15 @@ BASELINE = {
     '/motor': ('ackermann_msgs/msg/AckermannDriveStamped', BE),
     '/rc/channels': ('std_msgs/msg/Float32MultiArray', BE),
     '/encoder/speed': ('std_msgs/msg/Float32', BE),
-    '/battery': ('sensor_msgs/msg/BatteryState', BE),
     '/scan': ('sensor_msgs/msg/LaserScan', REL),
     '/edgetpu/inference': ('vision_msgs/msg/Detection2DArray', REL),
 }
 
-# The rows the feature map's F44 block lists.
+# The rows the 0.9.0 feature map's F44 block lists, less /battery, which 0.9.1
+# F07 removed (plan D14).
 FEATURE_MAP_ROWS = {
     '/scan', '/imu/fused', '/odom', '/odom/integrated', '/encoder/speed', '/battery/state',
-    '/battery', '/battery/voltage', '/mag', '/camera/color', '/rc/channels', '/rc/link', '/joy',
+    '/battery/voltage', '/mag', '/camera/color', '/rc/channels', '/rc/link', '/joy',
     '/drive', '/gamepad_drive', '/mux_out', '/motor', '/edgetpu/inference', '/dotmatrix/text',
     '/autonomy/status', '/autonomy/pose', '/map', '/autonomy/save_map',
     '/autonomy/global_localization',

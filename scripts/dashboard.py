@@ -221,11 +221,11 @@ class _RateSampler(Node):
             DiagnosticStatus, '/battery/estimate', self._record_estimate, latched
         )
         # The pack voltage as (volts, monotonic stamp), kept while no page is
-        # open so the history has no gaps. None until the first /battery
+        # open so the history has no gaps. None until the first /battery/state
         # message; pre-V1.1 firmware never sends one.
         self._battery: tuple[float, float] | None = None
         self._battery_sub = self.create_subscription(
-            BatteryState, '/battery', self._record_battery, self._qos
+            BatteryState, '/battery/state', self._record_battery, 10
         )
 
     def _record(self, topic: str) -> None:
@@ -375,7 +375,7 @@ class _RateSampler(Node):
 
 _sampler: _RateSampler | None = None
 # The System Health page's sensor panels (overview.Overview once main() runs),
-# and its history charts: the battery voltage from /battery, the junction
+# and its history charts: the battery voltage from /battery/state, the junction
 # temperature and memory in use from the monitor loop.
 _overview: Any = None
 _battery_history = overview.History()
