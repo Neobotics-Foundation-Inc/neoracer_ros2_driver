@@ -1,6 +1,6 @@
 """Unit tests for neoracer_ros2_driver.limits."""
 
-from neoracer_ros2_driver.limits import clamp, finite
+from neoracer_ros2_driver.limits import clamp, drop_non_finite, finite
 import pytest
 
 NAN, INF = float('nan'), float('inf')
@@ -37,3 +37,27 @@ class TestFinite:
     def test_the_fallback_is_the_callers(self):
         assert finite(NAN, 0.083) == 0.083
         assert finite(0.5, 0.083) == 0.5
+
+
+class TestDropNonFinite:
+    def test_nan_and_infinity_are_dropped_and_finite_numbers_stay(self):
+        values = {'speed': NAN, 'kp': INF, 'kd': -INF, 'window': 8, 'look_angle': 60.0}
+        assert drop_non_finite(values) == {'window': 8, 'look_angle': 60.0}
+
+    def test_their_spelled_out_forms_are_dropped_too(self):
+        # yaml reads `speed: nan` as the string 'nan', which float() turns into NaN.
+        values = {'speed': 'nan', 'kp': 'inf', 'kd': '-Infinity', 'lookahead': '3.0'}
+        assert drop_non_finite(values) == {'lookahead': '3.0'}
+
+    def test_values_that_are_not_numbers_stay(self):
+        values = {'camera_topic': '/camera/color', 'mode': 'dynamic', 'on': True, 'none': None}
+        assert drop_non_finite(values) == values
+
+    def test_a_nested_mapping_is_filtered_the_same_way(self):
+        values = {'wall': {'speed': NAN, 'kp': 0.9}, 'car': {}, 'target_hold': INF}
+        assert drop_non_finite(values) == {'wall': {'kp': 0.9}, 'car': {}}
+
+    def test_the_mapping_given_is_not_changed(self):
+        values = {'speed': NAN, 'kp': 0.9}
+        drop_non_finite(values)
+        assert set(values) == {'speed', 'kp'}

@@ -7,6 +7,7 @@ field, and frames are synthetic BGR images carrying a painted stripe, sent
 as JPEG the way the NeoRacer's camera node sends them.
 """
 
+import math
 from pathlib import Path
 
 from conftest import load_script
@@ -151,6 +152,14 @@ def test_update_marks_only_real_changes(params):
     assert lf._marks[-1][1] == 'speed 0.2'
 
 
+def test_update_skips_a_value_that_is_not_a_finite_number(params):
+    # The clamp alone would turn a NaN speed into MAX_SPEED.
+    lf.update_params({'speed': 0.2})
+    before = dict(params)
+    assert lf.update_params({'speed': math.nan, 'angle_kp': math.inf, 'h_low': math.nan}) == []
+    assert params == before
+
+
 # ---- threshold and contour ----
 
 
@@ -292,6 +301,15 @@ def test_the_profile_loads_over_the_defaults(params):
     assert lf._params['h_low'] == 40
     assert lf._params['speed'] == 0.25
     assert lf._params['h_high'] == 179  # from the defaults
+
+
+def test_the_profile_skips_a_value_that_is_not_a_finite_number(params):
+    lf.YAML_PATH.parent.mkdir(parents=True)
+    lf.YAML_PATH.write_text('speed: .nan\nh_low: .inf\nangle_kp: 2.0\n')
+    lf.load_params()
+    assert lf._params['speed'] == 0.0  # the shipped value, which cannot drive
+    assert lf._params['h_low'] == yaml_value('h_low')
+    assert lf._params['angle_kp'] == 2.0
 
 
 def test_logs_go_to_the_data_root(data_root_dir, monkeypatch):

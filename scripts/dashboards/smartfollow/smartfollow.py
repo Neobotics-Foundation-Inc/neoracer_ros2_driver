@@ -51,7 +51,7 @@ import time
 from ackermann_msgs.msg import AckermannDriveStamped
 import cv2
 from nav_msgs.msg import Odometry
-from neoracer_ros2_driver import car_profile, data_root
+from neoracer_ros2_driver import car_profile, data_root, limits
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -174,7 +174,8 @@ def load_params():
         before = json.dumps(_params, sort_keys=True)
         _params.update(yaml.safe_load(DEFAULTS_PATH.read_text()))
         if YAML_PATH.exists():
-            for k, v in (yaml.safe_load(YAML_PATH.read_text()) or {}).items():
+            profile = limits.drop_non_finite(yaml.safe_load(YAML_PATH.read_text()) or {})
+            for k, v in profile.items():
                 # The wall and car blocks merge key by key, so a car file
                 # that names one value keeps the shipped others.
                 if isinstance(_params.get(k), dict):
@@ -584,7 +585,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self.path == '/params':
-            data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            body = self.rfile.read(int(self.headers['Content-Length']))
+            data = limits.drop_non_finite(json.loads(body))
             with _lock:
                 changed = []
                 if 'target_hold' in data:

@@ -9,7 +9,7 @@ Node.__init__ and the create_* factories stubbed.
 import json
 import math
 
-from conftest import load_script
+from conftest import load_script, post_json
 import pytest
 from sensor_msgs.msg import LaserScan
 import yaml
@@ -186,6 +186,28 @@ def test_more_room_on_the_right_steers_right_on_the_wire(eps, node, cfg):
     assert node._steer > 0.0  # student convention: positive is right
     node._actuate()
     assert node._pub.msgs[-1].drive.steering_angle == pytest.approx(-node._steer)
+
+
+def test_the_profile_skips_a_value_that_is_not_a_finite_number(eps, cfg):
+    eps.YAML_PATH.parent.mkdir(parents=True)
+    eps.YAML_PATH.write_text('speed_max: .nan\nnominal:\n  kp: .inf\n  kd: 0.5\n')
+    eps.load_cfg()
+    assert eps._cfg['speed_max'] == cfg['speed_max']
+    assert eps._cfg['nominal']['kp'] == cfg['nominal']['kp']
+    assert eps._cfg['nominal']['kd'] == 0.5
+
+
+def test_a_posted_value_that_is_not_a_finite_number_is_skipped(eps, cfg, monkeypatch):
+    # The clamp alone would turn a NaN start speed into 1.0.
+    monkeypatch.setattr(eps, 'session', eps.Session(cfg))
+    body = {'kp': math.nan, 'start_speed': math.inf, 'width': 60.0}
+    assert json.loads(post_json(eps.Handler, '/init', body)) == {'ok': True}
+    assert eps._cfg['nominal']['kp'] == cfg['nominal']['kp']
+    assert eps._cfg['speed_floor'] == cfg['speed_floor']
+    assert eps._cfg['width'] == 60.0
+    reply = json.loads(post_json(eps.Handler, '/hyper', {'speed_max': math.nan, 'sigma0': 0.5}))
+    assert reply['hyper']['speed_max'] == cfg['speed_max']
+    assert reply['hyper']['sigma0'] == 0.5
 
 
 def test_an_empty_block_in_the_profile_keeps_the_shipped_one(eps, cfg):
