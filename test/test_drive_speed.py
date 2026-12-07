@@ -62,6 +62,46 @@ class TestSpeedCommand:
         got = ds.drive_segments([(0.0, 0.0, 2.0), (0.5, 0.1, 2.5)], limits)
         assert got == [(0.0, 0.0, 2.0), (pytest.approx(0.5 / 6.0), 0.1, 2.5)]
 
+    def test_a_speed_below_the_cap_passes_in_both_directions(self, ds):
+        # 0.167 holds the car to about 1.0 m/s; 1.0 m/s itself is still inside it.
+        limits = ds.DriveLimits(6.0, 1.0, 1.0, 0.167)
+        assert ds.speed_command(0.5, limits) == pytest.approx(0.5 / 6.0)
+        assert ds.speed_command(-0.5, limits) == pytest.approx(-0.5 / 6.0)
+        assert ds.speed_command(1.0, limits) == pytest.approx(1.0 / 6.0)
+
+    def test_a_speed_at_the_cap_passes(self, ds):
+        # The cap clips /motor, after the throttle scale: /drive 0.5 is /motor 0.25 here.
+        limits = ds.DriveLimits(6.0, 0.5, 1.0, 0.25)
+        assert ds.speed_command(1.5, limits) == pytest.approx(0.5)
+        assert ds.speed_command(-1.5, limits) == pytest.approx(-0.25)
+
+    def test_a_speed_above_the_cap_raises_and_names_the_cap_and_the_file(
+        self, ds, car_profile_dir
+    ):
+        limits = ds.DriveLimits(6.0, 1.0, 1.0, 0.1)
+        with pytest.raises(ValueError) as exc:
+            ds.speed_command(0.62, limits)
+        message = str(exc.value)
+        assert '+0.62 m/s needs /motor 0.103, above speed_cap 0.1' in message
+        assert 'holds the speed target to 0.60 m/s' in message
+        assert f'raise speed_cap in {car_profile_dir / "params" / "throttle.yaml"}' in message
+        with pytest.raises(ValueError, match='-0.62 m/s needs /motor 0.103, above speed_cap'):
+            ds.speed_command(-0.62, limits)
+
+    def test_a_cap_of_one_is_off(self, ds):
+        # The limits the callers' tests build with three values keep the node's default.
+        assert ds.DriveLimits(6.0, 1.0, 1.0).speed_cap == 1.0
+        limits = ds.DriveLimits(6.0, 1.0, 1.0, 1.0)
+        assert ds.speed_command(6.0, limits) == pytest.approx(1.0)
+        assert ds.speed_command(-6.0, limits) == pytest.approx(-1.0)
+
+    @pytest.mark.parametrize('cap', [0.0, -0.1, NAN])
+    def test_a_cap_that_is_not_above_zero_raises(self, ds, cap):
+        # A cap of 0 holds the car still; a negative one turns every command into the
+        # positive cap; a NaN one makes /motor NaN, which the controller drives at full speed.
+        with pytest.raises(ValueError, match='speed_cap is .*, not a number above 0'):
+            ds.speed_command(0.5, ds.DriveLimits(6.0, 1.0, 1.0, cap))
+
 
 class TestDriveLimits:
     def test_shipped_config(self, ds, car_profile_dir):
@@ -80,8 +120,20 @@ class TestDriveLimits:
         assert limits == ds.DriveLimits(4.0, 0.5, 1.0)
         assert ds.speed_command(0.5, limits) == pytest.approx(0.25)
 
+    def test_the_profile_sets_the_cap(self, ds, car_profile_dir):
+        params = car_profile_dir / 'params'
+        params.mkdir(parents=True)
+        (params / 'throttle.yaml').write_text(
+            'throttle_node:\n  ros__parameters:\n    speed_cap: 0.1\n'
+        )
+        limits = ds.drive_limits(CONFIG)
+        assert limits == ds.DriveLimits(6.0, 1.0, 1.0, 0.1)
+        assert ds.speed_command(0.5, limits) == pytest.approx(0.5 / 6.0)
+        with pytest.raises(ValueError, match=f'above speed_cap 0.1.*{params / "throttle.yaml"}'):
+            ds.speed_command(0.62, limits)
+
     def test_missing_values_fall_back_to_the_nodes_defaults(self, ds, car_profile_dir, tmp_path):
-        assert ds.drive_limits(tmp_path) == ds.DriveLimits(6.0, 0.17, 0.24)
+        assert ds.drive_limits(tmp_path) == ds.DriveLimits(6.0, 0.17, 0.24, 1.0)
 
     def test_no_config_directory_raises(self, ds, car_profile_dir, monkeypatch):
         # The nodes' fallbacks would stand in for the YAML the running nodes loaded.
