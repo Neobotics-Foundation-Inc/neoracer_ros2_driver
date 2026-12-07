@@ -13,8 +13,9 @@ one student library serves both cars; see [Topic contract](#topic-contract).
 
 | Module (path) | Responsibility | Depends on |
 | --- | --- | --- |
-| `controller` (neoracer_ros2_driver/controller.py) | ESP32 serial bridge; maps `/motor` to the `v` command, publishes `/imu/fused`, `/odom`, `/odom/integrated` and its TF `odom -> base_link`, `/joy`, `/mag`, `/battery/state` (and `/battery` for one more release), and the scalar `rc.physics` topics | controller_lib, odometry, pyserial |
+| `controller` (neoracer_ros2_driver/controller.py) | ESP32 serial bridge; maps `/motor` to the `v` command, publishes `/imu/fused`, `/odom`, `/odom/integrated` and its TF `odom -> base_link`, `/joy`, `/mag`, `/battery/state` (and `/battery` for one more release), the scalar `rc.physics` topics, and its link report on `/diagnostics` once a second from the reader thread; on a read error it closes the port, waits `reconnect_period_sec` and opens it again | controller_lib, controller_link, odometry, pyserial |
 | `controller_lib` (neoracer_ros2_driver/controller_lib.py) | pure parsing + FlySky-to-Joy mapping (unit-tested) | - |
+| `controller_link` (neoracer_ros2_driver/controller_link.py) | the ESP32 link statistics: lines accepted, parse failures, unknown lines, reconnects, the state frame rate and the longest host-clock gap, as a `DiagnosticStatus` in dictionary form (`controller: esp32 link`; no ROS, unit-tested). The rate sits under the RealSense driver's rate key, so `sysinfo.DIAGNOSTIC_RATE_NAMES` gives `racecar status` and the 8080 page the rate of `/imu/fused`, `/odom` and `/encoder/speed` without a subscription | - |
 | `gamepad_node` (neoracer_ros2_driver/gamepad_node.py) | `/joy` to `/gamepad_drive` | ackermann_msgs |
 | `mux_node` (neoracer_ros2_driver/mux_node.py) | forward fresh `/drive` to `/mux_out`, zero once stale (`autonomy_passthrough`, the default); with it off, gate `/gamepad_drive` (LB) or `/drive` (RB) | - |
 | `throttle_node` (neoracer_ros2_driver/throttle_node.py) | speed/steer caps, the mapping caps while `/autonomy/status` reports mapping, and `speed_cap`, a clip on the speed of every source at all times (1.0, off); `/mux_out` to `/motor` | - |
@@ -53,8 +54,9 @@ student lib -> /dotmatrix/text -> led_matrix -> 8x8 display
 - Network: Lakibeam lidar over UDP at `192.168.8.2` (launch/lidar.launch.py).
 - USB video: camera at `/dev/osrbot_usb_cam` (camera.py).
 - Topics: `/motor`, `/imu/fused`, `/odom`, `/odom/integrated`, `/joy`, `/mag`, `/battery/state`, `/scan`,
-  `/camera/color`, `/edgetpu/inference`, `/dotmatrix/text`, `/drive`, and the
-  scalar `/encoder/speed`, `/battery/voltage`, `/rc/channels`.
+  `/camera/color`, `/edgetpu/inference`, `/dotmatrix/text`, `/drive`, the
+  scalar `/encoder/speed`, `/battery/voltage`, `/rc/channels`, and
+  `/diagnostics` (the controller's link report, the inference node's health).
 - TF: the static tree from `base_link` (frames), `odom -> base_link` from the
   controller, and `map -> odom` from slam_toolbox or AMCL in the autonomy launch.
 - Weights: `share/neoracer_ros2_driver/models/`, searched before the working
@@ -72,6 +74,7 @@ run different hardware behind identical names:
 | `/camera/color` | RealSense D435i color, remapped | USB webcam, JPEG-in-Image |
 | `/imu/fused` | `imu_fusion_node` blending D435i and LSM9DS1 | ESP32 IMU, single source |
 | `/mag`, `/encoder/speed`, `/battery/voltage`, `/rc/channels`, `/rc/link` | `pit_node` from the Teensy | `controller` from the ESP32 |
+| `/diagnostics` | camera, `edgetpu_node`, `pit_node` (Teensy link, 1 Hz) | `inference_node`, `controller` (ESP32 link, 1 Hz) |
 | `/edgetpu/inference` | Coral EdgeTPU, tflite | Orin iGPU, YOLO through TensorRT |
 | `/dotmatrix/text` | MAX7219 chain, 24x8 | USB-UART 8x8 panel |
 | `/scan`, `/joy`, `/drive`, `/motor`, `/mux_out`, `/gamepad_drive` | same | same |
@@ -158,7 +161,7 @@ update never brings a dashboard up on its own.
 
 ## Constraints
 
-- The ESP32 USB-CDC port ignores baud. `/imu/fused` streams ~170 Hz; `/scan` ~30 Hz.
+- The ESP32 USB-CDC port ignores baud. `/imu/fused` streams about 200 Hz; `/scan` ~30 Hz.
 - The ESP32 fails over to direct RC control on serial timeout, so the pipeline
   must stream `/motor` continuously to retain authority.
 - All drive topics are normalized to `[-1, 1]`; the physical mapping lives in

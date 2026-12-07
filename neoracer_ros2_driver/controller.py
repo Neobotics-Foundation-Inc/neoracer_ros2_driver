@@ -22,12 +22,15 @@ IMU, wheel odometry, FlySky RC receiver, and the motor/steering ESC. It:
   (std_msgs/Bool), whether the transmitter is present, and
 - publishes ``/odom/integrated`` (nav_msgs/Odometry) and TF odom -> base_link
   from each ``s`` frame, either the ESP32's own pose or odometry.py's
-  integration of the speed and gyro yaw rate (``odometry.source``, odom.yaml).
+  integration of the speed and gyro yaw rate (``odometry.source``, odom.yaml),
+  and
+- counts the serial link (controller_link.py) and publishes the report on
+  ``/diagnostics`` (diagnostic_msgs/DiagnosticArray) once a second.
 
 The exact FlySky channel order depends on the transmitter mixer and is exposed
 entirely as ROS parameters (see config/controller.yaml) for on-car tuning.
 
-Dependencies: pyserial (``serial``), controller_lib, odometry.
+Dependencies: pyserial (``serial``), controller_lib, controller_link, odometry.
 """
 
 from collections.abc import Sequence
@@ -44,6 +47,7 @@ from rcl_interfaces.msg import ParameterDescriptor, ParameterType
 from sensor_msgs.msg import BatteryState, Imu, Joy, MagneticField
 from std_msgs.msg import Bool, Float32, Float32MultiArray
 from nav_msgs.msg import Odometry
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import TransformStamped
 from tf2_ros import TransformBroadcaster
 from ackermann_msgs.msg import AckermannDriveStamped
@@ -54,6 +58,7 @@ import sys
 import threading
 import time
 from . import controller_lib
+from . import controller_link
 from .odometry import OdomIntegrator, OdomState, yaw_quaternion
 
 _INT_ARRAY = ParameterDescriptor(type=ParameterType.PARAMETER_INTEGER_ARRAY)
@@ -145,6 +150,11 @@ class ControllerNode(Node):
         # Baud is irrelevant for the native USB-CDC port but kept for clarity.
         self.port_name = self.declare_parameter('port_name', '/dev/osrbot_base').value
         self.baud_rate = self.declare_parameter('baud_rate', 115200).value
+        # After a read error the reader closes the port, waits this long and
+        # opens it again. The wait is under the watchdog's 2.0 s freshness
+        # window for /imu/fused (scripts/watchdog.py), so the port is back
+        # before the watchdog restarts the whole node. Upstream waits 2.0 s.
+        self._reconnect_period = declare_float_param(self, 'reconnect_period_sec', 1.0)
 
         # Drive command mapping (normalized /motor -> firmware m/s + degrees).
         self.max_speed_mps = declare_float_param(self, 'max_speed_mps', 6.0)
@@ -183,11 +193,13 @@ class ControllerNode(Node):
         self._joy_cfg = self._declare_joy_params()
 
         # ===== INITIALIZE SERIAL PORT =====
-        try:
-            self.serial = serial.Serial(self.port_name, self.baud_rate, timeout=0.1)
-            self.get_logger().info(f'[DEBUG] Connected to: {self.port_name}')
-        except serial.SerialException as e:
-            self.get_logger().fatal(f"[ERROR] Could not connect to device '{self.port_name}': {e}")
+        self.serial: serial.Serial | None = None
+        self.serial_lock = threading.Lock()
+        problem = self._open_serial()
+        if problem:
+            self.get_logger().fatal(
+                f"[ERROR] Could not connect to device '{self.port_name}': {problem}"
+            )
             rclpy.shutdown()
             return
 
@@ -227,6 +239,11 @@ class ControllerNode(Node):
         # Link state from the raw SBUS counts; see controller_lib.rc_link_up.
         self.rc_link_pub = self.create_publisher(Bool, '/rc/link', qos_profile_sensor_data)
         self._unknown_tags = set()
+        # The link report (controller_link.py), RELIABLE like the inference
+        # node's diagnostics. Touched only by the reader thread, which also
+        # publishes it.
+        self._link = controller_link.LinkStats(time.monotonic())
+        self._pub_diagnostics = self.create_publisher(DiagnosticArray, '/diagnostics', 10)
         # /joy is RELIABLE so the student controller API (a RELIABLE subscriber)
         # connects; BEST_EFFORT pipeline subscribers accept a reliable publisher.
         self.joy_pub = self.create_publisher(Joy, '/joy', 10) if self.publish_joy else None
@@ -240,7 +257,6 @@ class ControllerNode(Node):
 
         # ===== STATE + SERIAL READ THREAD =====
         self.last_cmd_time = self.get_clock().now()
-        self.serial_lock = threading.Lock()
         self.read_thread = threading.Thread(target=self.read_serial_loop, daemon=True)
         self.read_thread.start()
 
@@ -390,35 +406,101 @@ class ControllerNode(Node):
     _BATTERY_V_MAX = controller_lib.BATTERY_3S_V_MAX
 
     def read_serial_loop(self):
-        """Read incoming serial lines and fan them out to the sensor topics."""
+        """
+        Read incoming serial lines and fan them out to the sensor topics.
+
+        The loop also counts the link (controller_link.py) and publishes the
+        report once a second. On a read error it closes the port, counts a
+        reconnect, waits reconnect_period_sec and opens the port again, so a
+        board that is unplugged and plugged back comes back without a restart.
+        """
         while rclpy.ok():
-            if self.serial.in_waiting > 0:
-                try:
-                    line = self.serial.readline().decode('utf-8').strip()
-                    if line and controller_lib.is_board_reply(line):
-                        self._board_reply(line)
-                    elif line:
-                        try:
-                            data, tag = controller_lib.parse_serial_data(line)
-                            if tag is None:
-                                self._note_unknown_line(line)
-                            else:
-                                self._dispatch(data, tag)
-                        except (ValueError, IndexError) as e:
-                            self.get_logger().warn(
-                                f'Unable to parse message: [{line}], reason: {e}'
-                            )
-                except serial.SerialException:
-                    self.get_logger().error('Serial Exception Error')
-                    break
-                except UnicodeDecodeError as e:
-                    self.get_logger().warn(f'Could not decode message: {e}')
+            self._report_link()
+            if self.serial is None or not self.serial.is_open:
+                time.sleep(self._reconnect_period)
+                problem = self._open_serial()
+                if problem:
+                    self.get_logger().warn(
+                        f'Could not open {self.port_name}: {problem}; '
+                        f'retrying every {self._reconnect_period:g} s',
+                        throttle_duration_sec=10.0,
+                    )
+                continue
+            try:
+                if self.serial.in_waiting == 0:
+                    time.sleep(0.005)  # ~200 Hz idle poll
+                    continue
+                line = self.serial.readline().decode('utf-8').strip()
+            except (serial.SerialException, OSError) as exc:
+                self.get_logger().warn(f'Serial read failed: {exc}; reconnecting')
+                self._close_serial()
+                self._link.reconnect()
+                continue
+            except UnicodeDecodeError as e:
+                self.get_logger().warn(f'Could not decode message: {e}')
+                continue
+            if not line:
+                continue
+            if controller_lib.is_board_reply(line):
+                self._board_reply(line)
+                continue
+            try:
+                data, tag = controller_lib.parse_serial_data(line)
+            except (ValueError, IndexError) as e:
+                self._link.parse_failure()
+                self.get_logger().warn(f'Unable to parse message: [{line}], reason: {e}')
+                continue
+            if tag is None:
+                self._note_unknown_line(line)
             else:
-                time.sleep(0.005)  # ~200 Hz idle poll
+                self._link.frame(time.monotonic(), tag)
+                self._dispatch(data, tag)
+
+    def _open_serial(self):
+        """Open the board's port; return '' when it is open, else why it is not."""
+        try:
+            port = serial.Serial(self.port_name, self.baud_rate, timeout=0.1)
+            # The stream is joined mid-line, so the first line is cut short:
+            # drop it rather than count it as an unknown line.
+            port.readline()
+        except (serial.SerialException, OSError) as exc:
+            return str(exc) or exc.__class__.__name__
+        with self.serial_lock:
+            self.serial = port
+        self.get_logger().info(f'[DEBUG] Connected to: {self.port_name}')
+        return ''
+
+    def _close_serial(self):
+        """Close the board's port; the reader opens it again after reconnect_period_sec."""
+        with self.serial_lock:
+            port, self.serial = self.serial, None
+        if port is None:
+            return
+        try:
+            port.close()
+        except (serial.SerialException, OSError):
+            pass
+
+    def _report_link(self):
+        """Publish the link statistics once a second (controller_link.py)."""
+        now = time.monotonic()
+        if not self._link.due(now):
+            return
+        report = self._link.report(now)
+        status = DiagnosticStatus()
+        status.level = bytes([report['level']])
+        status.name = controller_link.STATUS_NAME
+        status.message = report['message']
+        status.hardware_id = str(self.port_name)
+        status.values = [KeyValue(key=k, value=v) for k, v in report['values'].items()]
+        msg = DiagnosticArray()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.status = [status]
+        self._pub_diagnostics.publish(msg)
 
     def _note_unknown_line(self, line):
         """
-        Warn once per unknown frame tag.
+        Count a line the parser did not take, and warn once per unknown frame tag.
 
         A firmware protocol change stays visible in the log instead of being
         silently binned (the V1.1 's' frame went unnoticed exactly this way).
@@ -426,6 +508,15 @@ class ControllerNode(Node):
         tag = line.split(None, 1)[0]
         if tag in self._IGNORED_EXACT or tag.startswith(self._IGNORED_PREFIXES):
             return
+        if tag in controller_lib.FRAME_TAGS:
+            # A known tag with the wrong field count: a line cut short.
+            self._link.parse_failure()
+            self.get_logger().warn(
+                f'Unable to parse message: [{line}], reason: wrong field count',
+                throttle_duration_sec=10.0,
+            )
+            return
+        self._link.unknown_line()
         if tag not in self._unknown_tags:
             self._unknown_tags.add(tag)
             self.get_logger().warn(
@@ -675,10 +766,13 @@ class ControllerNode(Node):
             self._last_motion = time.monotonic()
 
         with self.serial_lock:
-            try:
-                self.serial.write(command.encode('utf-8'))
-            except serial.SerialException as e:
-                self.get_logger().error(f'[ERROR] Could not send [{command.strip()}]: {e}')
+            # A closed port is being opened again by the reader; the v lines
+            # resume once it is.
+            if self.serial is not None:
+                try:
+                    self.serial.write(command.encode('utf-8'))
+                except (serial.SerialException, OSError) as e:
+                    self.get_logger().error(f'[ERROR] Could not send [{command.strip()}]: {e}')
 
         self.last_cmd_time = self.get_clock().now()
 
@@ -740,9 +834,10 @@ class ControllerNode(Node):
             self._board_waiting = (prefixes, event, box)
             try:
                 with self.serial_lock:
-                    self.serial.write(line.encode('utf-8'))
+                    if self.serial is not None:
+                        self.serial.write(line.encode('utf-8'))
                 event.wait(self._BOARD_REPLY_TIMEOUT)
-            except serial.SerialException as e:
+            except (serial.SerialException, OSError) as e:
                 self.get_logger().error(f'[ERROR] Could not send [{line.strip()}]: {e}')
             finally:
                 self._board_waiting = None

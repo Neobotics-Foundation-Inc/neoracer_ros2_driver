@@ -42,6 +42,29 @@ def load_script(name: str) -> ModuleType:
     return module
 
 
+def load_controller() -> ModuleType:
+    """
+    Import controller.py; off the car, with a stand-in serial module for the caller only.
+
+    The stand-in and the module loaded with it leave sys.modules again, so the
+    other test files still skip what needs pyserial.
+    """
+    try:
+        import serial  # noqa: F401
+    except ImportError:
+        pass
+    else:
+        return pytest.importorskip('neoracer_ros2_driver.controller')
+    fake = ModuleType('serial')
+    fake.SerialException = OSError  # type: ignore[attr-defined]
+    sys.modules['serial'] = fake
+    try:
+        return pytest.importorskip('neoracer_ros2_driver.controller')
+    finally:
+        sys.modules.pop('serial', None)
+        sys.modules.pop('neoracer_ros2_driver.controller', None)
+
+
 @pytest.fixture(scope='session', autouse=True)
 def _car_profile_session(tmp_path_factory):
     """Point the car profile away from the car's own before module fixtures run."""

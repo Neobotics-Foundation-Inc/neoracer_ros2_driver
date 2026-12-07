@@ -5,6 +5,13 @@ controller_node:
     # The board enumerates as a native USB-CDC port, so baud_rate is ignored.
     port_name: "/dev/osrbot_base"
     baud_rate: 115200
+    # After a read error the controller closes the port, waits this long and
+    # opens it again, so a board that is unplugged and plugged back comes back
+    # without a restart. Upstream waits 2.0 s. The NeoRacer waits 1.0 s because
+    # the watchdog restarts the controller when /imu/fused is stale past 2.0 s
+    # (scripts/watchdog.py), and a wait of 2 s or more lets it restart the
+    # whole node before the port is open again.
+    reconnect_period_sec: 1.0
 
     # ---- Drive command mapping (normalized /motor -> firmware "v <m/s> <deg>") ----
     # speed_mps  = clamp(/motor.speed, -1, 1)        * max_speed_mps

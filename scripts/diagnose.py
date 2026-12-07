@@ -51,10 +51,12 @@ DISCOVERY_TIMEOUT = 6.0
 # after the window closes.
 GRAB_TIMEOUT = 1.0
 
-# Upstream reads the RealSense camera's own rates off /diagnostics. The
-# NeoRacer's USB camera node reports none, so every stream is counted here and
-# nothing is diagnostic-sourced; the path stays for a publisher that does.
+# The controller reports its ESP32 link on /diagnostics once a second, with
+# the state frame rate, so the 200 Hz board topics need no subscription.
+# Upstream reads the RealSense camera's own rates the same way; the
+# NeoRacer's USB camera node reports none. See docs/architecture.md.
 DIAGNOSTICS_TOPIC = '/diagnostics'
+DIAGNOSTIC_RATE_NAMES = sysinfo.DIAGNOSTIC_RATE_NAMES
 
 # A stream under its floor is degraded but delivering and warns. Under
 # STALL_HZ it has effectively stopped and fails, whatever its nominal rate.
@@ -99,7 +101,9 @@ class TopicSpec:
 # odometry) and from the ESP32's frame rates otherwise: about 200 Hz for the
 # `s` frame, 20 Hz for `m`, 10 Hz for `r` and 0.5 Hz for `b`
 # (docs/esp32_protocol.md). The board floor is wider than the default because
-# the controller's serial reader slows under load.
+# the controller's serial reader slows under load; the link report measures
+# the state frames as that reader takes them, so it holds for the three
+# topics read from the report as well.
 BOARD_FLOOR_FRAC = 0.65
 
 SENSOR_TOPICS = [
@@ -131,8 +135,8 @@ BOARD_TOPICS = {
 }
 
 # Topics whose rate a publisher reports on /diagnostics rather than counted
-# here. None on the NeoRacer.
-DIAGNOSTIC_SOURCED: set[str] = set()
+# here: the 200 Hz board topics, from the controller's link report.
+DIAGNOSTIC_SOURCED: set[str] = set(sysinfo.DIAGNOSTIC_RATE_TOPICS)
 
 ACTUATOR_TOPICS = [
     TopicSpec('/motor', 'Throttle output', 50.0),
@@ -771,6 +775,7 @@ class RosResult:
     published: set[str] = field(default_factory=set)
     values: dict[str, Any] = field(default_factory=dict)
     reported: dict[str, float] = field(default_factory=dict)
+    link: list[dict[str, float]] = field(default_factory=list)
 
 
 _read_diagnostic_rates = sysinfo.read_diagnostic_rates
@@ -840,11 +845,12 @@ def sample_ros(window: float, specs: list[TopicSpec]) -> RosResult:
             return result
 
         # A stream whose publisher reports its own rate on /diagnostics is
-        # read from there rather than counted; none does on the NeoRacer.
+        # read from there rather than counted.
         counted = sorted(result.present - DIAGNOSTIC_SOURCED)
         counts = dict.fromkeys(counted, 0)
         latest: dict[str, Any] = {}
         reported: dict[str, float] = {}
+        link: list[dict[str, float]] = []
         qos = QoSProfile(depth=10)
         qos.reliability = QoSReliabilityPolicy.BEST_EFFORT
         qos.durability = QoSDurabilityPolicy.VOLATILE
@@ -869,12 +875,13 @@ def sample_ros(window: float, specs: list[TopicSpec]) -> RosResult:
             try:
                 from diagnostic_msgs.msg import DiagnosticArray
 
-                node.create_subscription(
-                    DiagnosticArray,
-                    DIAGNOSTICS_TOPIC,
-                    lambda msg: _read_diagnostic_rates(msg, reported),
-                    qos,
-                )
+                def on_diagnostics(msg: Any) -> None:
+                    _read_diagnostic_rates(msg, reported)
+                    report = sysinfo.read_link_status(msg)
+                    if report is not None:
+                        link.append(report)
+
+                node.create_subscription(DiagnosticArray, DIAGNOSTICS_TOPIC, on_diagnostics, qos)
             except Exception:  # noqa: BLE001 - fall through to "no rate"
                 pass
 
@@ -911,6 +918,7 @@ def sample_ros(window: float, specs: list[TopicSpec]) -> RosResult:
         result.counts = dict(counts)
         result.values = latest
         result.reported = dict(reported)
+        result.link = list(link)
         result.available = True
     except Exception as exc:  # noqa: BLE001
         result.reason = f'{exc.__class__.__name__}: {exc}'
@@ -964,6 +972,43 @@ def rate_checks(group: str, specs: list[TopicSpec], ros: RosResult) -> list[Chec
         status = worst(rate, value_status)
         out.append(Check(group, spec.label, status, f'{hz:.1f}/{spec.nominal:g} Hz', data))
     return out
+
+
+def link_check(ros: RosResult) -> Check:
+    """
+    Report the controller's ESP32 link over the window: rate, gaps, parse failures, reconnects.
+
+    A reconnect in the window fails; a parse failure or a gap over
+    controller_link.STALL_MS warns. Totals since the controller started are
+    listed after.
+    """
+    from neoracer_ros2_driver import controller_link
+
+    g, name = 'sensors', 'esp32 link'
+    if not ros.available:
+        return Check(g, name, SKIP, ros.reason or 'no ROS graph')
+    if not ros.link:
+        return Check(g, name, FAIL, f'no report on {DIAGNOSTICS_TOPIC} from the controller')
+    first, last = ros.link[0], ros.link[-1]
+
+    def new(key: str) -> int:
+        # The first report already holds its second's events.
+        base = 0 if len(ros.link) == 1 else first.get(key, 0)
+        return int(last.get(key, 0) - base)
+
+    rate = last.get('rate_hz', 0.0)
+    gap = max(r.get('gap_ms', 0.0) for r in ros.link)
+    totals = (
+        f'since start: {int(last.get("parse_failures", 0))} parse failures, '
+        f'{int(last.get("unknown_lines", 0))} unknown lines, '
+        f'{int(last.get("reconnects", 0))} reconnects'
+    )
+    detail = f'{rate:.0f} Hz, longest gap {gap:.0f} ms; {totals}'
+    if rate < STALL_HZ or new('reconnects'):
+        return Check(g, name, FAIL, detail)
+    if new('parse_failures') or gap > controller_link.STALL_MS:
+        return Check(g, name, WARN, detail)
+    return Check(g, name, OK, detail)
 
 
 # The installed led_matrix executable, as the watchdog matches its process.
@@ -1244,6 +1289,7 @@ def main() -> int:
         checks.extend(
             note_turned_off(note_mapping_pause(rate_checks('sensors', SENSOR_TOPICS, ros), ros))
         )
+        checks.append(link_check(ros))
     if 'actuators' in requested:
         checks.extend(actuator_checks(ros))
     if 'autonomy' in requested:

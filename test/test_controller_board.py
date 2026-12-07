@@ -3,38 +3,14 @@
 import inspect
 import math
 import re
-import sys
 import threading
 import time
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 
+from conftest import load_controller
 import pytest
 
-
-def _load_controller():
-    """
-    Import controller.py; off the car, with a stand-in serial module for this file only.
-
-    The stand-in and the module loaded with it leave sys.modules again, so the
-    other test files still skip what needs pyserial.
-    """
-    try:
-        import serial  # noqa: F401
-    except ImportError:
-        pass
-    else:
-        return pytest.importorskip('neoracer_ros2_driver.controller')
-    fake = ModuleType('serial')
-    fake.SerialException = OSError  # type: ignore[attr-defined]
-    sys.modules['serial'] = fake
-    try:
-        return pytest.importorskip('neoracer_ros2_driver.controller')
-    finally:
-        sys.modules.pop('serial', None)
-        sys.modules.pop('neoracer_ros2_driver.controller', None)
-
-
-controller = _load_controller()
+controller = load_controller()
 
 
 class Board:
