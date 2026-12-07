@@ -611,13 +611,46 @@ def test_the_writers_skip_a_closed_port(controller, monkeypatch):
     assert log.lines == []
 
 
+class _ParamNode:
+    """declare_parameter() and get_logger() for the parameter guards, under test control."""
+
+    def __init__(self, value):
+        self.value = value
+        self.log = _Log()
+
+    def declare_parameter(self, name, default, descriptor=None):
+        return SimpleNamespace(value=self.value)
+
+    def get_logger(self):
+        return self.log
+
+
+@pytest.mark.parametrize('bad', [0.0, -1.0, math.nan, math.inf])
+def test_a_reopen_wait_that_is_not_a_finite_number_above_zero_uses_the_default(controller, bad):
+    # 0 would spin the open attempts; time.sleep() raises on a negative
+    # value or NaN, which would end the reader thread.
+    node = _ParamNode(bad)
+    assert controller.declare_positive_param(node, 'reconnect_period_sec', 1.0) == 1.0
+    assert node.log.lines == [
+        f'reconnect_period_sec must be a finite number above 0, got {bad:g}; using 1'
+    ]
+
+
+def test_a_good_reopen_wait_is_kept_without_an_error(controller):
+    node = _ParamNode(0.5)
+    assert controller.declare_positive_param(node, 'reconnect_period_sec', 1.0) == 0.5
+    assert node.log.lines == []
+
+
 def test_the_reopen_wait_is_under_the_watchdogs_freshness_window():
     # The watchdog restarts the controller when /imu/fused is stale past its
     # freshness window; the reopen must land first (plan D8).
     yaml_cfg = yaml.safe_load((ROOT / 'config' / 'controller.yaml').read_text())
     wait = yaml_cfg['controller_node']['ros__parameters']['reconnect_period_sec']
     source = (ROOT / 'neoracer_ros2_driver' / 'controller.py').read_text()
-    default = re.search(r"declare_float_param\(self, 'reconnect_period_sec', ([0-9.]+)\)", source)
+    default = re.search(
+        r"declare_positive_param\(self, 'reconnect_period_sec', ([0-9.]+)\)", source
+    )
     assert default and float(default.group(1)) == wait == 1.0
     watchdog = load_script('watchdog')
     assert wait < watchdog.NODES['controller']['freshness_sec'] == 2.0

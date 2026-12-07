@@ -15,6 +15,8 @@ driving it at full speed. The steering trim lives in the ESP32 firmware
 (`trim set`), not here.
 """
 
+import math
+
 from ackermann_msgs.msg import AckermannDriveStamped
 from diagnostic_msgs.msg import DiagnosticStatus
 import rclpy
@@ -61,7 +63,7 @@ class ThrottleNode(Node):
         self._max_steer = self.get_parameter('max_steering').value
         self._mapping_cap = self._positive_param('mapping_speed_cap', 0.083)
         self._mapping_steer = self._positive_param('mapping_steering_cap', 1.0)
-        self._speed_cap = float(self.get_parameter('speed_cap').value)
+        self._speed_cap = self._positive_param('speed_cap', 1.0)
         self._mapping = False
 
         qos = QoSProfile(
@@ -88,15 +90,19 @@ class ThrottleNode(Node):
 
     def _positive_param(self, name: str, default: float) -> float:
         """
-        Return a cap parameter, or its default when it is not above 0.
+        Return a cap parameter, or its default when it is not a finite number above 0.
 
         A negative cap would turn every command, a stop included, into the
-        positive cap while mapping; a cap of 0 would hold the car still.
+        positive cap; a cap of 0 would hold the car still; a NaN cap would
+        turn every command into NaN, which the controller reads as a stop;
+        an infinite cap is no cap.
         """
         value = float(self.get_parameter(name).value)
-        if value > 0.0:
+        if math.isfinite(value) and value > 0.0:
             return value
-        self.get_logger().error(f'{name} must be above 0, got {value:g}; using {default:g}')
+        self.get_logger().error(
+            f'{name} must be a finite number above 0, got {value:g}; using {default:g}'
+        )
         return default
 
     def _drive_cb(self, msg: AckermannDriveStamped) -> None:

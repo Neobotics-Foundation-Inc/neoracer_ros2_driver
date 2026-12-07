@@ -1,5 +1,6 @@
 """Unit tests for throttle math helpers and the shipped throttle caps."""
 
+import inspect
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -247,7 +248,7 @@ class TestThrottleNodeCallbacks:
 
 
 class TestCapGuard:
-    """A mapping cap that is not above 0 is replaced by its default, with an error."""
+    """A cap that is not a finite number above 0 is replaced by its default, with an error."""
 
     @staticmethod
     def _node(**values):
@@ -257,7 +258,7 @@ class TestCapGuard:
         node.get_logger = lambda: node.logger
         return node
 
-    @pytest.mark.parametrize('bad', [-0.083, 0.0, float('nan')])
+    @pytest.mark.parametrize('bad', [-0.083, 0.0, NAN, INF])
     def test_a_bad_speed_cap_uses_the_default(self, bad):
         node = self._node(mapping_speed_cap=bad)
         assert node._positive_param('mapping_speed_cap', 0.083) == 0.083
@@ -273,3 +274,16 @@ class TestCapGuard:
         node = self._node(mapping_speed_cap=0.05)
         assert node._positive_param('mapping_speed_cap', 0.083) == 0.05
         node.logger.error.assert_not_called()
+
+    @pytest.mark.parametrize('bad', [-0.167, 0.0, NAN, INF])
+    def test_a_bad_speed_cap_is_off(self, bad):
+        # 0 would hold the car still, a negative cap would turn a stop into
+        # the cap, and a NaN cap would turn every command into NaN.
+        node = self._node(speed_cap=bad)
+        assert node._positive_param('speed_cap', 1.0) == 1.0
+        assert 'speed_cap must be a finite number above 0' in node.logger.error.call_args[0][0]
+
+    def test_every_cap_is_read_through_the_guard(self):
+        source = inspect.getsource(ThrottleNode.__init__)
+        for name in ('mapping_speed_cap', 'mapping_steering_cap', 'speed_cap'):
+            assert f"self._positive_param('{name}'" in source
