@@ -192,6 +192,13 @@ watchdog's freshness monitor holds a subscription on `/imu/fused` for its
 whole run, so that topic never gates in service; the saving is the `/odom` and
 `/encoder/speed` work while no page or program reads them.
 
+Measured the same way after the gate, on the same car: 55 to 67 percent with
+no page open and 60 to 63 percent with the System Health page open, which is
+no measurable change. The watchdog holds `/imu/fused` for its whole run, and
+the controller's cost sits in reading and parsing the 200 Hz serial stream
+rather than in publishing, so the gate saves little on this car; `/odom` and
+`/encoder/speed` do stop while nothing reads them.
+
 ## Constraints
 
 - The ESP32 USB-CDC port ignores baud. `/imu/fused` streams about 200 Hz; `/scan` ~30 Hz.
