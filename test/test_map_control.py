@@ -853,7 +853,9 @@ class TestSpeedSwitch:
 
     # `racecar service start|restart autonomy` runs start_check() before systemctl.
 
-    def test_the_autonomy_start_reads_the_switch_for_a_mapping_run(self, mc, root, handset):
+    def test_the_autonomy_start_reads_the_switch_for_a_mapping_run(
+        self, mc, root, systemd, handset
+    ):
         mc.write_mode_file({'AUTONOMY_MODE': 'mapping', 'AUTONOMY_MAP': 'room'})
         handset.channels = list(SWITCH_DOWN)
         with pytest.raises(mc.MapError, match='not UP'):
@@ -862,7 +864,7 @@ class TestSpeedSwitch:
         assert mc.start_check() == 0 and handset.reads == 2
 
     @pytest.mark.parametrize('values', [{}, {'AUTONOMY_MODE': '', 'AUTONOMY_MAP': 'room'}])
-    def test_an_empty_mode_is_a_mapping_run(self, mc, root, handset, values):
+    def test_an_empty_mode_is_a_mapping_run(self, mc, root, systemd, handset, values):
         # launch_autonomy.sh maps with no AUTONOMY_MODE (scripts/autonomy_args.py).
         if values:
             mc.write_mode_file(values)
@@ -875,7 +877,16 @@ class TestSpeedSwitch:
         handset.channels = list(SWITCH_DOWN)
         assert mc.start_check() == 0 and handset.reads == 0
 
-    def test_the_start_check_action_is_hidden_from_help(self, cli, mc, root, handset, capsys):
+    def test_the_autonomy_start_needs_teleop_for_a_mapping_run(self, mc, root, systemd, handset):
+        # The switch is read on /rc/channels, which the controller publishes.
+        systemd.states['neoracer-teleop.service'] = 'inactive'
+        with pytest.raises(mc.MapError, match='teleop'):
+            mc.start_check()
+        assert handset.reads == 0
+
+    def test_the_start_check_action_is_hidden_from_help(
+        self, cli, mc, root, systemd, handset, capsys
+    ):
         assert 'start-check' not in cli.parser().format_help()
         assert cli.main(['start-check']) == 0 and handset.reads == 1
         handset.channels = list(SWITCH_DOWN)

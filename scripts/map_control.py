@@ -774,12 +774,14 @@ def start_check() -> int:
     Read the speed switch before `racecar service start|restart autonomy` starts the last run.
 
     The unit runs what the mode file names, as resume() does, and an empty
-    mode means mapping (scripts/autonomy_args.py). A mapping run reads the
-    switch the way `racecar map start` and a mapping resume do; a
-    localization run starts with no check. The tool runs this through the
-    `racecar map start-check` action, which `racecar map --help` leaves out.
+    mode means mapping (scripts/autonomy_args.py). A mapping run checks
+    teleop and reads the switch the way `racecar map start` and a mapping
+    resume do; a localization run starts with no check. The tool runs this
+    through the `racecar map start-check` action, which `racecar map --help`
+    leaves out.
     """
     if read_mode_file().get('AUTONOMY_MODE', '').strip() in ('', 'mapping'):
+        require_teleop()
         require_speed_switch_up()
     return 0
 
