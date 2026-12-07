@@ -851,6 +851,37 @@ class TestSpeedSwitch:
         assert cli.main(['start', 'room']) == 1
         assert 'racecar map: the handset is not linked' in capsys.readouterr().err
 
+    # `racecar service start|restart autonomy` runs start_check() before systemctl.
+
+    def test_the_autonomy_start_reads_the_switch_for_a_mapping_run(self, mc, root, handset):
+        mc.write_mode_file({'AUTONOMY_MODE': 'mapping', 'AUTONOMY_MAP': 'room'})
+        handset.channels = list(SWITCH_DOWN)
+        with pytest.raises(mc.MapError, match='not UP'):
+            mc.start_check()
+        handset.channels = list(SWITCH_UP)
+        assert mc.start_check() == 0 and handset.reads == 2
+
+    @pytest.mark.parametrize('values', [{}, {'AUTONOMY_MODE': '', 'AUTONOMY_MAP': 'room'}])
+    def test_an_empty_mode_is_a_mapping_run(self, mc, root, handset, values):
+        # launch_autonomy.sh maps with no AUTONOMY_MODE (scripts/autonomy_args.py).
+        if values:
+            mc.write_mode_file(values)
+        handset.channels = list(SWITCH_DOWN)
+        with pytest.raises(mc.MapError, match='not UP'):
+            mc.start_check()
+
+    def test_the_autonomy_start_does_not_read_the_switch_for_localization(self, mc, root, handset):
+        mc.write_mode_file({'AUTONOMY_MODE': 'localization', 'AUTONOMY_MAP': 'room'})
+        handset.channels = list(SWITCH_DOWN)
+        assert mc.start_check() == 0 and handset.reads == 0
+
+    def test_the_start_check_action_is_hidden_from_help(self, cli, mc, root, handset, capsys):
+        assert 'start-check' not in cli.parser().format_help()
+        assert cli.main(['start-check']) == 0 and handset.reads == 1
+        handset.channels = list(SWITCH_DOWN)
+        assert cli.main(['start-check']) == 1
+        assert 'racecar map: the speed switch (Ch8) reads 1.00, not UP' in capsys.readouterr().err
+
 
 class FakeRosNode:
     """Records subscriptions; spin_once delivers the frames given to it."""
