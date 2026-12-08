@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terminal · NeoRacer</title>
+<link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/ui/neoracer.css?v=3">
+<script src="/ui/theme.js?v=3"></script>
+<style>
+  main { max-width: 360px; margin: 0 auto; padding: var(--nr-space-8) var(--nr-space-4); }
+  form { display: flex; flex-direction: column; gap: var(--nr-space-3); }
+  form .nr-btn { justify-content: center; text-align: center; }
+  #msg:empty { display: none; }
+</style>
+</head>
+<body>
+<header class="nr-header">
+  <a class="nr-logo" href="/" aria-label="NeoRacer terminal">
+    <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
+    <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
+  </a>
+  <span class="nr-divider"></span>
+  <h1 class="nr-title">Terminal</h1>
+  <div class="nr-meta">
+    <div class="nr-seg" role="group" aria-label="Theme">
+      <button type="button" data-theme-pick="dark">Dark</button>
+      <button type="button" data-theme-pick="light">Light</button>
+    </div>
+  </div>
+</header>
+<main>
+  <form method="post" action="/login">
+    <input class="nr-input" id="password" name="password" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" required autofocus>
+    <button class="nr-btn primary" type="submit">Log in</button>
+    <div class="nr-note" id="msg" role="alert"></div>
+  </form>
+</main>
+<script>
+const MESSAGES = {
+  password: 'Wrong password.',
+  locked: 'Too many tries. Wait a minute, then try again.',
+};
+const e = new URLSearchParams(location.search).get('e');
+document.getElementById('msg').textContent = MESSAGES[e] || '';
+</script>
+</body>
+</html>
