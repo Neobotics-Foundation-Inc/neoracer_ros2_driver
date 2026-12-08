@@ -5,15 +5,28 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NeoRacer</title>
 <link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v=4">
-<script src="/ui/theme.js?v=4"></script>
+<link rel="stylesheet" href="/ui/neoracer.css?v=6">
+<script src="/ui/theme.js?v=6"></script>
 <style>
   /* This page only: the app tiles, the sections that fold, and the status views. */
   /* The battery pills in the bar: hidden until the guard's estimate carries minutes and power. */
   .nr-header .batt { white-space: nowrap; }
-  .nr-header .batt .nr-icon { width: 14px; height: 14px; }
+  .nr-header .batt .nr-icon, #net-pill .nr-icon { width: 14px; height: 14px; }
   #batt-time { cursor: pointer; }
   @media (max-width: 480px) { #batt-power { display: none; } }
+  /* The car's clock, in the room between the title and the pills; it yields before the title does,
+     and hides where the room runs out. */
+  #clock { margin-left: auto; flex: 0 4 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 600 14px/20px var(--nr-font-sans);
+    color: var(--nr-ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  @media (max-width: 1199px) { #clock { display: none; } }
+  /* The network pill names the network; its menu lists every interface in a table under the pill. */
+  .net { position: relative; }
+  #net-pill { cursor: pointer; }
+  #net-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; min-width: 300px; background: var(--nr-surface); color: var(--nr-ink);
+    border: 1px solid var(--nr-edge); border-radius: var(--nr-radius-md); padding: 8px 12px; text-shadow: none; overflow-x: auto; }
+  #net-menu table { border-collapse: collapse; width: 100%; font: 500 13px/20px var(--nr-font-sans); }
+  #net-menu td { padding: 4px 8px 4px 0; white-space: nowrap; }
+  #net-menu td.dim { color: var(--nr-ink-2); }
   /* An app is a square in its state's color, like a status box: Running green,
      Starting yellow, Failed red. A stopped app is glass. */
   .apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 24px 16px; }
@@ -53,8 +66,14 @@
   #msg:empty { display: none; }
   .foot { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
   @media (prefers-reduced-motion: reduce) { .app .glyph, details.nr-panel > summary .nr-icon { transition: none; } }
-  /* On a phone the badge, System Health and the theme buttons wrap onto a second row instead of running off the screen. */
-  @media (max-width: 700px) { .nr-header .nr-meta { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; row-gap: 8px; } }
+  /* On a phone the pills, the badge, System Health and the theme buttons wrap onto a second row instead of
+     running off the screen, and the network menu spans the bar. */
+  @media (max-width: 700px) {
+    .net { position: static; }
+    #net-menu { left: 12px; right: 12px; min-width: 0; }
+    #net-menu table { font-size: 12px; }
+    #net-menu td { padding-right: 6px; }
+  }
   /* On a narrow phone a box's value goes under its name, so the name does not break inside a word. */
   @media (max-width: 400px) {
     #basic .nr-status .top { flex-wrap: wrap; row-gap: 2px; }
@@ -70,7 +89,12 @@
   </a>
   <span class="nr-divider"></span>
   <h1 class="nr-title">Apps <span class="thin" id="host"></span></h1>
+  <span id="clock" aria-label="Car time"></span>
   <div class="nr-meta">
+    <span class="net">
+      <span class="nr-badge off" id="net-pill" role="button" tabindex="0" aria-haspopup="true" aria-expanded="false" hidden></span>
+      <div id="net-menu" hidden><table id="net-table"></table></div>
+    </span>
     <span class="nr-badge off batt" id="batt-time" role="button" tabindex="0" hidden></span>
     <span class="nr-badge off batt" id="batt-power" hidden></span>
     <span class="nr-badge off" id="overall">Loading</span>
@@ -488,6 +512,54 @@ function renderBatteryBanner() {
   $('battery-banner').hidden = !text;
 }
 
+// Clock: the car's time, ticking here between updates.
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+let carClock = null;  // { offsetMs: car minus this device, utcOffset: car's UTC offset in s, zone }
+function setClock(c) {
+  if (c) carClock = { offsetMs: c.epoch * 1000 - Date.now(), utcOffset: c.utc_offset, zone: c.zone };
+  renderClock();
+}
+function renderClock() {
+  if (!carClock) return;
+  // Shift to the car's zone, then read the fields in UTC.
+  const t = new Date(Date.now() + carClock.offsetMs + carClock.utcOffset * 1000);
+  const h = t.getUTCHours() % 12 || 12;
+  const two = (n) => String(n).padStart(2, '0');
+  $('clock').textContent = `${DAYS[t.getUTCDay()]} ${MONTHS[t.getUTCMonth()]} ${t.getUTCDate()} `
+    + `${h}:${two(t.getUTCMinutes())}:${two(t.getUTCSeconds())} ${t.getUTCHours() < 12 ? 'AM' : 'PM'} ${carClock.zone}`;
+}
+setInterval(renderClock, 1000);
+
+// Network: the pill names the client network; the menu lists every interface.
+function networkLabel(rows) {
+  const client = rows.find((r) => r.kind === 'Wi-Fi' && r.state === 'connected');
+  if (client) return client.network;
+  if (rows.some((r) => r.kind === 'Ethernet' && r.state === 'connected')) return 'Ethernet';
+  if (rows.some((r) => r.kind === 'Access point' && r.state === 'connected')) return 'Access point';
+  return 'No network';
+}
+function renderNetwork(rows) {
+  const pill = $('net-pill');
+  pill.hidden = !(rows && rows.length);
+  if (pill.hidden) return;
+  const online = rows.some((r) => r.kind !== 'Access point' && r.state === 'connected');
+  pill.className = `nr-badge ${online ? 'ok' : 'off'}`;
+  pill.innerHTML = icon('wifi') + esc(networkLabel(rows));
+  const state = (r) => (r.state === 'connected' ? r.network : (r.state === 'unavailable' && r.kind === 'Ethernet' ? 'No cable' : 'Not connected'));
+  setHtml('net-table', rows.map((r) => `<tr><td>${esc(r.device)}</td><td class="dim">${esc(r.kind)}</td>`
+    + `<td>${esc(state(r))}</td><td class="dim">${esc(r.address.split('/')[0])}</td></tr>`).join(''));
+}
+function toggleNetMenu(open) {
+  const menu = $('net-menu');
+  menu.hidden = open === undefined ? !menu.hidden : !open;
+  $('net-pill').setAttribute('aria-expanded', String(!menu.hidden));
+}
+$('net-pill').onclick = (ev) => { ev.stopPropagation(); toggleNetMenu(); };
+$('net-pill').onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggleNetMenu(); } };
+document.addEventListener('click', (ev) => { if (!$('net-menu').contains(ev.target)) toggleNetMenu(false); });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') toggleNetMenu(false); });
+
 let misses = 0;
 function update(refresh) {
   return fetch(refresh ? '/api/status?refresh=1' : '/api/status', { cache: 'no-store' })
@@ -499,6 +571,8 @@ function update(refresh) {
       renderFeatures(data.features);
       renderBasic(data);
       renderAdvanced(data);
+      setClock(data.clock);
+      renderNetwork(data.network);
       renderBattery(data.battery);
       renderOverall(data);
       $('timestamp').textContent = `Updated ${data.timestamp}`;

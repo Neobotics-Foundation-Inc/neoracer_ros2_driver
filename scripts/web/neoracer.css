@@ -344,9 +344,10 @@ pre.nr-code, .nr-code { background: var(--nr-well); color: var(--nr-ink-2); font
 @media (max-width: 700px) {
   :root { --nr-gap: 12px; }
   .nr-header { position: relative; flex-wrap: wrap; height: auto; padding: 8px 12px 10px; gap: 8px; }
-  .nr-header .nr-divider, .nr-live span { display: none; }
-  .nr-header .nr-title { order: 5; flex-basis: 100%; font-size: 16px; }
-  .nr-header .nr-meta { gap: 8px; }
+  .nr-live span { display: none; }
+  /* the title stays beside the logo, with the divider between them; the badges and buttons take their own row under it, right-aligned */
+  .nr-header .nr-title { flex: 1 1 auto; font-size: 16px; }
+  .nr-header .nr-meta { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-end; gap: 8px; row-gap: 8px; }
   .nr-seg button { padding: 0 10px; }
   .nr-panel { padding: 16px; border-radius: 20px; }
   .nr-summary, .nr-gauge { padding: 16px 18px; border-radius: 20px; }
