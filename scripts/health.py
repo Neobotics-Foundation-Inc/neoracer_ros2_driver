@@ -99,12 +99,9 @@ SHAKE_STEPS = (
     ('left and right', 'Shake the car left and right.', 10.0),
     ('forward and back', 'Shake the car forward and back.', 10.0),
     ('up and down', 'Shake the car up and down.', 10.0),
-    ('deck taps', 'Tap the top deck with your fingertips, about twice a second.', 10.0),
+    ('deck taps', 'Tap the top tray with your fingertips, about twice a second.', 10.0),
 )
-POKE_SETUP = (
-    'Set the car on a box or stand so its wheels are off the ground.',
-    'Keep the top deck off for this test.',
-)
+POKE_SETUP = ('Set the car on a box or stand so its wheels are off the ground.',)
 POKE_STILL = ('still', 'Keep your hands off the car.', 5.0)
 POKE_SEC = 5.0
 # How a connector is handled unless its entry in config/health.yaml says

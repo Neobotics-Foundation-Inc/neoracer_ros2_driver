@@ -442,7 +442,7 @@ racecar health          # power, link, then nvme
 racecar health power    # the Jetson's input rail for 30 s, throttling, the battery
 racecar health link     # the ESP32 serial link for 30 s
 racecar health nvme     # the data drive: a 256 MB write and read, free space, kernel log
-racecar health shake    # shake the car on each axis and tap the deck
+racecar health shake    # shake the car on each axis and tap the top tray
 racecar health poke     # press each connector, one at a time
 ```
 
