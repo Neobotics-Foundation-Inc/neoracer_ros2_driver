@@ -47,6 +47,13 @@ class TestPower:
         assert samples == [(0.25, 5.072, 6.695), (0.5, 5.072, 6.695), (0.75, 5.072, 6.695)]
         assert waits == [health.INPUT_SAMPLE_SEC] * 3
 
+    def test_one_failed_read_is_left_out(self):
+        reads = iter([_rails(), {}, _rails(mv=5060, mw=6600)])
+        samples = health.sample_input_rail(
+            1.0, read=lambda: next(reads), clock=_clock(0.25), sleep=lambda s: None
+        )
+        assert samples == [(0.25, 5.072, 6.695), (0.75, 5.06, 6.6)]
+
     def test_stops_without_a_power_monitor(self):
         samples = health.sample_input_rail(1.0, read=dict, clock=_clock(0.1), sleep=lambda s: None)
         assert samples == []
