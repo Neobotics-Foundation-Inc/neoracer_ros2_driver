@@ -70,9 +70,11 @@ LINK_HZ = 200.0
 LINK_RATE_TOLERANCE = 0.025
 POWER_SEC = 30.0
 
-# The INA3221's VDD_IN channel is the Jetson module's input, 5 V nominal; the
-# module takes 5 percent under that, and under INPUT_WARN_VOLTS the supply
-# has little margin left. Upstream reads the Pi's 5 V input the same way.
+# The INA3221's VDD_IN channel is the Jetson module's input. NVIDIA's Jetson
+# Orin Nano Series data sheet, Recommended Operating Conditions, gives VDD_IN
+# as 4.75 V minimum, 5 V nominal and 5.25 V maximum for the 5 V module, so the
+# row fails under the data sheet's minimum and warns with 0.1 V of margin left
+# above it. Upstream reads the Pi's 5 V input the same way.
 INPUT_RAIL = 'VDD_IN'
 INPUT_MIN_VOLTS = 4.75
 INPUT_WARN_VOLTS = 4.85
