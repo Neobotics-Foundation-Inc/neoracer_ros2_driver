@@ -1292,3 +1292,15 @@ class TestNetwork:
         assert clock['epoch'] == 1000.0
         assert clock['utc_offset'] == time.localtime(1000.0).tm_gmtoff
         assert clock['zone'] == time.localtime(1000.0).tm_zone
+
+    def test_page_has_the_clock_and_network_pill(self, dashboard):
+        html = dashboard._load_dashboard_html()
+        for element in ('clock', 'net-pill', 'net-menu', 'net-table'):
+            assert f'id="{element}"' in html
+        assert "['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']" in html
+        assert "'PM'} ${carClock.zone}`" in html
+        # The pill is a NeoRacer badge with the wifi symbol, first among the bar's pills.
+        assert 'class="nr-badge off" id="net-pill" role="button"' in html
+        assert "pill.innerHTML = icon('wifi') + esc(networkLabel(rows));" in html
+        assert html.index('id="net-pill"') < html.index('id="batt-time"')
+        assert 'setClock(data.clock);' in html and 'renderNetwork(data.network);' in html
