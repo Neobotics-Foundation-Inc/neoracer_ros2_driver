@@ -48,6 +48,7 @@ COMMANDS = (
     'cleanup',
     'selftest',
     'status',
+    'health',
 )
 CORE = ('teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'battery-guard')
 DRIVE = ('wallfollow', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop')
@@ -329,6 +330,19 @@ def test_status_forwards_flags(car):
     result = car.run('status', '--section', 'nonsense')
     assert result.returncode == 2
     assert 'unknown section' in result.stderr
+
+
+def test_health_dispatches_to_its_script(car, tmp_path):
+    stub = tmp_path / 'health.py'
+    stub.write_text('import sys; print("health", *sys.argv[1:])\n')
+    result = car.run('health', 'power', '--seconds', '5', RACECAR_HEALTH_SCRIPT=str(stub))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'health power --seconds 5'
+
+
+def test_health_in_help_and_completion():
+    assert 'health [step]' in TEXT
+    assert 'COMPREPLY=( $(compgen -W "all power link nvme --seconds --help"' in TEXT
 
 
 class TestService:

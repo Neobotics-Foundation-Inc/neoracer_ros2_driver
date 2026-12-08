@@ -246,8 +246,9 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
             _dash('webteleop', 'teleop', 331, 'depth 10', REL),
-            End('8080 dashboard', 'scripts/dashboard.py:232 (depth 10)', REL),
+            End('8080 dashboard', 'scripts/dashboard.py:233 (depth 10)', REL),
             End('battery guard', 'scripts/battery_guard.py:342 (depth 10)', REL),
+            End('racecar health', 'scripts/health.py:260 (depth 10)', REL),
         ),
         evidence=(
             (CONTROLLER, "create_publisher(BatteryState, '/battery/state', 10)"),
@@ -258,6 +259,10 @@ TABLE = (
             (
                 'scripts/battery_guard.py',
                 "create_subscription(BatteryState, '/battery/state', self._on_state, 10)",
+            ),
+            (
+                'scripts/health.py',
+                "create_subscription(BatteryState, '/battery/state', record, 10)",
             ),
         ),
         note=(
@@ -319,8 +324,9 @@ TABLE = (
         ),
         subscribers=(
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
-            End('racecar status', 'scripts/diagnose.py:900 (best effort)', BE),
-            End('8080 dashboard', 'scripts/dashboard.py:210 (depth 10)', REL),
+            End('racecar status', 'scripts/diagnose.py:915 (best effort)', BE),
+            End('8080 dashboard', 'scripts/dashboard.py:211 (depth 10)', REL),
+            End('racecar health', 'scripts/health.py:314 (depth 10)', REL),
         ),
         evidence=(
             (
@@ -328,6 +334,10 @@ TABLE = (
                 "create_publisher(DiagnosticArray, '/diagnostics', 10)",
             ),
             (CONTROLLER, "create_publisher(DiagnosticArray, '/diagnostics', 10)"),
+            (
+                'scripts/health.py',
+                "create_subscription(DiagnosticArray, '/diagnostics', record, 10)",
+            ),
         ),
         note=(
             'the controller publishes its ESP32 link report once a second (0.9.1 F03); '
@@ -341,7 +351,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/slam_real.py:50 (latched)', REL, TL),
             End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:83 (latched)', REL, TL),
-            End('8080 dashboard', 'scripts/dashboard.py:220 (latched)', REL, TL),
+            End('8080 dashboard', 'scripts/dashboard.py:221 (latched)', REL, TL),
             _viewer(413, 'latched', REL, TL),
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:159 (latched)', REL, TL),
         ),
@@ -567,7 +577,7 @@ TABLE = (
         '/battery/estimate',
         'diagnostic_msgs/msg/DiagnosticStatus',
         publishers=(End('battery guard', 'scripts/battery_guard.py:341 (latched)', REL, TL),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:225 (latched)', REL, TL),),
+        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:226 (latched)', REL, TL),),
         evidence=(
             (
                 'scripts/battery_guard.py',
