@@ -448,7 +448,7 @@ racecar health poke     # press each connector, one at a time
 
 | Step | Checks | FAIL when |
 |---|---|---|
-| `power` | the Jetson module's input rail (`VDD_IN` on the board's INA3221 power monitor) about 20 times a second for 30 s: the lowest and mean voltage, the share under 4.75 V (the module's minimum in NVIDIA's Jetson Orin Nano Series data sheet), the mean and peak power; the SoC's over-current counters before and after; the ARM clock; the battery voltage from `/battery/state` against the [battery guard](#battery-guard)'s two levels | a sample under 4.75 V; an over-current event during the run; the battery under the guard's stronger level (10.95 V) |
+| `power` | the Jetson module's input rail (`VDD_IN` on the Jetson's INA3221 power monitor) about 20 times a second for 30 s: the lowest and mean voltage, the share under 4.75 V (the module's minimum in NVIDIA's Jetson Orin Nano Series data sheet), the mean and peak power; the SoC's over-current counters before and after; the ARM clock; the battery voltage from `/battery/state` against the [battery guard](#battery-guard)'s two levels | a sample under 4.75 V; an over-current event during the run; the battery under the guard's stronger level (10.95 V) |
 | `link` | the controller's ESP32 link report for 30 s: the frame rate against 200 Hz, the longest gap, and the parse failures, unknown lines and reconnects new during the sample, with the totals since teleop started | no report; a gap over 50 ms; a parse failure or a reconnect during the sample |
 | `nvme` | the drive the Jetson boots from: its model; a 256 MB write and read-back in the data root (`~/neoracer_data/.racecar-health-speed`, removed when the test ends) that bypasses the page cache, with MB/s; free space; the drive's temperature when the kernel exposes it; NVMe, PCIe and USB errors in this boot's kernel log | no drive; a read-back mismatch; a kernel log error |
 
@@ -469,7 +469,7 @@ Under 4.85 V, an over-current event from earlier in the boot, the battery under 
 
 Each run writes `report.md`, `report.json` and `samples.csv` (every input rail sample: time, volts, watts) to `health/<time>/` under the data root. The exit code is 1 when a check fails. `--seconds N` sets the power and link sample time. `racecar health` and `racecar health all` run power, link and nvme; shake and poke run only when named.
 
-The car's kernel exposes no hwmon entry for the NVMe drive, so `racecar status` has no `nvme` row and the 8080 page's Data chip shows no drive temperature. On a kernel that exposes `/sys/class/nvme/nvme0/hwmon*/temp1_input`, the row and the chip show the temperature, warn at 70 C and fail at 80 C. Upstream's SMART rows and its Power chip are not ported: the car has no nvme-cli and the Jetson has no PMIC rail to read.
+The car's kernel exposes no hwmon entry for the NVMe drive, so `racecar status` has no `nvme` row and the 8080 page's Data chip shows no drive temperature. On a kernel that exposes `/sys/class/nvme/nvme0/hwmon*/temp1_input`, the row and the chip show the temperature, warn at 70 C and fail at 80 C. Upstream's SMART rows and its Power chip are not ported: the port reads no SMART data and uses no nvme-cli, and the Jetson has no PMIC rail to read.
 
 ## Jupyter notebooks and the student library
 
