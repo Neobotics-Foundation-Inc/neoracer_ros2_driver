@@ -74,6 +74,30 @@ def run_cmd(cmd: list[str], timeout: float = 5.0) -> str:
     return r.stdout if r.returncode == 0 else ''
 
 
+def parse_unit_state(text: str) -> dict[str, str] | None:
+    """Return load, active and enabled from `systemctl show` output, or None when empty."""
+    keys = {'LoadState': 'load', 'ActiveState': 'active', 'UnitFileState': 'enabled'}
+    out = {}
+    for line in text.splitlines():
+        key, _, value = line.partition('=')
+        if key in keys:
+            out[keys[key]] = value.strip()
+    return out if 'load' in out else None
+
+
+def unit_state(unit: str) -> dict[str, str] | None:
+    """
+    Return a systemd unit's load, active and enabled state, or None without systemctl.
+
+    `systemctl is-active` and `is-enabled` exit non-zero for a stopped or
+    disabled unit, which `run_cmd` reads as no output; `systemctl show` exits 0
+    and reports `load` as `not-found` for a unit that is not installed.
+    """
+    return parse_unit_state(
+        run_cmd(['systemctl', 'show', '-p', 'LoadState,ActiveState,UnitFileState', unit])
+    )
+
+
 def first_line(cmd: list[str], timeout: float = 3.0) -> str:
     """
     Start a command that streams lines, return its first line, then stop it.

@@ -71,8 +71,9 @@ PY_ENTRY_POINTS = [
 
 # Enabled at boot.
 BOOT_UNITS = ['data', 'teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'battery-guard']
-# Installed, started on demand.
-ON_DEMAND_UNITS = ['autonomy']
+# Installed, started on demand: autonomy by `racecar map`, the terminal app by
+# its tile on the 8080 page.
+ON_DEMAND_UNITS = ['autonomy', 'terminal']
 LAB_UNITS = ['wallfollow', 'camlabel', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop']
 # Started and stopped with no password. neoracer-data is a oneshot that runs
 # only at boot.
@@ -84,6 +85,7 @@ SUDO_UNITS = [
     'mapview',
     'battery-guard',
     'autonomy',
+    'terminal',
     *LAB_UNITS,
 ]
 SUDOERS = SCRIPTS / 'sudoers.d-neoracer'
@@ -703,7 +705,7 @@ class TestSystemdServices:
         services = read('setup_services.sh')
         listed = services.split('SERVICES=(', 1)[1].split(')', 1)[0].split()
         assert 'neoracer-autonomy.service' not in listed
-        assert 'INSTALL_ONLY=(\n    neoracer-autonomy.service\n)' in services
+        assert 'neoracer-autonomy.service' in bash_array(services, 'INSTALL_ONLY')
 
     def test_watchdog_bindsto_teleop(self):
         text = read('neoracer-watchdog.service')
@@ -745,6 +747,69 @@ class TestSystemdServices:
         assert 'EnvironmentFile=-/run/racecar/environment' in text
         assert 'ROS_AUTOMATIC_DISCOVERY_RANGE' not in text
         assert 'jazzy' not in text
+
+
+def test_terminal_app_packages_are_installed_by_setup():
+    # A fresh car must get what scripts/terminal.py runs: ttyd, PAM for Python, tmux.
+    text = read('setup_dev_tools.sh')
+    for package in ('ttyd', 'python3-pampy', 'tmux'):
+        assert f' {package}' in text, package
+
+
+class TestTerminalUnit:
+    """neoracer-terminal.service: installed, not enabled, started from the 8080 tile."""
+
+    UNIT = SCRIPTS / 'neoracer-terminal.service'
+
+    def test_installed_not_enabled(self):
+        services = read('setup_services.sh')
+        assert 'neoracer-terminal.service' in bash_array(services, 'INSTALL_ONLY')
+        assert 'neoracer-terminal.service' not in bash_array(services, 'SERVICES')
+
+    def test_private_socket_folder_and_panes_end_with_the_app(self):
+        text = self.UNIT.read_text()
+        assert 'RuntimeDirectory=neoracer-terminal' in text
+        assert 'RuntimeDirectoryMode=0700' in text
+        assert 'KillMode=control-group' in text
+        assert 'User=racecar' in text and 'scripts/terminal.py' in text
+
+    def test_packaged_ttyd_service_is_turned_off(self):
+        text = read('setup_dev_tools.sh')
+        assert 'sudo systemctl disable --now ttyd.service' in text
+        assert text.index('ttyd python3-pampy') < text.index('disable --now ttyd.service')
+
+    def test_pam_file_installed_by_setup(self):
+        pam = read('pam.d-neoracer-terminal')
+        assert '@include common-auth' in pam and 'pam_faildelay.so' in pam
+        setup = read('setup_user_env.sh')
+        assert 'PAM_DST="/etc/pam.d/neoracer-terminal"' in setup
+        assert 'PAM_SRC="${SCRIPT_DIR}/pam.d-neoracer-terminal"' in setup
+        assert setup.index('SCRIPT_DIR="$(cd') < setup.index('PAM_SRC=')
+
+    def test_unit_fits_the_car(self):
+        # Humble's setup file, the data root first for the scrollback exports,
+        # the NeoRacer package path, and no discovery range, as the other units.
+        text = self.UNIT.read_text()
+        assert 'Description=Neoracer Terminal (port 8091)' in text
+        assert 'source /opt/ros/humble/setup.bash' in text
+        assert 'src/neoracer_ros2_driver/scripts/terminal.py' in text
+        assert 'Wants=neoracer-data.service' in text and 'After=neoracer-data.service' in text
+        assert 'EnvironmentFile=-/run/racecar/environment' in text
+        assert 'ROS_AUTOMATIC_DISCOVERY_RANGE' not in text
+        assert 'jazzy' not in text and 'racecar-terminal' not in text
+
+    def test_one_name_for_the_unit_the_socket_the_pam_service_and_the_folder(self):
+        # From SSH: tmux -L neoracer-terminal attach -t rcn-<id>.
+        source = read('terminal.py')
+        assert "TMUX_SOCKET = 'neoracer-terminal'" in source
+        assert "PAM_SERVICE = 'neoracer-terminal'" in source
+        assert "/ 'neoracer-terminal'" in source
+        assert 'RuntimeDirectory=neoracer-terminal' in self.UNIT.read_text()
+        assert (SCRIPTS / 'pam.d-neoracer-terminal').is_file()
+
+    def test_setup_says_the_tile_starts_it(self):
+        text = read('setup_services.sh')
+        assert 'neoracer-terminal is installed and starts from the Terminal tile' in text
 
 
 class TestSudoers:

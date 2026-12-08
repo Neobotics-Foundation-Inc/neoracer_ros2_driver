@@ -1,0 +1,28 @@
+[Unit]
+Description=Neoracer Terminal (port 8091)
+# The data root first, as for every neoracer unit: scrollback exports go under it.
+Wants=neoracer-data.service
+After=neoracer-data.service
+
+[Service]
+Type=exec
+User=racecar
+Group=racecar
+ExecStart=/bin/bash -c '\
+    source /opt/ros/humble/setup.bash && \
+    source /home/racecar/ros2_ws/install/setup.bash && \
+    exec python3 /home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/terminal.py'
+# The ttyd socket lives here, mode 0700, removed when the app stops.
+RuntimeDirectory=neoracer-terminal
+RuntimeDirectoryMode=0700
+# Stopping the app ends every pane: the tmux server is in this cgroup.
+KillMode=control-group
+Restart=on-failure
+RestartSec=5
+Environment=HOME=/home/racecar
+# RACECAR_DATA_DIR, from neoracer-data.service.
+EnvironmentFile=-/run/racecar/environment
+WorkingDirectory=/home/racecar
+
+[Install]
+WantedBy=multi-user.target

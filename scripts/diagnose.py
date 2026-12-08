@@ -180,6 +180,8 @@ SERVICE_UNITS = (
     'neoracer-data',
     'neoracer-battery-guard',
 )
+# Started from the 8080 Terminal tile, not at boot, so stopped is fine.
+TERMINAL_UNIT = 'neoracer-terminal'
 
 # Started for mapping or localization, never at boot, so it is not a service
 # row; the autonomy section samples these while it runs.
@@ -480,23 +482,36 @@ def check_profile() -> Check:
     return Check('system', 'car profile', OK, detail)
 
 
+def service_check(unit: str, state: dict[str, str] | None) -> Check:
+    """One services row from `sysinfo.unit_state`: active and enabled, or what differs."""
+    if state is None:
+        return Check('services', unit, SKIP, 'systemctl unavailable')
+    if state['load'] == 'not-found':
+        return Check('services', unit, SKIP, 'unit not installed')
+    active, enabled = state.get('active', ''), state.get('enabled', '')
+    if active == 'active' and enabled == 'enabled':
+        return Check('services', unit, OK, 'active, enabled')
+    return Check('services', unit, WARN, f'active={active or "?"} enabled={enabled or "?"}')
+
+
 def check_services() -> list[Check]:
     """Report the systemd units that make up the running car."""
-    out: list[Check] = []
-    for unit in SERVICE_UNITS:
-        active = _run(['systemctl', 'is-active', unit]).strip()
-        enabled = _run(['systemctl', 'is-enabled', unit]).strip()
-        if not active and not enabled:
-            out.append(Check('services', unit, SKIP, 'unit not installed'))
-            continue
-        if active == 'active' and enabled == 'enabled':
-            out.append(Check('services', unit, OK, 'active, enabled'))
-        else:
-            out.append(
-                Check('services', unit, WARN, f'active={active or "?"} enabled={enabled or "?"}')
-            )
+    out = [service_check(unit, sysinfo.unit_state(unit)) for unit in SERVICE_UNITS]
+    terminal = sysinfo.unit_state(TERMINAL_UNIT)
+    active = terminal.get('active', '') if terminal and terminal['load'] != 'not-found' else ''
+    out.append(terminal_check(active, _run(['tmux', '-L', 'neoracer-terminal', 'ls', '-F', '#S'])))
     out.append(watchdog_check(sysinfo.read_watchdog_state()))
     return out
+
+
+def terminal_check(active: str, sessions: str) -> Check:
+    """Summarize the terminal app: running with its terminal count, stopped, or not installed."""
+    if not active:
+        return Check('services', TERMINAL_UNIT, SKIP, 'unit not installed')
+    if active != 'active':
+        return Check('services', TERMINAL_UNIT, OK, f'{active} (starts from the Terminal tile)')
+    count = sum(1 for line in sessions.splitlines() if line.startswith('rcn-'))
+    return Check('services', TERMINAL_UNIT, OK, f'active, {count} terminal(s)')
 
 
 def watchdog_check(state: dict[str, Any] | None) -> Check:

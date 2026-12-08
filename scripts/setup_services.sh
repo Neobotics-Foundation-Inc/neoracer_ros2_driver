@@ -17,6 +17,8 @@
 #                                `racecar map` and the map viewer start it.
 #                                Mapping at boot would build an unsaved map
 #                                and take CPU from every lab.
+#   neoracer-terminal.service  - the terminal app (port 8091). The Terminal
+#                                tile on the 8080 page starts it.
 #
 # /etc/sudoers.d/neoracer, from sudoers.d-neoracer, lets the racecar user
 # start, stop and restart these units and the lab dashboards with no password.
@@ -57,6 +59,7 @@ SERVICES=(
 )
 INSTALL_ONLY=(
     neoracer-autonomy.service
+    neoracer-terminal.service
 )
 
 echo "Core services:"
@@ -67,8 +70,9 @@ changed=0
 # could be enabled at boot. A boot link left from that unit would also start
 # the new unit at boot, although the new unit has no [Install] section. Setup
 # stops the old unit and removes the link. `-L` also finds a link whose unit
-# file is gone.
-for svc in "${INSTALL_ONLY[@]}"; do
+# file is gone. The terminal app is left out: it has no older unit, and
+# `racecar service enable terminal` keeps it at boot, as upstream does.
+for svc in neoracer-autonomy.service; do
     link="$SYSTEMD_DIR/multi-user.target.wants/$svc"
     if [[ -L "$link" ]]; then
         sudo systemctl stop "$svc" 2>/dev/null || true
@@ -205,6 +209,7 @@ echo
 echo "Core services installed. Each one is enabled at its first install and keeps"
 echo "its enable state after that. neoracer-autonomy is installed and starts on"
 echo "demand: racecar map start NAME, or the map viewer on port 8088."
+echo "neoracer-terminal is installed and starts from the Terminal tile on port 8080."
 echo "To start the core services now:"
 echo "  sudo systemctl start neoracer-teleop.service"
 echo "Or reboot to bring everything up automatically."

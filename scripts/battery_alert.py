@@ -32,7 +32,7 @@ import termios
 import time
 from typing import Any
 
-TMUX_SOCKETS: tuple[str | None, ...] = (None, 'racecar-terminal')
+TMUX_SOCKETS: tuple[str | None, ...] = (None, 'neoracer-terminal')
 TTY_GLOBS = ('/dev/pts/[0-9]*', '/dev/tty[1-9]', '/dev/tty[1-9][0-9]')
 TMUX_TIMEOUT_SEC = 2.0
 TMUX_SHOW_MS = 15000

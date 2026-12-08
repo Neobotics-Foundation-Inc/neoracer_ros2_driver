@@ -42,13 +42,16 @@ import webui  # noqa: E402
 
 PORT = 8080
 
-# Home page apps. Core apps start at boot. The lab dashboards start when
-# opened and stop with Clear apps, through `sudo -n systemctl` and the
-# sudoers drop-in /etc/sudoers.d/neoracer. `exclusive` apps publish /drive,
-# so one runs at a time. `needs` names what an app reads: the camera, or
-# inference, which turns the camera on too.
+# Home page apps. Core apps start at boot, except Terminal, which starts when
+# opened. The lab dashboards start when opened and stop with Clear apps, through
+# `sudo -n systemctl` and the sudoers drop-in /etc/sudoers.d/neoracer.
+# `exclusive` apps publish /drive, so one runs at a time. `needs` names what an
+# app reads: the camera, or inference, which turns the camera on too.
 # fmt: off
 APPS: list[dict[str, Any]] = [
+    {'id': 'terminal', 'name': 'Terminal', 'icon': 'terminal', 'port': 8091,
+     'group': 'core', 'unit': 'neoracer-terminal', 'exclusive': False, 'startable': True,
+     'desc': 'Open a terminal'},
     {'id': 'jupyter', 'name': 'JupyterLab', 'icon': 'notebook', 'port': 8888,
      'group': 'core', 'unit': 'neoracer-jupyter', 'exclusive': False, 'startable': False,
      'desc': 'Notebooks and code'},

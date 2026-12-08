@@ -27,6 +27,7 @@ one student library serves both cars; see [Topic contract](#topic-contract).
 | `racecar map` (scripts/neoracer_map.py, scripts/map_control.py) | the operator front end for mapping and localization: checks the request, writes the mode file `~/.config/racecar/autonomy.conf`, stops and starts `neoracer-autonomy.service` through `sudo -n systemctl`, and waits for `/autonomy/status`. A mapping start reads the speed switch on `/rc/channels` and goes ahead only with it UP; `racecar service start|restart autonomy` runs the same check for a mapping run through the hidden `start-check` action. A start or load stops the lab apps that publish `/drive` | autonomy, maps, rclpy |
 | map viewer (scripts/mapview.py, scripts/mapview.html, neoracer-mapview.service) | the web front end of `racecar map` on port 8088: the live map, the car's pose and trail, the scan, and the autonomy status. Its buttons run `racecar map` as a child process, one at a time. Set pose publishes `/initialpose` and Find me calls `/autonomy/global_localization`; it publishes no `/drive`. It subscribes to `/autonomy/status`, `/autonomy/pose`, `/map` and `/scan` only while a browser polls, and reads the map list and thumbnails from the map folder. Its warnings use the Jetson readers in scripts/sysinfo.py. Setup installs the unit and enables it at boot | map_control, autonomy, maps, sysinfo, webui, rclpy, Pillow |
 | battery guard (scripts/battery_guard.py, scripts/battery_alert.py, neoracer_ros2_driver/battery.py, neoracer-battery-guard.service) | the low-battery warning, from boot and apart from teleop: the 30 s median of `/battery/state` against two per-cell levels sets a level (`ok`, `warn`, `floor`) on `/battery/estimate` (latched, 1 Hz), which the 8080 page reads for its badge and its banner, writes a yellow line (first level) or a red line (stronger level) on the user's terminals and in the tmux status bar, sends the level's word to the 8x8 display on `/dotmatrix/alert` (`battery_display.py`), and appends each reading to a CSV under the data root's `health/battery/`. It warns only; the board stops the motor below 10.8 V ([Battery guard](#battery-guard)) | battery, battery_alert, battery_display, car_profile, data_root, rclpy |
+| terminal app (scripts/terminal.py, scripts/terminal.html, scripts/terminal_login.html, neoracer-terminal.service) | shells on the car in the browser on port 8091, behind the racecar user's password through PAM (service `neoracer-terminal`). One `ttyd` child on a Unix socket draws every terminal; each terminal is a tmux session `rcn-<id>` on the socket `neoracer-terminal`, so it outlives a reload. The layout and the car's presets live in the profile's `terminal/`, exports under the data root's `terminal/`. Installed, not enabled: the 8080 Terminal tile starts the unit through `sudo -n systemctl` ([Terminal app](#terminal-app)) | webui, car_profile, data_root, ttyd, tmux, python3-pampy |
 | `camera` (neoracer_ros2_driver/camera.py) | USB webcam to `/camera/color` (JPEG-in-Image) | opencv, numpy |
 | `inference_node` (neoracer_ros2_driver/inference_node.py) | YOLO on `/camera/color` frames to `/edgetpu/inference` (Detection2DArray), paused while `/autonomy/status` reports mapping | inference_lib, ultralytics, torch, vision_msgs |
 | `inference_lib` (neoracer_ros2_driver/inference_lib.py) | pure frame decode + box geometry (unit-tested) | opencv, numpy |
@@ -131,6 +132,7 @@ setup_services.sh
     |
     |-- core units -> /etc/systemd/system/ -> enabled at boot
     |-- neoracer-autonomy.service -> /etc/systemd/system/ -> not enabled
+    |-- neoracer-terminal.service -> /etc/systemd/system/ -> not enabled
     |-- sudoers.d-neoracer -> visudo -c -> /etc/sudoers.d/neoracer (root, 0440)
     |
     `-- setup_dashboards.sh
@@ -178,7 +180,7 @@ motor by itself below 10.8 V. Modules:
 |---|---|
 | `neoracer_ros2_driver/battery.py` | Upstream's estimator: the per-cell levels and plausible range, the cell count, charge from the curve, power and time left, `CapacityLearner`; no ROS. With a current that is not finite the charge, power and time left are None and the learner skips the sample |
 | `scripts/battery_guard.py` | `Guard` level machine (ok, warn, floor) over the 30 s median voltage, `/battery/estimate`, the CSV log |
-| `scripts/battery_alert.py` | Red line on every terminal of the user and in the tmux status bar (the default socket and upstream's terminal-app socket), as upstream wrote it |
+| `scripts/battery_alert.py` | Red line on every terminal of the user and in the tmux status bar (the default socket and the terminal app's socket `neoracer-terminal`), as upstream wrote it |
 | `scripts/battery_display.py` | The 8x8 display's word for each level: LOW and BATT in turn at `warn`, CHARGE and NOW at `floor`, each word sent with three trailing spaces and held for one pass of the panel plus one letter's time (`LETTER_SEC` 0.5 s per letter, measured on a car); the words of upstream's module, without its pixel frames and LED strip pattern |
 
 ```
@@ -218,6 +220,62 @@ countdown, `safe_shutdown.py`, polkit power rule, LED strip flash and
 Turn Off tile and `POST /api/shutdown`, which need that privilege, nor its
 Cancel shutdown button and `POST /api/battery/cancel`, which need a countdown.
 The dot matrix words go as text in place of upstream's pixel frames.
+
+## Terminal app
+
+`scripts/terminal.py` on port 8091, run by `neoracer-terminal.service` (not at
+boot; the 8080 Terminal tile starts it through `sudo -n systemctl` and
+`/etc/sudoers.d/neoracer`, which lists the unit's start, stop and restart as it
+does for every other unit). Standard library only, plus `pam` from
+`python3-pampy`, imported at the login.
+
+```
+  browser - :8091 -> terminal.py -+- login (PAM, neoracer-terminal) -> session cookie
+                                  +- /api/layout, /api/presets/*, /api/scrollback
+                                  `- /pane/<id>/ -> /run/neoracer-terminal/ttyd.sock -> ttyd
+                                                      -> tmux -L neoracer-terminal new-session -A -s rcn-<id>
+```
+
+- `ttyd` is one child process on a Unix socket in a 0700 folder (systemd
+  `RuntimeDirectory=neoracer-terminal`), so 8091 is the only TCP listener. Its
+  flags: `-b /pane -W -a -d 3`. Setup turns off the package's own
+  `ttyd.service`, a login shell on localhost:7681.
+- The proxy checks the session, the terminal id (`[a-z0-9]{1,16}`), and on a
+  WebSocket upgrade that `Origin` matches `Host`. It replaces the query with
+  `?arg=rcn-<id>`, so a client cannot pass tmux arguments, then copies bytes
+  both ways without parsing frames. Reads block; a watcher thread closes
+  both sockets when the session ends.
+- Each terminal is a tmux session `rcn-<id>` on the socket `neoracer-terminal`
+  (`config/terminal.tmux.conf`, read from the source tree), started in
+  `~/jupyter_ws`. The tmux server runs in the unit's cgroup
+  (`KillMode=control-group`), so stopping the app ends every terminal.
+  Upstream's `fill-character` setting, which fills the area a smaller device
+  leaves unused with blanks, is left out: it needs tmux 3.3, and the car's
+  tmux is 3.2a.
+- Login: the password of the account running the unit, through PAM service
+  `neoracer-terminal` (`scripts/pam.d-neoracer-terminal`, installed to
+  `/etc/pam.d/` by `setup_user_env.sh`, 3 s fail delay). Five failures lock
+  the login for 60 s. Sessions are in memory and end after 30 minutes without
+  requests or traffic. Logins come from the access point subnet (10.42.0.0/24,
+  the hotspot of `scripts/setup_networking.sh`) and the car only, unless the
+  profile's `car.yaml` sets `terminal.allow_lan`.
+- Layout: a tree of terminals and splits in the profile's
+  `terminal/layout.json`, versioned; a save over an older version returns
+  409 and the current layout. The page places every terminal absolutely
+  from the tree, since moving an iframe reloads it.
+- Presets: layouts whose terminals may carry a start command.
+  `config/terminal_presets.json` ships the built-ins; the profile's
+  `terminal/presets.json` holds the car's. Applying one creates each tmux
+  session with `new-session -d`, types its command with `send-keys -l`, saves
+  the layout, and closes the old terminals.
+- Export: `tmux capture-pane -p -J -S -`, returned to the page and written to
+  `<data root>/terminal/<stamp>-<title>.txt`.
+- The battery guard sends its low-battery line to the tmux status bar on this
+  socket (`TMUX_SOCKETS` in `scripts/battery_alert.py`). On the car's tmux 3.2a
+  the message has not drawn in a status bar yet, so a terminal in the app
+  shows no line.
+- `racecar status` reads the unit with `systemctl is-active` and counts the
+  `rcn-` sessions on the socket; `racecar service status` lists the unit.
 
 ## Node CPU
 

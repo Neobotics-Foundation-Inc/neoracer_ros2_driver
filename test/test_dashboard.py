@@ -436,13 +436,14 @@ LABS = ['wallfollow', 'camlabel', 'pursuit', 'eps', 'smartfollow', 'linefollow',
 class TestHome:
     def test_apps_are_the_core_and_the_seven_lab_dashboards(self, dashboard):
         apps = {a['id']: a for a in dashboard.APPS}
-        assert [a['id'] for a in dashboard.APPS if a['group'] == 'core'] == ['jupyter', 'mapview']
+        core = [a['id'] for a in dashboard.APPS if a['group'] == 'core']
+        assert core == ['terminal', 'jupyter', 'mapview']
         assert [a['id'] for a in dashboard.APPS if a['group'] == 'apps'] == LABS
         ports = {a['id']: a['port'] for a in dashboard.APPS}
         assert ports == {
-            'jupyter': 8888, 'mapview': 8088, 'wallfollow': 8081, 'camlabel': 8082,
-            'pursuit': 8083, 'eps': 8084, 'smartfollow': 8085, 'linefollow': 8086,
-            'webteleop': 8087,
+            'terminal': 8091, 'jupyter': 8888, 'mapview': 8088, 'wallfollow': 8081,
+            'camlabel': 8082, 'pursuit': 8083, 'eps': 8084, 'smartfollow': 8085,
+            'linefollow': 8086, 'webteleop': 8087,
         }  # fmt: skip
         for app_id, app in apps.items():
             assert app['unit'] == f'neoracer-{app_id}'
@@ -456,7 +457,19 @@ class TestHome:
             'webteleop',
         ]
         startable = [a['id'] for a in dashboard.APPS if a['startable']]
-        assert startable == LABS
+        assert startable == ['terminal', *LABS]
+
+    def test_terminal_starts_when_opened(self, dashboard):
+        run = FakeRun({})
+        assert dashboard.open_app('terminal', run) == (True, 'Terminal started.')
+        assert run.states['neoracer-terminal'] == 'active'
+        assert dashboard.open_app('terminal', run) == (True, 'Terminal is running.')
+
+    def test_clear_apps_leaves_the_terminal_running(self, dashboard):
+        run = FakeRun({'neoracer-terminal': 'active', 'neoracer-camlabel': 'active'})
+        dashboard.clear_apps(run)
+        assert run.states['neoracer-terminal'] == 'active'
+        assert run.states['neoracer-camlabel'] == 'inactive'
 
     def test_lab_names_match_racecar_service(self):
         # The tile units are the ones `racecar service` and setup install.

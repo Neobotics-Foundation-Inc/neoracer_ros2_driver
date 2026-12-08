@@ -1,8 +1,9 @@
 #!/bin/bash
-# Add the invoking user to hardware groups, source ROS2 in .bashrc, and install
-# convenience aliases.
+# Add the invoking user to hardware groups, install the terminal app's PAM
+# service, source ROS2 in .bashrc, and install convenience aliases.
 set -eo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 USER_NAME="${SUDO_USER:-$USER}"
 USER_HOME="$(getent passwd "$USER_NAME" | cut -d: -f6)"
 
@@ -20,6 +21,17 @@ for grp in dialout video; do
         echo "  added $USER_NAME to $grp"
     fi
 done
+
+# PAM service for the terminal app's login (scripts/terminal.py): the racecar
+# password through common-auth, with a 3 s delay after a failure.
+PAM_SRC="${SCRIPT_DIR}/pam.d-neoracer-terminal"
+PAM_DST="/etc/pam.d/neoracer-terminal"
+if sudo cmp -s "$PAM_SRC" "$PAM_DST" 2>/dev/null; then
+    echo "  $PAM_DST already up to date"
+else
+    sudo install -m 0644 -o root -g root "$PAM_SRC" "$PAM_DST"
+    echo "  installed $PAM_DST"
+fi
 
 BASHRC="$USER_HOME/.bashrc"
 

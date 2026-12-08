@@ -123,7 +123,14 @@ def test_icons_parse_and_have_ids(webui):
 def test_pages_link_shared_files_with_the_asset_version(webui):
     # A browser keeps /ui/ files for CACHE_CONTROL; the version query is what
     # makes it fetch a changed neoracer.css or charts.js at once.
-    pages = ('health.html', 'dashboard.html', 'dashboard_launch.html', 'mapview.html')
+    pages = (
+        'health.html',
+        'dashboard.html',
+        'dashboard_launch.html',
+        'mapview.html',
+        'terminal.html',
+        'terminal_login.html',
+    )
     for page in (SCRIPTS / n for n in pages):
         text = page.read_text()
         for name in ('neoracer.css', 'charts.js', 'theme.js', 'lost.js', 'battery.js'):
@@ -138,9 +145,10 @@ def test_app_pages_show_the_low_battery_banner(webui):
         'dashboard_launch.html',
         'mapview.html',
         'health.html',
+        'terminal.html',
         *(f'dashboards/{name}/{html}' for name, html in LAB_PAGES),
     ]
-    assert len(pages) == 10
+    assert len(pages) == 11
     tag = f'<script src="/ui/battery.js?v={webui.ASSET_VERSION}" defer></script>'
     for page in pages:
         assert tag in (SCRIPTS / page).read_text(), page

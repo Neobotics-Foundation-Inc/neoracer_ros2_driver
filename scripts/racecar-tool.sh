@@ -34,6 +34,11 @@ _RC_DASH_UNITS=(neoracer-camlabel neoracer-wallfollow neoracer-pursuit
 _RC_DRIVE_UNITS=(neoracer-wallfollow neoracer-pursuit neoracer-eps
                  neoracer-smartfollow neoracer-linefollow neoracer-webteleop)
 
+# Apps that drive nothing and run alongside every other unit. The terminal
+# app (port 8091) is installed but not enabled: the Terminal tile on the 8080
+# page starts it, and stopping it ends every terminal in it.
+_RC_APP_UNITS=(neoracer-terminal)
+
 # Running as the apps page and scripts/map_control.py count it: a unit that is
 # activating, such as one waiting to restart after a crash, comes back on its
 # own, so it counts as running.
@@ -58,7 +63,7 @@ _rc_enabled_units() {
             break
         fi
     done
-    for u in "${_RC_CORE_UNITS[@]}" "${_RC_DASH_UNITS[@]}"; do
+    for u in "${_RC_CORE_UNITS[@]}" "${_RC_DASH_UNITS[@]}" "${_RC_APP_UNITS[@]}"; do
         systemctl is-enabled --quiet "$u" 2>/dev/null || continue
         if [[ " ${_RC_DRIVE_UNITS[*]} " == *" $u "* ]]; then
             if [[ -n "$drive" && "$u" != "$drive" ]]; then
@@ -545,6 +550,10 @@ __RC_COMPILE__
                     done
                     echo "  -- autonomy (started by racecar map or the map viewer) --"
                     _rc_unit_status_line neoracer-autonomy
+                    echo "  -- terminal app (started from the Terminal tile on port 8080) --"
+                    for u in "${_RC_APP_UNITS[@]}"; do
+                        _rc_unit_status_line "$u"
+                    done
                     echo "  -- lab dashboards (off unless started) --"
                     for u in "${_RC_DASH_UNITS[@]}"; do
                         _rc_unit_status_line "$u"
@@ -555,7 +564,7 @@ __RC_COMPILE__
 usage: racecar service <action> [unit]
 actions:
   install        Install units: core stack enabled at first install,
-                 autonomy on demand, lab dashboards disabled
+                 autonomy and the terminal app on demand, lab dashboards disabled
   start [name]   Start neoracer-<name>; no name = the core stack.
                  Starting or restarting a lab dashboard that drives the car
                  stops the others that do first.
@@ -569,6 +578,8 @@ actions:
   status         active/enabled snapshot for every unit (default)
 core units:      teleop, watchdog, dashboard (8080), jupyter (8888),
                  mapview (8088), battery-guard (the low-battery warning)
+terminal app:    terminal (8091), installed but not enabled; the Terminal tile
+                 on the 8080 page starts it, and it runs alongside every unit
 lab dashboards:  camlabel (8082), wallfollow (8081), pursuit (8083),
                  eps (8084), smartfollow (8085), linefollow (8086), webteleop (8087)
 wallfollow, pursuit, eps, smartfollow, linefollow and webteleop publish
@@ -579,6 +590,10 @@ neoracer-autonomy (SLAM on top of teleop) is installed but not enabled.
 autonomy` starts the last run again; a mapping run needs the handset's speed
 switch UP (slow), as `racecar map` does. `racecar launch autonomy` runs the
 same launch in a terminal instead.
+
+neoracer-terminal (shells in the browser on port 8091) is installed but not
+enabled. The Terminal tile on the 8080 page starts it; `racecar service stop
+terminal` stops the app and every terminal in it.
 
 start, stop and restart need no password (/etc/sudoers.d/neoracer).
 enable and disable ask for it.
@@ -1214,8 +1229,9 @@ Commands:
                                            --show / --reset
     service <action>    systemd service control. Actions:
                           install              setup_services.sh (core enabled
-                                               at first install, dashboards
-                                               installed disabled)
+                                               at first install, autonomy and
+                                               the terminal app on demand,
+                                               dashboards installed disabled)
                           start [name]         no name: the core stack
                           stop [name]          no name: the core stack
                           restart [name]       no name: every enabled unit;
@@ -1226,6 +1242,8 @@ Commands:
                         Core units: teleop, watchdog, dashboard (8080),
                           jupyter (8888), mapview (8088), battery-guard (the
                           low-battery warning on the terminals; it warns only)
+                        Terminal app: terminal (8091), installed but not
+                          enabled; the Terminal tile on the 8080 page starts it
                         Lab dashboards, off until started. One that drives
                         the car runs at a time, and camlabel runs beside it:
                           camlabel (8082), wallfollow (8081), pursuit (8083),
@@ -1422,7 +1440,7 @@ _racecar_complete() {
                 local action="${COMP_WORDS[2]}"
                 case "$action" in
                     start|stop|restart|logs|enable|disable)
-                        COMPREPLY=( $(compgen -W "teleop watchdog dashboard jupyter mapview battery-guard autonomy camlabel wallfollow pursuit eps smartfollow linefollow webteleop" -- "$cur") )
+                        COMPREPLY=( $(compgen -W "teleop watchdog dashboard jupyter mapview battery-guard autonomy terminal camlabel wallfollow pursuit eps smartfollow linefollow webteleop" -- "$cur") )
                         ;;
                 esac
             fi
