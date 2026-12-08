@@ -643,7 +643,7 @@ The car profile's `car.yaml` holds the car's name and one setting of the [termin
 
 **The terminal page says "Not allowed from this network."** The browser is not on the car's access point. Join the access point, or set `terminal: {allow_lan: true}` in `~/.config/racecar/car.yaml` and restart the app, as [Terminal app](#terminal-app) describes. "Too many tries." means five wrong passwords; the login opens again after a minute. The login page comes back after a while because a login ends after 30 minutes without use, and every login ends when the app restarts.
 
-**The terminals are gone.** Stopping the app (`racecar service stop terminal`, a reboot) ends every terminal. The layout is kept, so the page opens new shells in the same places. "The terminal is starting." means `ttyd` has not opened its socket yet, or started again; reload after a few seconds, and `racecar service logs terminal` shows why it stopped. `racecar status` reads `unit not installed` for a stopped terminal app as well as for a missing unit; `racecar service status` tells the two apart.
+**The terminals are gone.** Stopping the app (`racecar service stop terminal`, a reboot) ends every terminal. The layout is kept, so the page opens new shells in the same places. "The terminal is starting." means `ttyd` has not opened its socket yet, or started again; reload after a few seconds, and `racecar service logs terminal` shows why it stopped.
 
 **JetPack dpkg errors.** Reset the dpkg info directory:
 
