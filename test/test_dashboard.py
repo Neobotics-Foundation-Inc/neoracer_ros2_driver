@@ -254,6 +254,38 @@ class TestSystemHealth:
         card = dashboard.data_root_health()
         assert (card['status'], card['word']) == ('dead', 'Missing')
 
+    @pytest.mark.parametrize(
+        'temp, status, word, tail',
+        [
+            (None, 'healthy', '', 'GB free'),
+            (57.0, 'healthy', '', '57 C'),
+            (72.0, 'stale', 'Drive hot', '72 C'),
+            (81.0, 'dead', 'Drive too hot', '81 C'),
+        ],
+    )
+    def test_data_drive_temperature(
+        self, dashboard, monkeypatch, tmp_path, temp, status, word, tail
+    ):
+        from neoracer_ros2_driver import data_root
+
+        monkeypatch.setattr(data_root, 'current', lambda: (tmp_path, ''))
+        monkeypatch.setattr(data_root, 'session_problem', lambda: '')
+        roomy = SimpleNamespace(free=4e11)
+        monkeypatch.setattr(dashboard.shutil, 'disk_usage', lambda path: roomy)
+        card = dashboard.data_root_health(temp)
+        assert (card['status'], card['word']) == (status, word) and card['detail'].endswith(tail)
+
+    def test_the_cars_data_chip_has_no_temperature(self, dashboard, monkeypatch):
+        # The car's kernel exposes no hwmon entry for the drive.
+        monkeypatch.setattr(dashboard.sysinfo, 'read_nvme_temp', lambda: None)
+        called = []
+        monkeypatch.setattr(dashboard, 'data_root_health', lambda temp=None: called.append(temp))
+        dashboard._collect_system_health()
+        assert called == [None]
+
+    def test_health_chips_refresh_every_15_s(self, dashboard):
+        assert dashboard.SYSTEM_HEALTH_REFRESH_SEC == 15.0
+
 
 class TestBattery:
     @pytest.mark.parametrize(

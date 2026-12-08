@@ -106,7 +106,8 @@ RATE_WINDOW_SEC = 3.0
 MAPVIEW_PORT = 8088
 # /autonomy/status arrives at 1 Hz; older than this, the node has stopped.
 AUTONOMY_STALE_SEC = 5.0
-SYSTEM_HEALTH_REFRESH_SEC = 60.0
+# The Data, Junction and Throttling chips.
+SYSTEM_HEALTH_REFRESH_SEC = 15.0
 # The network pill: NetworkManager and `ip` are read this often while a page polls.
 NETWORK_REFRESH_SEC = 15.0
 # Rates, nodes, and app states are measured only while a page polls: the rate
@@ -489,8 +490,13 @@ def temperature_health(celsius: float | None) -> dict[str, str]:
     return health(label, 'dead', f'{celsius:.1f} C', 'HOT')
 
 
-def data_root_health() -> dict[str, str]:
-    """Report where the car's data goes and its free space; missing or read-only is a fault."""
+def data_root_health(temp: float | None = None) -> dict[str, str]:
+    """
+    Report where the car's data goes, its free space and the drive's temperature.
+
+    Missing or read-only is a fault. `temp` is the drive's hwmon reading,
+    None on the car's kernel, which exposes none.
+    """
     from neoracer_ros2_driver import data_root
 
     label = 'Data root'
@@ -504,8 +510,14 @@ def data_root_health() -> dict[str, str]:
     detail = f'{root}, {free:.0f} GB free'
     if data_root.session_problem():
         return health(label, 'dead', f'{detail}, not writable', 'Not writable')
+    if temp is not None:
+        detail += f', {temp:.0f} C'
+        if temp >= sysinfo.NVME_TEMP_FAIL_C:
+            return health(label, 'dead', detail, 'Drive too hot')
     if free < DATA_WARN_FREE_GB:
         return health(label, 'stale', detail, 'Low space')
+    if temp is not None and temp >= sysinfo.NVME_TEMP_WARN_C:
+        return health(label, 'stale', detail, 'Drive hot')
     return health(label, 'healthy', detail)
 
 
@@ -556,7 +568,7 @@ def throttle_health(flags: int | None, active: list[str]) -> dict[str, str]:
 def _collect_system_health() -> dict[str, dict[str, str]]:
     """Slow-refresh diagnostics: the data root, the junction temperature, throttling."""
     return {
-        'data': data_root_health(),
+        'data': data_root_health(sysinfo.read_nvme_temp()),
         'temperature': temperature_health(sysinfo.read_soc_temp()),
         'throttling': throttle_health(*sysinfo.read_throttled()),
     }
@@ -1228,7 +1240,7 @@ def _monitor_loop() -> None:
             if now - last_system_health >= SYSTEM_HEALTH_REFRESH_SEC:
                 system_health = _collect_system_health()
                 last_system_health = now
-            # The battery changes faster than the 60 s health refresh; merge it
+            # The battery changes faster than the 15 s health refresh; merge it
             # in every tick.
             health_now = dict(system_health)
             battery = _battery_card()
