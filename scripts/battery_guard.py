@@ -13,7 +13,7 @@ config/battery.yaml, sets the level:
 - floor: the median is at or under floor_cell_volts times the cell count
   (the stronger level).
 
-The guard only warns: a level is a name on /battery/estimate, a red line on
+The guard only warns: a level is a name on /battery/estimate, a yellow or red line on
 the terminals and in the tmux status bar, and an event in the log. Nothing
 counts down, nothing stops and nothing powers off; the board itself stops
 the motor below 10.8 V. A level rises as soon as the median reaches it and
