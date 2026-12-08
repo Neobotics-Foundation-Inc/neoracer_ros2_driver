@@ -26,11 +26,11 @@ one student library serves both cars; see [Topic contract](#topic-contract).
 | validation (scripts/validation/) | test tools on top of the autonomy launch, run from the source tree: `slam_session.py` runs a mapping or localization session (teleop, the launch, foxglove_bridge, an MCAP bag, a load record of the Jetson) and replays its bag through slam_toolbox or AMCL offline; `slam_eval.py`, `scan_fit.py`, `live_fit.py` and `compare_maps.py` measure loads, poses, scan fits and maps. Records go under the data root's `slam_eval/` | the autonomy launch, sysinfo, numpy, SciPy, Pillow |
 | `racecar map` (scripts/neoracer_map.py, scripts/map_control.py) | the operator front end for mapping and localization: checks the request, writes the mode file `~/.config/racecar/autonomy.conf`, stops and starts `neoracer-autonomy.service` through `sudo -n systemctl`, and waits for `/autonomy/status`. A mapping start reads the speed switch on `/rc/channels` and goes ahead only with it UP; `racecar service start|restart autonomy` runs the same check for a mapping run through the hidden `start-check` action. A start or load stops the lab apps that publish `/drive` | autonomy, maps, rclpy |
 | map viewer (scripts/mapview.py, scripts/mapview.html, neoracer-mapview.service) | the web front end of `racecar map` on port 8088: the live map, the car's pose and trail, the scan, and the autonomy status. Its buttons run `racecar map` as a child process, one at a time. Set pose publishes `/initialpose` and Find me calls `/autonomy/global_localization`; it publishes no `/drive`. It subscribes to `/autonomy/status`, `/autonomy/pose`, `/map` and `/scan` only while a browser polls, and reads the map list and thumbnails from the map folder. Its warnings use the Jetson readers in scripts/sysinfo.py. Setup installs the unit and enables it at boot | map_control, autonomy, maps, sysinfo, webui, rclpy, Pillow |
-| battery guard (scripts/battery_guard.py, scripts/battery_alert.py, neoracer_ros2_driver/battery.py, neoracer-battery-guard.service) | the low-battery warning, from boot and apart from teleop: the 30 s median of `/battery/state` against two per-cell levels sets a level (`ok`, `warn`, `floor`) on `/battery/estimate` (latched, 1 Hz), writes a yellow line (first level) or a red line (stronger level) on the user's terminals and in the tmux status bar, and appends each reading to a CSV under the data root's `health/battery/`. It warns only; the board stops the motor below 10.8 V ([Battery guard](#battery-guard)) | battery, battery_alert, car_profile, data_root, rclpy |
+| battery guard (scripts/battery_guard.py, scripts/battery_alert.py, neoracer_ros2_driver/battery.py, neoracer-battery-guard.service) | the low-battery warning, from boot and apart from teleop: the 30 s median of `/battery/state` against two per-cell levels sets a level (`ok`, `warn`, `floor`) on `/battery/estimate` (latched, 1 Hz), writes a yellow line (first level) or a red line (stronger level) on the user's terminals and in the tmux status bar, sends the level's word to the 8x8 display on `/dotmatrix/alert` (`battery_display.py`), and appends each reading to a CSV under the data root's `health/battery/`. It warns only; the board stops the motor below 10.8 V ([Battery guard](#battery-guard)) | battery, battery_alert, battery_display, car_profile, data_root, rclpy |
 | `camera` (neoracer_ros2_driver/camera.py) | USB webcam to `/camera/color` (JPEG-in-Image) | opencv, numpy |
 | `inference_node` (neoracer_ros2_driver/inference_node.py) | YOLO on `/camera/color` frames to `/edgetpu/inference` (Detection2DArray), paused while `/autonomy/status` reports mapping | inference_lib, ultralytics, torch, vision_msgs |
 | `inference_lib` (neoracer_ros2_driver/inference_lib.py) | pure frame decode + box geometry (unit-tested) | opencv, numpy |
-| `led_matrix` (neoracer_ros2_driver/led_matrix_node.py) | `/dotmatrix/text` to USB-UART 8x8; writes `idle_text` on startup and shutdown | pyserial |
+| `led_matrix` (neoracer_ros2_driver/led_matrix_node.py) | `/dotmatrix/text` to USB-UART 8x8; a `/dotmatrix/alert` word under `alert_timeout_sec` (2 s) old is written ahead of it, and the user's text, or `idle_text`, is written back after; writes `idle_text` on startup and shutdown, and a text only when it differs from the last written | pyserial |
 | `lakibeam1` (pinned fork, cloned to `src/`) | Lakibeam lidar to `/scan` | rclcpp, libcurl |
 | `frames` (launch/frames.launch.py, neoracer_ros2_driver/frames.py) | `robot_state_publisher` on urdf/neoracer.urdf.xacro: the static TF tree `base_link` -> `laser`, `imu_link`, `camera_link`, `base_footprint`, offsets from config/frames.yaml and the car profile | robot_state_publisher, xacro |
 
@@ -42,6 +42,7 @@ FlySky RC -> controller -> /joy -> gamepad_node -> /gamepad_drive ->
 student lib -> /drive ------------------------^  (autonomy; the ESP32 takes it with the mode switch down)
 ESP32 -> /imu/fused, /odom   Lakibeam -> /scan   USB cam -> /camera/color
 student lib -> /dotmatrix/text -> led_matrix -> 8x8 display
+battery_guard -> /dotmatrix/alert -> led_matrix  (the level's word, ahead of the student's text while fresh)
 
 /camera/color -> inference_node -> /edgetpu/inference -> student lib / downstream perception
                 |
@@ -56,7 +57,7 @@ student lib -> /dotmatrix/text -> led_matrix -> 8x8 display
 - Network: Lakibeam lidar over UDP at `192.168.8.2` (launch/lidar.launch.py).
 - USB video: camera at `/dev/osrbot_usb_cam` (camera.py).
 - Topics: `/motor`, `/imu/fused`, `/odom`, `/odom/integrated`, `/joy`, `/mag`, `/battery/state`, `/scan`,
-  `/camera/color`, `/edgetpu/inference`, `/dotmatrix/text`, `/drive`, the
+  `/camera/color`, `/edgetpu/inference`, `/dotmatrix/text`, `/dotmatrix/alert`, `/drive`, the
   scalar `/encoder/speed`, `/battery/voltage`, `/rc/channels`,
   `/diagnostics` (the controller's link report, the inference node's health),
   and `/battery/estimate` (the battery guard's level).
@@ -80,13 +81,16 @@ run different hardware behind identical names:
 | `/diagnostics` | camera, `edgetpu_node`, `pit_node` (Teensy link, 1 Hz) | `inference_node`, `controller` (ESP32 link, 1 Hz) |
 | `/edgetpu/inference` | Coral EdgeTPU, tflite | Orin iGPU, YOLO through TensorRT |
 | `/dotmatrix/text` | MAX7219 chain, 24x8 | USB-UART 8x8 panel |
+| `/dotmatrix/alert` | `battery_guard.py` frames (8x24 pixels) to `pit_node` | `battery_guard.py` words (`std_msgs/String`) to `led_matrix` |
 | `/scan`, `/joy`, `/drive`, `/motor`, `/mux_out`, `/gamepad_drive` | same | same |
 
 Four reference topics have no NeoRacer hardware behind them, so nothing
 publishes them and the matching library method raises `NotImplementedError`
 naming the missing part: `/camera/depth` (no depth camera), `/battery/current`
 (no current shunt), `/led/pixels` (no addressable strip), and
-`/dotmatrix/pixels` (the panel firmware takes text only).
+`/dotmatrix/pixels` (the panel firmware takes text only). Upstream's `/led/alert`,
+the battery guard's flash on the strip, has no strip here either; the guard
+sends the dot matrix words only.
 
 `/map` comes from slam_toolbox or map_server in the autonomy launch, as on the
 reference platform. The driver no longer starts the vendor EKF or Nav2, so
@@ -175,10 +179,12 @@ motor by itself below 10.8 V. Modules:
 | `neoracer_ros2_driver/battery.py` | Upstream's estimator: the per-cell levels and plausible range, the cell count, charge from the curve, power and time left, `CapacityLearner`; no ROS. With a current that is not finite the charge, power and time left are None and the learner skips the sample |
 | `scripts/battery_guard.py` | `Guard` level machine (ok, warn, floor) over the 30 s median voltage, `/battery/estimate`, the CSV log |
 | `scripts/battery_alert.py` | Red line on every terminal of the user and in the tmux status bar (the default socket and upstream's terminal-app socket), as upstream wrote it |
+| `scripts/battery_display.py` | The 8x8 display's word for each level: LOW and BATT in turn at `warn`, CHARGE and NOW at `floor`, each word sent with three trailing spaces and held for one pass of the panel plus one letter's time (`LETTER_SEC` 0.5 s per letter, measured on a car); the words of upstream's module, without its pixel frames and LED strip pattern |
 
 ```
   /battery/state -> battery_guard -+-> /battery/estimate (level, valid, volts, cells; soc, power_w, minutes_left empty)
       (0.5 Hz)                     +-> terminals, tmux status bar
+                                   +-> /dotmatrix/alert (the word, every 0.5 s) -> led_matrix_node -> 8x8 display
                                    `-> <data root>/health/battery/<start>_guard.csv
 ```
 
@@ -188,7 +194,9 @@ count (`config/battery.yaml`; `cells` is 3). The median needs 12 of the 15
 readings expected at the board's 0.5 Hz. A level rises as soon as the median
 reaches it and falls once the median has stayed above it for 60 s; each
 change is an event in the journal and the CSV, and the first level writes
-the red line. Readings that are stale (5 s) or outside 3.0 to 4.3 V per cell
+the red line. While a level holds, the display shows its words in turn,
+ahead of a student's text; `led_matrix_node` writes the text back about 2 s
+after the last word. Readings that are stale (5 s) or outside 3.0 to 4.3 V per cell
 never warn. The cell count is fixed because upstream reads it from the first
 voltage, and on USB power alone the board reads about 1 V, which would fix
 the count at 1 for the run.
@@ -196,8 +204,9 @@ the count at 1 for the run.
 Upstream's charge, power and time left need the current, which the board
 does not report, so `/battery/estimate` carries them as empty strings, never
 0 or NaN, and the capacity learner stays at `capacity_mah`. Upstream's
-countdown, `safe_shutdown.py`, polkit power rule, dot matrix and LED frames
-and `battery_curve.py` are not ported in this release.
+countdown, `safe_shutdown.py`, polkit power rule, LED strip flash and
+`battery_curve.py` are not ported in this release; the dot matrix words go
+as text in place of upstream's pixel frames.
 
 ## Node CPU
 
