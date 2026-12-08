@@ -267,7 +267,7 @@ TABLE = (
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
             _dash('webteleop', 'teleop', 331, 'depth 10', REL),
             End('8080 dashboard', 'scripts/dashboard.py:233 (depth 10)', REL),
-            End('battery guard', 'scripts/battery_guard.py:342 (depth 10)', REL),
+            End('battery guard', 'scripts/battery_guard.py:357 (depth 10)', REL),
             End('racecar health', 'scripts/health.py:288 (depth 10)', REL),
         ),
         evidence=(
@@ -500,7 +500,7 @@ TABLE = (
     Row(
         '/dotmatrix/alert',
         'std_msgs/msg/String',
-        publishers=(End('battery_guard', 'scripts/battery_guard.py:343', REL),),
+        publishers=(End('battery_guard', 'scripts/battery_guard.py:358', REL),),
         subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:92', REL),),
         evidence=(
             ('scripts/battery_guard.py', "create_publisher(String, '/dotmatrix/alert', 1)"),
@@ -601,7 +601,7 @@ TABLE = (
     Row(
         '/battery/estimate',
         'diagnostic_msgs/msg/DiagnosticStatus',
-        publishers=(End('battery guard', 'scripts/battery_guard.py:341 (latched)', REL, TL),),
+        publishers=(End('battery guard', 'scripts/battery_guard.py:356 (latched)', REL, TL),),
         subscribers=(End('8080 dashboard', 'scripts/dashboard.py:226 (latched)', REL, TL),),
         evidence=(
             (

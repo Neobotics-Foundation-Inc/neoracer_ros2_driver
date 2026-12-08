@@ -19,9 +19,12 @@ the terminals and in the tmux status bar, a word on the dot matrix
 Nothing counts down, nothing stops and nothing powers off; the board itself
 stops the motor below 10.8 V. A level rises as soon as the median reaches it
 and falls back once the median has stayed above it for HOLD_SEC. Stale or
-implausible readings never warn. Every reading is appended to a CSV under
-<data root>/health/battery/, flushed per line so a power cut loses at most
-one. Runs as neoracer-battery-guard.service, independent of teleop.
+implausible readings never warn, and an implausible reading never counts in
+the median, so the board's reading on USB power alone, about 1 V, never
+pulls the median down once a pack is connected. Every reading is appended
+to a CSV under <data root>/health/battery/, flushed per line so a power cut
+loses at most one. Runs as neoracer-battery-guard.service, independent of
+teleop.
 
 Bench check from the driver folder, with the service stopped:
 --warn-cell-volts 4.3 raises the first level above the pack voltage for the
@@ -177,8 +180,20 @@ class Guard:
         return []
 
     def median_volts(self, now: float) -> float | None:
-        """Return the median voltage over MEDIAN_SEC, or None with too few readings in it."""
-        recent = [v for t, v, _ in self.samples if t >= now - MEDIAN_SEC]
+        """
+        Return the median voltage over MEDIAN_SEC, or None with too few plausible readings.
+
+        Only readings inside the plausible range count (cfg.plausible), so a
+        level still needs MIN_MEDIAN_SAMPLES of them, and the board's reading
+        on USB power alone, about 1 V, never pulls the median down once a
+        pack is connected.
+        """
+        assert self.cells is not None
+        recent = [
+            v
+            for t, v, _ in self.samples
+            if t >= now - MEDIAN_SEC and self.cfg.plausible(v, self.cells)
+        ]
         if len(recent) < MIN_MEDIAN_SAMPLES:
             return None
         recent.sort()

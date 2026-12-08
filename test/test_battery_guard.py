@@ -95,6 +95,17 @@ class TestLevels:
         assert guard.level == 'ok' and events == []
         assert not guard.last.valid
 
+    def test_implausible_readings_never_count_in_the_median(self):
+        # A minute on USB power alone, about 1 V, then a charged pack is
+        # connected. The median takes the pack's readings only, so no level
+        # is set at any point.
+        guard = bg.Guard(BatteryConfig())
+        t, events = _run(guard, 1.0, 60, 0.0)
+        assert guard.level == 'ok' and events == []
+        _, events = _run(guard, 12.4, 100, t)
+        assert guard.level == 'ok' and events == []
+        assert guard.median_volts(t + 100) == 12.4
+
     def test_a_warning_holds_through_stale_data(self):
         guard = bg.Guard(BatteryConfig())
         t, _ = _run(guard, WARN_V, 100, 0.0)
