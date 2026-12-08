@@ -136,7 +136,7 @@ function makePane(id) {
     <button data-act="col" title="Split down (Ctrl+Shift+O)">Split down</button>
     <button data-act="max" title="Maximize (Ctrl+Shift+X)">Max</button>
     <button data-act="export" title="Save the text to a file">Export</button>
-    <button data-act="close" title="Close (Ctrl+Shift+W)">Close</button></div>`;
+    <button data-act="close" title="Close (Ctrl+Shift+D)">Close</button></div>`;
   const frame = document.createElement('iframe');
   frame.title = 'Terminal';
   frame.src = `/pane/${id}/`;
@@ -173,7 +173,7 @@ function hookFrame(id, frame) {
 }
 
 function isShortcut(ev) {
-  return ev.ctrlKey && ev.shiftKey && ['KeyE', 'KeyO', 'KeyW', 'KeyX'].includes(ev.code);
+  return ev.ctrlKey && ev.shiftKey && ['KeyE', 'KeyO', 'KeyD', 'KeyX'].includes(ev.code);
 }
 function shortcut(ev, id) {
   if (!isShortcut(ev) || ev.type !== 'keydown') return;
@@ -183,7 +183,7 @@ function shortcut(ev, id) {
   if (!target) return;
   if (ev.code === 'KeyE') split(target, 'row');
   else if (ev.code === 'KeyO') split(target, 'col');
-  else if (ev.code === 'KeyW') closePane(target);
+  else if (ev.code === 'KeyD') closePane(target);
   else if (ev.code === 'KeyX') toggleMax(target);
 }
 window.addEventListener('keydown', (ev) => shortcut(ev, null), true);

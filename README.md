@@ -418,7 +418,7 @@ Shells on the car in a browser, at `http://neoracer.local:8091`. Open it from th
 | Ctrl+Shift+E | Split right |
 | Ctrl+Shift+O | Split down |
 | Ctrl+Shift+X | Maximize or restore |
-| Ctrl+Shift+W | Close (Chrome keeps this key for closing the window; use Close there) |
+| Ctrl+Shift+D | Close |
 
 **Presets.** A preset is a layout with a command for some terminals, typed once when it opens. Built in: One terminal, Teleop logs (`racecar service logs teleop`), Car status (`racecar status` and `htop`), and Four terminals. Save layout as preset keeps your own on the car (`~/.config/racecar/terminal/presets.json`, up to 20). Export presets and Import presets move them between cars as a file.
 
