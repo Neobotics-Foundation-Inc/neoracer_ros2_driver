@@ -204,8 +204,9 @@ Levels: `warn` when the 30 s median voltage is at or under `warn_cell_volts`
 times the cell count, `floor` at or under `floor_cell_volts` times the cell
 count (`config/battery.yaml`; `cells` is 3). The median takes plausible
 readings only and needs 12 of the 15 expected at the board's 0.5 Hz. A level rises as soon as the median
-reaches it and falls once the median has stayed above it for 60 s; each
-change is an event in the journal and the CSV, and each level entered
+reaches it and falls once the median has stayed 0.05 V per cell (0.15 V on the
+3S pack) above it for 60 s, so a pack near a level does not cycle in and out
+of it; each change is an event in the journal and the CSV, and each level entered
 writes its line, yellow for the first and red for the stronger one. While a level holds, the display shows its words in turn,
 ahead of a student's text; `led_matrix_node` writes the text back about 2 s
 after the last word. Readings that are stale (5 s) or outside 3.0 to 4.3 V per cell

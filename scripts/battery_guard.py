@@ -18,13 +18,15 @@ the terminals and in the tmux status bar, a word on the dot matrix
 (battery_display.py, over /dotmatrix/alert) and an event in the log.
 Nothing counts down, nothing stops and nothing powers off; the board itself
 stops the motor below 10.8 V. A level rises as soon as the median reaches it
-and falls back once the median has stayed above it for HOLD_SEC. Stale or
-implausible readings never warn, and an implausible reading never counts in
-the median, so the board's reading on USB power alone, about 1 V, never
-pulls the median down once a pack is connected. Every reading is appended
-to a CSV under <data root>/health/battery/, flushed per line so a power cut
-loses at most one. Runs as neoracer-battery-guard.service, independent of
-teleop.
+and falls back once the median has stayed above the level's threshold plus
+CLEAR_BAND_CELL_VOLTS per cell for HOLD_SEC, so a pack that reads near a
+level, lower under load and higher at rest, does not cycle in and out of
+it. Stale or implausible readings never warn, and an implausible reading
+never counts in the median, so the board's reading on USB power alone,
+about 1 V, never pulls the median down once a pack is connected. Every
+reading is appended to a CSV under <data root>/health/battery/, flushed per
+line so a power cut loses at most one. Runs as neoracer-battery-guard.service,
+independent of teleop.
 
 Bench check from the driver folder, with the service stopped:
 --warn-cell-volts 4.3 raises the first level above the pack voltage for the
@@ -73,8 +75,13 @@ DISPLAY_SEC = 0.5
 # The word is checked this often, so a change reaches the panel inside the gap
 # after the word, not up to half a second into the next pass.
 DISPLAY_CHECK_SEC = 0.1
-# A level falls back once the median has stayed above it this long.
+# A level falls back once the median has stayed above it, and its band, this long.
 HOLD_SEC = 60.0
+# The median must stay this far above the level's threshold, per cell, for
+# the hold to count: 0.15 V on the 3S pack. A pack that reads near a level,
+# lower under load and higher at rest, would otherwise cycle in and out of
+# it, with a line and a bell at each re-entry.
+CLEAR_BAND_CELL_VOLTS = 0.05
 # The median voltage over this window sets the level (upstream's
 # FLOOR_MEDIAN_SEC; here it serves both levels).
 MEDIAN_SEC = 30.0
@@ -111,7 +118,13 @@ def num(value: float | None, digits: int) -> str:
 
 @dataclass
 class Guard:
-    """Level state machine over battery samples; no ROS, time passed in."""
+    """
+    Level state machine over battery samples; no ROS, time passed in.
+
+    A level rises as soon as the median reaches it. It falls back once the
+    median has stayed above the level's own threshold plus the clear band for
+    HOLD_SEC; inside the band the hold starts over.
+    """
 
     cfg: BatteryConfig
     samples: deque[Sample] = field(default_factory=deque)
@@ -169,12 +182,16 @@ class Guard:
             self.level = wanted
             self._clear_since = None
             return [wanted]
-        if RANK[wanted] < RANK[self.level]:
+        # The fall-back target is the level the median sets with the band
+        # taken off, so a median inside a level's band leaves that level as
+        # it is and the hold starts over.
+        clear_to = self.level_for(median - CLEAR_BAND_CELL_VOLTS * self.cells)
+        if RANK[clear_to] < RANK[self.level]:
             self._clear_since = self._clear_since if self._clear_since is not None else now
             if now - self._clear_since >= HOLD_SEC:
-                self.level = wanted
+                self.level = clear_to
                 self._clear_since = None
-                return ['clear' if wanted == 'ok' else wanted]
+                return ['clear' if clear_to == 'ok' else clear_to]
             return []
         self._clear_since = None
         return []
