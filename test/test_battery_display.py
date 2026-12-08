@@ -16,24 +16,25 @@ class TestDotMatrix:
         assert bd.word_hold('LOW') == bd.word_hold('NOW') == 1.5 + bd.LETTER_SEC
 
     def test_the_word_carries_the_gap(self):
-        assert bd.GAP == ' '
-        assert bd.dot_word('warn', 0.0) == 'LOW '
-        assert bd.dot_word('floor', 0.0) == 'CHARGE '
+        assert bd.GAP == '  '
+        assert bd.GAP_LETTERS == 1
+        assert bd.dot_word('warn', 0.0) == 'LOW  '
+        assert bd.dot_word('floor', 0.0) == 'CHARGE  '
 
     def test_warn_cycles_low_then_batt_once_each(self):
         low, batt = bd.word_hold('LOW'), bd.word_hold('BATT')
-        assert bd.dot_word('warn', 0.0) == 'LOW '
-        assert bd.dot_word('warn', low - 0.001) == 'LOW '
-        assert bd.dot_word('warn', low) == 'BATT '
-        assert bd.dot_word('warn', low + batt - 0.001) == 'BATT '
-        assert bd.dot_word('warn', low + batt) == 'LOW '
+        assert bd.dot_word('warn', 0.0) == 'LOW  '
+        assert bd.dot_word('warn', low - 0.001) == 'LOW  '
+        assert bd.dot_word('warn', low) == 'BATT  '
+        assert bd.dot_word('warn', low + batt - 0.001) == 'BATT  '
+        assert bd.dot_word('warn', low + batt) == 'LOW  '
 
     def test_floor_cycles_charge_then_now_once_each(self):
         charge, now = bd.word_hold('CHARGE'), bd.word_hold('NOW')
-        assert bd.dot_word('floor', 0.0) == 'CHARGE '
-        assert bd.dot_word('floor', charge - 0.001) == 'CHARGE '
-        assert bd.dot_word('floor', charge) == 'NOW '
-        assert bd.dot_word('floor', charge + now) == 'CHARGE '
+        assert bd.dot_word('floor', 0.0) == 'CHARGE  '
+        assert bd.dot_word('floor', charge - 0.001) == 'CHARGE  '
+        assert bd.dot_word('floor', charge) == 'NOW  '
+        assert bd.dot_word('floor', charge + now) == 'CHARGE  '
 
     def test_nothing_when_ok(self):
         assert bd.dot_word('ok', 0.0) is None
@@ -45,8 +46,8 @@ class TestDotMatrix:
     def test_the_letter_time_argument_scales_the_holds(self):
         words = [bd.dot_word('warn', t / 10, letter_sec=1.0) for t in range(0, 90)]
         low = int(bd.word_hold('LOW', 1.0) * 10)
-        assert words[:low] == ['LOW '] * low
-        assert words[low] == 'BATT '
+        assert words[:low] == ['LOW  '] * low
+        assert words[low] == 'BATT  '
 
     def test_words_only_no_seconds_shut_or_down(self):
         words = {w for cycle in bd.WORDS.values() for w in cycle}
