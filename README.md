@@ -217,6 +217,7 @@ racecar clear --led             # blank the display until something writes to it
 racecar udev                    # re-install the udev rules
 racecar status                  # whole-car diagnostic (--quick, --json, --strict)
 racecar health                  # power, the ESP32 link and the data drive over time, with a saved report
+racecar health shake|poke       # look for a loose contact while the car is shaken or a connector pressed
 racecar cleanup [--force]       # list / kill stale processes + SHM orphans
 racecar help                    # full usage
 ```
@@ -434,13 +435,15 @@ tmux -L neoracer-terminal attach -t rcn-main   # Ctrl+B, then D, to detach
 
 ## Hardware health
 
-`racecar health` (`scripts/health.py`) checks the Jetson's power, the ESP32 link and the data drive over time and saves a report. `racecar status` takes one reading of each; `racecar health` samples and tests.
+`racecar health` (`scripts/health.py`) checks the Jetson's power, the ESP32 link and the data drive over time and saves a report, and its `shake` and `poke` steps look for a loose contact. `racecar status` takes one reading of each; `racecar health` samples and tests.
 
 ```sh
 racecar health          # power, link, then nvme
 racecar health power    # the Jetson's input rail for 30 s, throttling, the battery
 racecar health link     # the ESP32 serial link for 30 s
 racecar health nvme     # the data drive: a 256 MB write and read, free space, kernel log
+racecar health shake    # shake the car on each axis and tap the deck
+racecar health poke     # press each connector, one at a time
 ```
 
 | Step | Checks | FAIL when |
@@ -449,9 +452,22 @@ racecar health nvme     # the data drive: a 256 MB write and read, free space, k
 | `link` | the controller's ESP32 link report for 30 s: the frame rate against 200 Hz, the longest gap, and the parse failures, unknown lines and reconnects new during the sample, with the totals since teleop started | no report; a gap over 50 ms; a parse failure or a reconnect during the sample |
 | `nvme` | the drive the Jetson boots from: its model; a 256 MB write and read-back in the data root (`~/neoracer_data/.racecar-health-speed`, removed when the test ends) that bypasses the page cache, with MB/s; free space; the drive's temperature when the kernel exposes it; NVMe, PCIe and USB errors in this boot's kernel log | no drive; a read-back mismatch; a kernel log error |
 
+`shake` and `poke` look for a loose contact (`scripts/health_watch.py`). Each prompts one step at a time; Enter starts the step, and it runs for a fixed time (10 s for shake, 5 s for poke) after a 5 s still step that sets the normal scan rate. Teleop must be running. During every step they watch:
+
+| Watch | A fault |
+|---|---|
+| Input rail | a sample under 4.75 V (`VDD_IN`, 20 times a second) |
+| Throttling | an over-current counter that grows |
+| Kernel log | a USB disconnect, reset or over-current trip; an NVMe or PCIe error |
+| Data root | a 4 KB write that fails or takes over 1 s (one a second) |
+| ESP32 link | over 50 ms between `/imu/fused` frames (5 ms apart normally); a parse failure or a reconnect in the controller's link report |
+| Scan rate | `/scan` (2 s bins) under half its still rate |
+
+A step with a fault FAILs and names it; the report adds an events table with the time, step and line of each one. Shake asks you to hold the car with its wheels off the ground; poke runs with the car on a stand. The connectors are in `config/health.yaml`, in prompt order: the drive board's USB lead, the lidar's Ethernet cable, the camera's USB lead, the LED matrix's lead, the handset receiver's lead and the battery plug. Each is pressed and wiggled, never pulled out, apart from two that are pressed only (`how: Press` in the file): the drive board's USB lead, which carries the board's USB hub and must never be loosened or replugged under power, and the battery plug, because a lost pack lead powers the Jetson off with no clean shutdown. A car with other wiring puts its own `poke:` list in the car profile as `params/health.yaml`, which replaces it.
+
 Under 4.85 V, an over-current event from earlier in the boot, the battery under the guard's first level (11.1 V), a slow drive (under 100 MB/s write or 150 MB/s read), an unknown line on the link, or a frame rate more than 2.5% off 200 Hz warn. The battery row needs teleop running; without it the row is skipped. A pack voltage outside 3.0 to 4.3 V per cell, as on USB power alone, warns and is not judged.
 
-Each run writes `report.md`, `report.json` and `samples.csv` (every input rail sample: time, volts, watts) to `health/<time>/` under the data root. The exit code is 1 when a check fails. `--seconds N` sets the power and link sample time.
+Each run writes `report.md`, `report.json` and `samples.csv` (every input rail sample: time, volts, watts) to `health/<time>/` under the data root. The exit code is 1 when a check fails. `--seconds N` sets the power and link sample time. `racecar health` and `racecar health all` run power, link and nvme; shake and poke run only when named.
 
 The car's kernel exposes no hwmon entry for the NVMe drive, so `racecar status` has no `nvme` row and the 8080 page's Data chip shows no drive temperature. On a kernel that exposes `/sys/class/nvme/nvme0/hwmon*/temp1_input`, the row and the chip show the temperature, warn at 70 C and fail at 80 C. Upstream's SMART rows and its Power chip are not ported: the car has no nvme-cli and the Jetson has no PMIC rail to read.
 
@@ -675,6 +691,10 @@ The car profile's `car.yaml` holds the car's name and one setting of the [termin
 **`racecar health power` skips the battery row, or it reads "not a 3S pack voltage".** The row needs teleop running, since the controller publishes `/battery/state`. On USB power alone the board reads about 1 V, so the row warns and judges nothing; connect the pack.
 
 **`racecar health nvme` fails the kernel log row.** The row names the first NVMe, PCIe or USB error line of this boot; `journalctl -k -b` shows them all. A USB line names the device by its port (`usb 1-2.2`), and `lsusb -t` maps the port to the device. The FAIL holds until the next boot, since the check reads the whole boot's log.
+
+**A `racecar health shake` or `poke` step fails.** The row names the step and its first event, and the events table in `report.md` lists every one with its time. `input rail` while the battery plug is pressed: the plug or its lead is loose. `usb` on the camera's or the display's step: reseat that lead at both ends, with the car powered off. `usb` or `ESP32 link` on the board's step: the frames from the board stopped for over 50 ms, or the controller reopened the port; the harness between the Jetson and the drive board is the suspect, and it is checked with the car powered off and never replugged under power. The same event on another step points at a lead that moved with the car. A stream that drops and stays down counts against the step it went down in only. `nvme` or `pcie`: the drive's seating. `sensor rate` alone: the scan slowed without a disconnect; repeat the step before replacing a cable. `between steps`: the fault came while no step ran, as when the car was set down or picked up. Events before the first step are not counted, because the watch is still starting then.
+
+**`racecar health shake` or `poke` writes one `teleop` FAIL row and runs no step.** The watch saw no `/imu/fused` frame within 5 s. Start teleop with `racecar service start teleop`; the controller publishes the topic once the watch subscribes.
 
 **JetPack dpkg errors.** Reset the dpkg info directory:
 
