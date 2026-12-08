@@ -30,6 +30,7 @@
         ? `Low battery: ${Math.round(e.minutes_left)} min left. Charge or swap the battery.`
         : 'Low battery: Charge or swap the battery.';
     }
+    banner.classList.toggle('warn', !!(e && e.level === 'warn'));
     banner.querySelector('span').textContent = text;
     banner.hidden = !text;
   }

@@ -208,9 +208,11 @@ code, pre, .nr-mono { font-family: var(--nr-font-mono); }
 .nr-sub { font-family: var(--nr-font-title); font-size: 14px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--nr-ink-2); }
 .nr-note { font-size: 13px; color: var(--nr-ink-2); }
 .nr-note.caution { background: var(--nr-warn); color: var(--nr-ink-on-warn); font-weight: 600; padding: 10px 14px; border-radius: 14px; }
-/* the low-battery banner: the 8080 page draws its own, /ui/battery.js the one on every other page */
+/* the low-battery banner: the 8080 page draws its own, /ui/battery.js the one on every other page;
+   yellow (.warn) at the guard's first level, red at the stronger one */
 .nr-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: var(--nr-red); color: var(--nr-ink-on-red); font-weight: 600;
   padding: 10px 14px; border-radius: 14px; text-shadow: none; }
+.nr-banner.warn { background: var(--nr-warn); color: var(--nr-ink-on-warn); }
 .nr-banner span { flex: 1; min-width: 180px; }
 /* tags and badges: opaque pills, never a tint */
 .nr-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
@@ -342,9 +344,10 @@ pre.nr-code, .nr-code { background: var(--nr-well); color: var(--nr-ink-2); font
 @media (max-width: 700px) {
   :root { --nr-gap: 12px; }
   .nr-header { position: relative; flex-wrap: wrap; height: auto; padding: 8px 12px 10px; gap: 8px; }
-  .nr-header .nr-divider, .nr-live span { display: none; }
-  .nr-header .nr-title { order: 5; flex-basis: 100%; font-size: 16px; }
-  .nr-header .nr-meta { gap: 8px; }
+  .nr-live span { display: none; }
+  /* the title stays beside the logo, with the divider between them; the badges and buttons take their own row under it, right-aligned */
+  .nr-header .nr-title { flex: 1 1 auto; font-size: 16px; }
+  .nr-header .nr-meta { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-end; gap: 8px; row-gap: 8px; }
   .nr-seg button { padding: 0 10px; }
   .nr-panel { padding: 16px; border-radius: 20px; }
   .nr-summary, .nr-gauge { padding: 16px 18px; border-radius: 20px; }
