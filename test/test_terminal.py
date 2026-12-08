@@ -119,6 +119,23 @@ class TestRules:
         raw = term.upstream_request('GET', '/pane/ws', 't1', headers, upgrade=True).decode()
         assert 'Connection: Upgrade' in raw and 'Connection: close' not in raw
 
+    def test_writable_flag_follows_the_installed_ttyd(self):
+        # The car's ttyd 1.6 (jammy) has -R and no -W; ttyd 1.7 has -W.
+        def help_text(text):
+            return lambda *a, **k: SimpleNamespace(stdout='', stderr=text, returncode=0)
+
+        old = '  -R, --readonly          Do not allow clients to write to the TTY\n'
+        new = '  -W, --writable          Allow clients to write to the TTY (readonly by default)\n'
+        assert term.ttyd_writable_flag(help_text(old)) == []
+        assert term.ttyd_writable_flag(help_text(new)) == ['-W']
+
+        def missing(*a, **k):
+            raise OSError
+
+        assert term.ttyd_writable_flag(missing) == ['-W']
+        argv = term.ttyd_argv(Path('/s'), Path('/c'), Path('/w'), writable=[])
+        assert '-W' not in argv and argv[5] == '-a'
+
     def test_ttyd_command(self):
         argv = term.ttyd_argv(Path('/run/x/ttyd.sock'), Path('/c/terminal.tmux.conf'), Path('/w'))
         assert argv[:5] == ['ttyd', '-i', '/run/x/ttyd.sock', '-b', '/pane']

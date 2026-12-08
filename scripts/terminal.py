@@ -437,14 +437,30 @@ def layout_path() -> Path:
     return car_profile.profile_dir() / 'terminal' / 'layout.json'
 
 
-def ttyd_argv(sock: Path, tmux_conf: Path, cwd: Path) -> list[str]:
+def ttyd_writable_flag(run: Callable[..., Any] = subprocess.run) -> list[str]:
+    """
+    Return ['-W'] when this ttyd lists the flag, else [].
+
+    ttyd 1.7 is read-only without -W. The car's ttyd 1.6 writes by default and
+    has no -W; it reports an invalid option and goes on, so the flag is left out.
+    """
+    try:
+        r = run(['ttyd', '--help'], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return ['-W']
+    return ['-W'] if '--writable' in f'{r.stdout}{r.stderr}' else []
+
+
+def ttyd_argv(
+    sock: Path, tmux_conf: Path, cwd: Path, writable: list[str] | None = None
+) -> list[str]:
     return [
         'ttyd',
         '-i',
         str(sock),
         '-b',
         PANE_BASE,
-        '-W',
+        *(['-W'] if writable is None else writable),
         '-a',
         # Errors and warnings only; notices log every connection.
         '-d',
@@ -493,7 +509,7 @@ class Ttyd:
 
     def __init__(self, sock: Path, tmux_conf: Path) -> None:
         self.sock = sock
-        self._argv = ttyd_argv(sock, tmux_conf, start_dir())
+        self._argv = ttyd_argv(sock, tmux_conf, start_dir(), ttyd_writable_flag())
         self._proc: subprocess.Popen[bytes] | None = None
         self._stop = threading.Event()
 
