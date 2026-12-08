@@ -23,7 +23,16 @@ class TestMessages:
 
     def test_floor(self):
         assert ba.floor_message().kind == 'floor'
-        assert ba.floor_message().text == 'Low battery: charge now.'
+        assert ba.floor_message().text == 'Low battery: Charge now.'
+
+    def test_the_first_level_is_yellow_and_the_stronger_level_red(self):
+        assert ba.tty_bytes(ba.warn_message(None)).startswith(b'\r\n' + ba.YELLOW.encode())
+        assert ba.tty_bytes(ba.floor_message()).startswith(b'\r\n' + ba.RED.encode())
+        assert ba.tty_bytes(ba.final_message()).startswith(b'\r\n' + ba.RED.encode())
+        warn = ba.tmux_message_argv(None, '/dev/pts/1', ba.warn_message(None))
+        floor = ba.tmux_message_argv(None, '/dev/pts/1', ba.floor_message())
+        assert warn[-1].startswith('#[fg=yellow,bold]')
+        assert floor[-1].startswith('#[fg=red,bold]')
 
     def test_countdown(self):
         start = ba.countdown_message(60, start=True)
@@ -131,7 +140,7 @@ class TestDelivery:
                 client,
                 '-d',
                 str(ba.TMUX_SHOW_MS),
-                '#[fg=red,bold]Low battery: 14 min left. Charge or swap the battery.',
+                '#[fg=yellow,bold]Low battery: 14 min left. Charge or swap the battery.',
             ]
         ]
 
