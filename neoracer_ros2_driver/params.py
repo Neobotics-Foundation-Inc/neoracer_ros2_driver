@@ -21,9 +21,9 @@ def declare_float_param(node: Node, name: str, default: float) -> float:
     Declare a double parameter that tolerates integer YAML values.
 
     A hand-edited ``steering_trim_deg: -5`` arrives from the YAML as an int,
-    and a strictly-typed double parameter kills the node at startup over the
+    and a strictly-typed double parameter stops the node at start over the
     missing ``.0``. Declare dynamically typed and cast instead; fall back to
-    the default (loudly) if the value is not a number at all.
+    the default, with an error line, if the value is not a number at all.
     """
     value = node.declare_parameter(name, default, ParameterDescriptor(dynamic_typing=True)).value
     try:
@@ -55,8 +55,8 @@ def declare_positive_param(node: Node, name: str, default: float) -> float:
     Declare a double parameter that must be a finite number above 0.
 
     A value that is not is logged and replaced by the default, as the
-    odometry parameters are, because this node also carries the drive
-    commands and a bad value must not stop it.
+    odometry parameters are: the controller and the throttle node carry the
+    drive commands, and a bad value must not stop them.
     """
     value = declare_float_param(node, name, default)
     if math.isfinite(value) and value > 0.0:
