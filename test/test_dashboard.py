@@ -1198,3 +1198,97 @@ class TestBatteryPage:
             assert not item['desc'].endswith('.'), item['id']
         html = dashboard._load_dashboard_html()
         assert "replace(/\\.$/, '')" in html
+
+
+# The NeoRacer's usual state: the hotspot on the radio, the router link (the
+# board's USB-Ethernet bridge) with its static and DHCP addresses, the lidar
+# link and the Jetson's RJ45 port with no cable.
+NMCLI_DEVICES = """wlP1p1s0:wifi:connected:neoracer-ap
+nr_eth0:ethernet:connected:racecar-eth0
+usb0:ethernet:connected:lidar
+enP8p1s0:ethernet:unavailable:
+lo:loopback:connected (externally):lo
+p2p-dev-wlP1p1s0:wifi-p2p:disconnected:
+"""
+# The radio joined to a lab network instead of running the hotspot.
+NMCLI_WIFI_CLIENT = """wlP1p1s0:wifi:connected:Duck
+nr_eth0:ethernet:connected:racecar-eth0
+"""
+IP_ADDR = """1: lo    inet 127.0.0.1/8 scope host lo
+3: nr_eth0    inet 192.168.10.100/24 brd 192.168.10.255 scope global noprefixroute nr_eth0
+3: nr_eth0    inet 192.168.10.57/24 brd 192.168.10.255 scope global dynamic noprefixroute nr_eth0
+4: usb0    inet 192.168.8.1/24 brd 192.168.8.255 scope global usb0
+5: wlP1p1s0    inet 10.42.0.1/24 brd 10.42.0.255 scope global noprefixroute wlP1p1s0
+"""
+
+
+def _fake_network(devices=NMCLI_DEVICES):
+    def run(argv, **kwargs):
+        if argv[:2] == ['ip', '-4']:
+            out = IP_ADDR
+        elif argv[-2:] == ['show', 'neoracer-ap']:
+            out = 'ap\nneoracer-1\n'
+        elif argv[-2:] == ['show', 'Duck']:
+            out = 'infrastructure\nDuck\n'
+        else:
+            out = devices
+        return SimpleNamespace(returncode=0, stdout=out)
+
+    return run
+
+
+class TestNetwork:
+    def test_rows(self, dashboard):
+        # The router link shows the first address `ip` lists, the static one.
+        assert dashboard.network_view(_fake_network()) == [
+            {
+                'device': 'wlP1p1s0',
+                'kind': 'Access point',
+                'state': 'connected',
+                'network': 'neoracer-1',
+                'address': '10.42.0.1/24',
+            },
+            {
+                'device': 'nr_eth0',
+                'kind': 'Ethernet',
+                'state': 'connected',
+                'network': 'racecar-eth0',
+                'address': '192.168.10.100/24',
+            },
+            {
+                'device': 'usb0',
+                'kind': 'Ethernet',
+                'state': 'connected',
+                'network': 'lidar',
+                'address': '192.168.8.1/24',
+            },
+            {
+                'device': 'enP8p1s0',
+                'kind': 'Ethernet',
+                'state': 'unavailable',
+                'network': '',
+                'address': '',
+            },
+        ]
+
+    def test_wifi_client_row(self, dashboard):
+        rows = dashboard.network_view(_fake_network(NMCLI_WIFI_CLIENT))
+        assert rows[0] == {
+            'device': 'wlP1p1s0',
+            'kind': 'Wi-Fi',
+            'state': 'connected',
+            'network': 'Duck',
+            'address': '10.42.0.1/24',
+        }
+
+    def test_no_networkmanager(self, dashboard):
+        def run(argv, **kwargs):
+            raise OSError('no nmcli')
+
+        assert dashboard.network_view(run) == []
+
+    def test_clock(self, dashboard):
+        clock = dashboard.clock_view(1000.0)
+        assert clock['epoch'] == 1000.0
+        assert clock['utc_offset'] == time.localtime(1000.0).tm_gmtoff
+        assert clock['zone'] == time.localtime(1000.0).tm_zone
