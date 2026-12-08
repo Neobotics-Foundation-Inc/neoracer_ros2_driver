@@ -344,7 +344,7 @@ TABLE = (
         ),
         subscribers=(
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
-            End('racecar status', 'scripts/diagnose.py:915 (best effort)', BE),
+            End('racecar status', 'scripts/diagnose.py:918 (best effort)', BE),
             End('8080 dashboard', 'scripts/dashboard.py:211 (depth 10)', REL),
             End('racecar health', 'scripts/health.py:342 (depth 10)', REL),
             End('racecar health shake and poke', 'scripts/health_watch.py:250 (depth 10)', REL),

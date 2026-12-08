@@ -562,9 +562,12 @@ def network(diag, monkeypatch, tmp_path):
     for key in NETWORK_ENV:
         monkeypatch.delenv(key, raising=False)
 
-    def run(eth='', nmcli='', target='', iface='nr_eth0'):
+    def run(eth='', nmcli='', target='', iface='nr_eth0', ssid=''):
+        # The fake matches command prefixes in table order, so the hotspot
+        # profile's name comes before the generic nmcli entry.
         table = {
             f'ip -4 -o addr show {iface} ': eth,
+            f'nmcli -g 802-11-wireless.ssid con show {diag.AP_CONNECTION}': ssid,
             'nmcli': nmcli,
             'systemctl get-default': target,
         }
@@ -626,7 +629,13 @@ class TestCheckNetwork:
         rows = network(nmcli='HomeNet:wlP1p1s0\n')
         assert rows['nr_eth0 router'].status == rows['hotspot'].status == diag.WARN
 
-    def test_hotspot_reports_the_configured_ssid(self, network, diag, tmp_path):
+    def test_hotspot_names_the_network_the_radio_broadcasts(self, network, diag):
+        # The profile's name, read from NetworkManager, wins over the setting:
+        # one car broadcast another name than the one in networking.env.
+        up = network(nmcli='neoracer-ap:wlP1p1s0\n', ssid='neoracer-0\n')['hotspot']
+        assert (up.status, up.detail) == (diag.OK, 'neoracer-0 up on wlP1p1s0')
+
+    def test_hotspot_falls_back_to_the_configured_ssid(self, network, diag, tmp_path):
         _networking_env(tmp_path, 'RACECAR_AP_SSID="neoracer-7"\nRACECAR_WIFI_IFACE=wlan0\n')
         detail = network(nmcli='neoracer-ap:wlan0\n')['hotspot'].detail
         assert detail == 'neoracer-7 up on wlan0'
