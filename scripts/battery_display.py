@@ -20,16 +20,14 @@ DOWN.
 
 from __future__ import annotations
 
-# The panel loops a written text with no gap, so a word that holds longer than
-# one pass reads twice (LOWLOW), and a word that holds less is cut short. Each
-# word therefore holds for one pass of the panel, from its letter count: the
-# seconds the panel takes to scroll one letter through, and the letters' worth
-# of blank panel a pass carries while the first letter enters and the last
-# leaves. Upstream holds every word for FRAME_SEC, 1.0 s, on a matrix that
-# shows a word whole. Measured on a car on 2026-12-07: four letters, BATT,
-# took 2 s. Change these two values to retime the words.
+# The panel loops a written text with no gap and scrolls one letter through in
+# LETTER_SEC: BATT took 2 s and CHARGE 3 s on a car (2026-12-07). A word held
+# longer than its pass reads twice (LOWLOW); held less, it is cut short. Each
+# word therefore goes to the panel with one trailing space, the gap the loop
+# lacks, and holds for its letters plus that space. Upstream holds every word
+# for FRAME_SEC, 1.0 s, on a matrix that shows a word whole.
 LETTER_SEC = 0.5
-PANEL_LETTERS = 2.0
+GAP = ' '
 WARN_CYCLE = ('LOW', 'BATT')
 FLOOR_CYCLE = ('CHARGE', 'NOW')
 # The words of each level that shows one; ok shows nothing.
@@ -37,13 +35,16 @@ WORDS = {'warn': WARN_CYCLE, 'floor': FLOOR_CYCLE}
 
 
 def word_hold(word: str, letter_sec: float = LETTER_SEC) -> float:
-    """Return the seconds `word` holds: one pass of the panel for its letters."""
-    return letter_sec * (len(word) + PANEL_LETTERS)
+    """Return the seconds `word` holds: one pass of its letters and the gap after them."""
+    return letter_sec * (len(word) + len(GAP))
 
 
 def dot_word(level: str, elapsed: float, letter_sec: float = LETTER_SEC) -> str | None:
     """
     Return the dot matrix word for `level` at `elapsed` seconds into it, or None.
+
+    The word carries the trailing gap, so the panel's loop shows a space before
+    the next word, or before the same word again.
 
     The cycle starts at the level's first word, so a fresh level shows a whole
     word from its first letter.
@@ -55,6 +56,6 @@ def dot_word(level: str, elapsed: float, letter_sec: float = LETTER_SEC) -> str 
     into = elapsed % sum(holds)
     for word, hold in zip(cycle, holds, strict=True):
         if into < hold:
-            return word
+            return word + GAP
         into -= hold
-    return cycle[-1]
+    return cycle[-1] + GAP
