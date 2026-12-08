@@ -248,6 +248,7 @@ TABLE = (
             _dash('webteleop', 'teleop', 331, 'depth 10', REL),
             End('8080 dashboard', 'scripts/dashboard.py:232 (depth 10)', REL),
             End('battery guard', 'scripts/battery_guard.py:342 (depth 10)', REL),
+            End('racecar health', 'scripts/health.py:246 (depth 10)', REL),
         ),
         evidence=(
             (CONTROLLER, "create_publisher(BatteryState, '/battery/state', 10)"),
@@ -258,6 +259,10 @@ TABLE = (
             (
                 'scripts/battery_guard.py',
                 "create_subscription(BatteryState, '/battery/state', self._on_state, 10)",
+            ),
+            (
+                'scripts/health.py',
+                "create_subscription(BatteryState, '/battery/state', record, 10)",
             ),
         ),
         note=(
@@ -321,6 +326,7 @@ TABLE = (
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
             End('racecar status', 'scripts/diagnose.py:915 (best effort)', BE),
             End('8080 dashboard', 'scripts/dashboard.py:210 (depth 10)', REL),
+            End('racecar health', 'scripts/health.py:300 (depth 10)', REL),
         ),
         evidence=(
             (
@@ -328,6 +334,10 @@ TABLE = (
                 "create_publisher(DiagnosticArray, '/diagnostics', 10)",
             ),
             (CONTROLLER, "create_publisher(DiagnosticArray, '/diagnostics', 10)"),
+            (
+                'scripts/health.py',
+                "create_subscription(DiagnosticArray, '/diagnostics', record, 10)",
+            ),
         ),
         note=(
             'the controller publishes its ESP32 link report once a second (0.9.1 F03); '

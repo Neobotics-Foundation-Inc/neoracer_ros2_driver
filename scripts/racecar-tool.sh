@@ -1075,6 +1075,11 @@ __RC_SELFTEST_HELP__
             esac
             ;;
 
+        health)
+            # Hardware checks over time with a saved report; see scripts/health.py.
+            python3 "${RACECAR_HEALTH_SCRIPT:-$pkg_dir/scripts/health.py}" "$@"
+            ;;
+
         status)
             # Whole-car diagnostic. Read-only: it observes topics and reads
             # sysfs, and never commands the hardware. Exits non-zero when a
@@ -1275,6 +1280,19 @@ Commands:
                                               autonomy, system, services,
                                               network
                           --window SEC        ROS sample window (default 5.0)
+    health [step]       Hardware checks over time; each run saves a report to
+                        health/ under the data root. Exits 1 when a check fails.
+                          all       power, link, then nvme (default)
+                          power     the Jetson's input rail sampled for 30 s,
+                                    over-current throttling, the ARM clock,
+                                    the battery (teleop running)
+                          link      the ESP32 serial link for 30 s: frame
+                                    rate, gaps, parse failures, unknown
+                                    lines, reconnects (teleop running)
+                          nvme      the data drive: a 256 MB write and read,
+                                    free space, temperature, kernel log
+                                    errors
+                        --seconds N sets the power and link time.
     help                Show this message.
 
 Extra args are forwarded:
@@ -1298,7 +1316,7 @@ _racecar_complete() {
     local sub="${COMP_WORDS[1]:-}"
 
     if [[ $COMP_CWORD -eq 1 ]]; then
-        COMPREPLY=( $(compgen -W "build test profile data log calibrate lint source ws cd teleop map launch compile clear udev watchdog service setup update library cleanup selftest status help" -- "$cur") )
+        COMPREPLY=( $(compgen -W "build test profile data log calibrate lint source ws cd teleop map launch compile clear udev watchdog service setup update library cleanup selftest status health help" -- "$cur") )
         return
     fi
 
@@ -1308,6 +1326,9 @@ _racecar_complete() {
             ;;
         status)
             COMPREPLY=( $(compgen -W "--quick --json --strict --section --window --help" -- "$cur") )
+            ;;
+        health)
+            COMPREPLY=( $(compgen -W "all power link nvme --seconds --help" -- "$cur") )
             ;;
         profile)
             if [[ $COMP_CWORD -eq 2 ]]; then
