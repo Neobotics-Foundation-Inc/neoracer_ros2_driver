@@ -13,6 +13,7 @@ ROS 2 driver for the NeoRacer V1, a 1:12-scale autonomous Ackermann-steering rac
 - [Web dashboard](#web-dashboard)
 - [Lab dashboards](#lab-dashboards)
 - [Battery guard](#battery-guard)
+- [Terminal app](#terminal-app)
 - [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library)
 - [GPU stack](#gpu-stack)
 - [Object detection](#object-detection)
@@ -76,7 +77,7 @@ Safety and uptime layers:
 
 - **Mux** forwards fresh `/drive` and publishes zero once it is older than `command_timeout_sec` (0.5 s), so a stopped program stops the car. A lost handset does not zero it; see `config/mux.yaml`.
 - **Watchdog** (`scripts/watchdog.py`) supervises the control and sensor nodes, restarts a dead node, and monitors `/imu/fused` and `/scan` freshness.
-- **Seven systemd units at boot** (`neoracer-{data,teleop,watchdog,dashboard,jupyter,mapview,battery-guard}.service`), wired with `BindsTo=`/`Wants=` so the watchdog follows teleop up and down. `neoracer-autonomy.service` runs SLAM on top of teleop on demand. Setup installs it but does not enable it; see [Autonomy: SLAM](#autonomy-slam).
+- **Seven systemd units at boot** (`neoracer-{data,teleop,watchdog,dashboard,jupyter,mapview,battery-guard}.service`), wired with `BindsTo=`/`Wants=` so the watchdog follows teleop up and down. `neoracer-autonomy.service` runs SLAM on top of teleop on demand. Setup installs it but does not enable it; see [Autonomy: SLAM](#autonomy-slam). `neoracer-terminal.service`, the terminal app on port 8091, is installed the same way and starts from its tile on the 8080 page; see [Terminal app](#terminal-app).
 - **Battery guard** (`scripts/battery_guard.py`) warns on every terminal, on the 8x8 display and on the 8080 page when the pack voltage is low. It warns only; the board stops the motor by itself below 10.8 V. See [Battery guard](#battery-guard).
 - **Launch wrapper** (`scripts/launch_teleop.sh`) creates `~/logs/<timestamp>/`, updates `~/logs/latest`, sweeps FastRTPS SHM orphans, and `exec`s `ros2 launch` so systemd tracks the launch PID.
 
@@ -153,13 +154,13 @@ Run this from a wired session or the console. It reconfigures the WiFi interface
 Eight phases, all under `scripts/`:
 
 1. **`setup_ros2.sh`**: ROS 2 Humble apt repo + message/driver packages
-2. **`setup_dev_tools.sh`**: build tools and Python hardware libraries
-3. **`setup_user_env.sh`**: joins device groups; sources ROS 2, the CUDA toolchain, and the `racecar` shell tool in `.bashrc`
+2. **`setup_dev_tools.sh`**: build tools and Python hardware libraries, and `ttyd` and `python3-pampy` for the terminal app
+3. **`setup_user_env.sh`**: joins device groups; installs the terminal app's PAM service; sources ROS 2, the CUDA toolchain, and the `racecar` shell tool in `.bashrc`
 4. **`setup_udev.sh`**: installs `/etc/udev/rules.d/99-racecar.rules` (stable `/dev/osrbot_*`)
 5. **`setup_workspace.sh`**: clones the LakiBeam1 driver into `src/lakibeam1` at a pinned tag, then `colcon build --symlink-install`
 6. **`setup_ml.sh`**: PyTorch/torchvision for Tegra, Ultralytics, ONNX export tooling; verifies the JetPack TensorRT bindings
 7. **`setup_jupyter.sh`**: JupyterLab, `~/jupyter_ws/`, and the student library at a pinned tag + labs
-8. **`setup_services.sh`**: installs the systemd units and `/etc/sudoers.d/neoracer`; core stack, map viewer and battery guard enabled at first install, `neoracer-autonomy` installed but not enabled, lab dashboards installed from `scripts/dashboards/` by `setup_dashboards.sh` and left disabled
+8. **`setup_services.sh`**: installs the systemd units and `/etc/sudoers.d/neoracer`; core stack, map viewer and battery guard enabled at first install, `neoracer-autonomy` and `neoracer-terminal` installed but not enabled, lab dashboards installed from `scripts/dashboards/` by `setup_dashboards.sh` and left disabled
 
 Networking is not one of the phases: it reconfigures WiFi and would drop an SSH-over-WiFi install. Any phase script runs on its own to redo a step, e.g. `bash scripts/setup_udev.sh` after a hardware swap.
 
@@ -188,6 +189,7 @@ racecar service start       # no name: the core stack
 racecar service stop        # no name: the core stack
 racecar service restart     # every enabled unit; never starts a disabled one
 racecar service start camlabel   # a lab dashboard, for this session
+racecar service stop terminal    # the terminal app, and every terminal in it
 racecar service logs teleop # journalctl -u neoracer-teleop -f
 
 racecar map start <name>    # build a map; the handset's speed switch UP
@@ -337,7 +339,7 @@ Or run `python3 ~/ros2_ws/src/neoracer_ros2_driver/scripts/mapview.py` in a term
 
 With `neoracer-dashboard` running, browse to `http://neoracer.local:8080`:
 
-- **Apps**: JupyterLab and the map viewer, then the seven lab dashboards. A tile opens its app in a new tab and starts its service when it is stopped. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). Clear apps stops every lab dashboard.
+- **Apps**: Terminal, JupyterLab and the map viewer in Core, then the seven lab dashboards. A tile opens its app in a new tab and starts its service when it is stopped; Terminal is started this way, and JupyterLab and the map viewer run from boot. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). Clear apps stops every lab dashboard and leaves Terminal running. See [Terminal app](#terminal-app).
 - **Features**: the camera, detections and autonomy. Turning the camera or detections on or off restarts teleop. Camera Label and Line Follow need the camera, Pure Pursuit and Smart Follow need detections, and the page offers to turn them on.
 - **System status**: the battery, each node's state and topic rate, the junction temperature, throttling, the data root, the ESP32 link, the autonomy service, and the tail of `~/logs/latest/watchdog.log`. The rates of `/imu/fused` and `/odom` come from the controller's link report, so the page holds no subscription on the 200 Hz topics.
 - **Battery**: the badge in the bar reads System OK or Check system, and the [battery guard](#battery-guard)'s level replaces that word: Low battery at the first level, Charge now at the stronger one. A red banner at the top of the page says the same, and so does one on every other page the car serves: the launch page, the map viewer, System Health and the seven lab dashboards, which ask this page for the level through `/api/battery`. The battery card under System status keeps the voltage and the 3S percent, and reads Empty below 10.8 V, where the board has stopped the motor. Upstream's time and power pills sit in the bar hidden: they show the time left and the power drawn, which need a current reading the board does not give.
@@ -394,6 +396,39 @@ A level is set as soon as the median reaches it, from at least 12 readings in th
 - Display: while a level holds, the guard sends its word on `/dotmatrix/alert` (`std_msgs/String`) while the word holds and at once when it changes, and holds each word for one pass of the panel plus a space: the panel scrolls one letter through in 0.5 s (`LETTER_SEC` in `scripts/battery_display.py`, measured on a car), and the word goes to the panel with three trailing spaces, more than a letter's width of blank, so it shows once and whole with a gap before the next. `led_matrix_node` writes the word ahead of a student's `/dotmatrix/text`, and writes the student's text, or the idle text, back about 2 s after the last word (`alert_timeout_sec` in `config/led_matrix.yaml`). The node writes a text only when it differs from the last one written, because the panel restarts its scroll on every write.
 - Settings: `config/battery.yaml`; the car profile's `params/battery.yaml` overrides it, as [Launch](#launch) describes.
 - Bench check without draining the battery: stop the service with `racecar service stop battery-guard`, then from the driver folder run `python3 scripts/battery_guard.py --warn-cell-volts 4.3` for the first level or `python3 scripts/battery_guard.py --floor-cell-volts 4.3` for the stronger one. Each flag raises its level above the pack voltage for that run only, so the level shows after about 25 s, with the level's red line on the terminals. Ctrl+C ends the run; the display returns to its previous text within about 2 s. Then start the service again with `racecar service start battery-guard`.
+
+## Terminal app
+
+Shells on the car in a browser, at `http://neoracer.local:8091`. Open it from the Terminal tile in Core on the 8080 page; the first tap starts `neoracer-terminal.service`, which setup installs without enabling it. `scripts/terminal.py` serves the page and checks the login; one `ttyd` child draws the terminals, and each terminal is a tmux session on the socket `neoracer-terminal`, so it outlives a reload or a dropped link.
+
+**Login.** Use the racecar user's password. Five wrong tries lock the login for a minute. A login lasts until Log out, or 30 minutes without use. Logins work from the car's access point (`10.42.0.1/24`, the hotspot `racecar setup networking` makes) and from the car itself. To log in from another network, set `terminal: {allow_lan: true}` in `~/.config/racecar/car.yaml`, as [Launch](#launch) describes, and restart the app with `racecar service restart terminal`. The password crosses the network unencrypted: on the access point WPA2 protects it, and on a shared LAN anyone on that network can read it, so allow it only on a network you trust.
+
+**Terminals.** Each new terminal opens in `~/jupyter_ws`. Up to 8 fit on the page.
+
+- Each terminal's bar: Split right, Split down, Max, Export, and Close. Double-click a title to rename it. Drag the gap between two terminals to resize them.
+- The header: Presets, Reset (closes all but Terminal 1), A- and A+ (text size), Log out, and the Dark and Light theme buttons.
+- The layout is saved on the car. A reload, or the page on another device, shows the same terminals, still running. They run until the app stops.
+- A terminal open on two devices takes the size of the one that typed last; the other device shows tmux's dots in the space left over. Type in it to fill that screen again. (Upstream fills the space with blanks through a tmux option the car's tmux 3.2a does not have.)
+
+| Shortcut | Action |
+|---|---|
+| Ctrl+Shift+E | Split right |
+| Ctrl+Shift+O | Split down |
+| Ctrl+Shift+X | Maximize or restore |
+| Ctrl+Shift+W | Close (Chrome keeps this key for closing the window; use Close there) |
+
+**Presets.** A preset is a layout with a command for some terminals, typed once when it opens. Built in: One terminal, Teleop logs (`racecar service logs teleop`), Car status (`racecar status` and `htop`), and Four terminals. Save layout as preset keeps your own on the car (`~/.config/racecar/terminal/presets.json`, up to 20). Export presets and Import presets move them between cars as a file.
+
+**Export.** Export in a terminal's bar downloads its text. The car keeps a copy in `terminal/` under the data root (`~/neoracer_data/terminal/`).
+
+**SSH.** Each terminal is a tmux session on its own socket:
+
+```bash
+tmux -L neoracer-terminal ls                   # rcn-<id> per terminal
+tmux -L neoracer-terminal attach -t rcn-main   # Ctrl+B, then D, to detach
+```
+
+`racecar service stop terminal` stops the app and every terminal. `racecar status` has a `neoracer-terminal` row under services, and `racecar service status` lists the unit with its address.
 
 ## Jupyter notebooks and the student library
 
@@ -584,6 +619,8 @@ Remove the key and restart teleop to lift it. Manual driving with the mode switc
 
 The battery guard's settings work the same way: `params/battery.yaml` in the car profile, under `battery_guard:` and `ros__parameters:`, overrides any key of `config/battery.yaml`, and `sudo systemctl restart neoracer-battery-guard.service` applies it. The keys that act on the NeoRacer: `cells` (3; 0 reads the count from the first voltage, which on USB power alone would fix it at 1), `warn_cell_volts` and `floor_cell_volts` (the two levels, per cell), `stale_sec`, `plausible_min_cell_volts` and `plausible_max_cell_volts` (readings outside them never warn). Upstream's curve, load correction, capacity, learner and minutes-left keys need a current reading, which the board does not give, so they set nothing here. `shutdown_enabled` is false, and the guard has no shutdown sequence, so true changes nothing.
 
+The car profile's `car.yaml` holds the car's name and one setting of the [terminal app](#terminal-app): by default its login answers only from the car's access point, and `terminal: {allow_lan: true}` opens it to every network the car is on. `racecar service restart terminal` applies a change, and removing the key and restarting the app closes it again. The login sends the password over plain HTTP, so open it only on a network you trust.
+
 ## Troubleshooting
 
 **`/dev/osrbot_*` symlink missing.** Re-run `racecar udev` and re-plug the device. `racecar status` shows which links are present; check a device's IDs with `lsusb` or `udevadm info -n /dev/ttyACM0`.
@@ -603,6 +640,10 @@ The battery guard's settings work the same way: `params/battery.yaml` in the car
 **`/imu/fused`, `/odom` or `/encoder/speed` is silent for a moment after a program starts.** The controller publishes these three topics only while they have a subscriber, and reads the subscriber counts once a second (`LISTENER_REFRESH_SEC` in `neoracer_ros2_driver/controller.py`), so a new subscriber gets its first message within about 2 s (discovery plus that second) and the full rate from then on. The student library's `rc.physics` reads zeros until then, and the System Health page's IMU and encoder panels fill about 2 s after the page opens. Every other topic is never gated, so `racecar status` counts them over its whole window.
 
 **A yellow or red "Low battery" line on the terminal, LOW and BATT on the display.** The battery guard's first level: the pack's 30 s median voltage is at or under `warn_cell_volts` per cell (`config/battery.yaml`). The line is written when the first level is entered, and the tmux status bar shows it for 15 s; the 8080 page's badge reads Low battery, with a banner on every page the car serves. The display shows the words while the level holds, ahead of a student's text, and gives the text back about 2 s after the level clears; CHARGE and NOW mean the stronger level. Charge or swap the battery. The car keeps running; the board stops the motor by itself once the pack reads below 10.8 V for 3 s. `ros2 topic echo /battery/estimate` shows the level and the voltage. See [Battery guard](#battery-guard).
+
+**The terminal page says "Not allowed from this network."** The browser is not on the car's access point. Join the access point, or set `terminal: {allow_lan: true}` in `~/.config/racecar/car.yaml` and restart the app, as [Terminal app](#terminal-app) describes. "Too many tries." means five wrong passwords; the login opens again after a minute. The login page comes back after a while because a login ends after 30 minutes without use, and every login ends when the app restarts.
+
+**The terminals are gone.** Stopping the app (`racecar service stop terminal`, a reboot) ends every terminal. The layout is kept, so the page opens new shells in the same places. "The terminal is starting." means `ttyd` has not opened its socket yet, or started again; reload after a few seconds, and `racecar service logs terminal` shows why it stopped. `racecar status` reads `unit not installed` for a stopped terminal app as well as for a missing unit; `racecar service status` tells the two apart.
 
 **JetPack dpkg errors.** Reset the dpkg info directory:
 
