@@ -45,11 +45,12 @@ def motor_to_command(
 
     ``speed`` and ``steering_angle`` are clamped to ``[-1, 1]`` and scaled to
     physical units; ``steering_trim_deg`` is a constant per-vehicle offset. A
-    NaN or infinite value reads as 0, each field on its own, so the car stops
-    in place of driving at full speed.
+    NaN or infinite speed or angle reads as 0, each field on its own, so the
+    car stops in place of driving at full speed, and a NaN or infinite trim
+    reads as 0.
     """
     speed_mps = clamp(finite(speed)) * max_speed_mps
-    steer_deg = clamp(finite(steering_angle)) * max_steering_angle_deg + steering_trim_deg
+    steer_deg = clamp(finite(steering_angle)) * max_steering_angle_deg + finite(steering_trim_deg)
     return f'v {speed_mps:.3f} {steer_deg:.2f}\n'
 
 

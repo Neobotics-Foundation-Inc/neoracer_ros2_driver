@@ -212,15 +212,18 @@ class PursuitNode(Node):
     def _actuate(self):
         with _lock:
             cap = max(0.0, min(1.0, float(_params['speed'])))
-        if cap <= 1e-3:
+        stopped = cap <= 1e-3
+        if stopped:
             # A slider at 0 also drops the held throttle, so a slider raised
             # again with no target in view leaves the car still until one is seen.
             self._speed_cmd = 0.0
         out = AckermannDriveStamped()
         # A held command never outruns the slider, so a slider at 0 also stops
-        # a car that has lost its target.
+        # a car that has lost its target. At 0 the steering is 0 too, so the
+        # servo holds still; the page keeps the controller's own command.
         out.drive.speed = min(float(self._speed_cmd), cap)
-        out.drive.steering_angle = float(-self._steer_cmd)  # wire positive = left
+        # Wire positive = left on this car.
+        out.drive.steering_angle = 0.0 if stopped else float(-self._steer_cmd)
         self._pub.publish(out)
 
     def _update_state(self, dets, target, error, area):

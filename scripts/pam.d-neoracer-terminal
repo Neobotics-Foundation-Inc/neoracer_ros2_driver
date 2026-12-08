@@ -1,5 +1,6 @@
 # NeoRacer terminal app login (scripts/terminal.py).
 # Installed to /etc/pam.d/neoracer-terminal by scripts/setup_user_env.sh.
-auth     optional   pam_faildelay.so delay=3000000
+# terminal.py waits 3 s of its own on a wrong password, so pam_faildelay is
+# not used here; PAM's own fail delay, when the system has one, adds to it.
 @include common-auth
 @include common-account

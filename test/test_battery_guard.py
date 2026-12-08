@@ -5,6 +5,7 @@ import math
 
 from conftest import load_script
 from neoracer_ros2_driver.battery import BatteryConfig
+import pytest
 
 bg = load_script('battery_guard')
 
@@ -16,6 +17,12 @@ CELLS = CFG.cells
 OK_V = CFG.warn_volts(CELLS) + 0.4
 WARN_V = CFG.warn_volts(CELLS) - 0.05
 FLOOR_V = CFG.floor_volts(CELLS) - 0.05
+# The clear band on the 3S pack, a median inside the first level's band, one
+# clear of it, and one clear of the stronger level's band but not of the first's.
+BAND_V = bg.CLEAR_BAND_CELL_VOLTS * CELLS
+IN_BAND_V = CFG.warn_volts(CELLS) + BAND_V - 0.05
+CLEAR_V = CFG.warn_volts(CELLS) + BAND_V + 0.05
+FLOOR_CLEAR_V = CFG.floor_volts(CELLS) + BAND_V + 0.02
 NO_AMPS = math.nan
 # The board sends one reading every 2 s.
 PERIOD = 1.0 / bg.STATE_HZ
@@ -95,6 +102,17 @@ class TestLevels:
         assert guard.level == 'ok' and events == []
         assert not guard.last.valid
 
+    def test_implausible_readings_never_count_in_the_median(self):
+        # A minute on USB power alone, about 1 V, then a charged pack is
+        # connected. The median takes the pack's readings only, so no level
+        # is set at any point.
+        guard = bg.Guard(BatteryConfig())
+        t, events = _run(guard, 1.0, 60, 0.0)
+        assert guard.level == 'ok' and events == []
+        _, events = _run(guard, 12.4, 100, t)
+        assert guard.level == 'ok' and events == []
+        assert guard.median_volts(t + 100) == 12.4
+
     def test_a_warning_holds_through_stale_data(self):
         guard = bg.Guard(BatteryConfig())
         t, _ = _run(guard, WARN_V, 100, 0.0)
@@ -126,11 +144,12 @@ class TestFloor:
         assert not hasattr(bg, 'COUNTDOWN_SEC') and not hasattr(bg, 'write_last_shutdown')
 
     def test_floor_falls_back_to_warn_after_the_hold(self):
+        # Above the stronger level's band, under the first level's.
         guard = bg.Guard(BatteryConfig())
         t, _ = _run(guard, FLOOR_V, 100, 0.0)
-        t, events = _run(guard, WARN_V, 60, t)
+        t, events = _run(guard, FLOOR_CLEAR_V, 60, t)
         assert guard.level == 'floor' and events == []
-        _, events = _run(guard, WARN_V, 30, t)
+        _, events = _run(guard, FLOOR_CLEAR_V, 30, t)
         assert guard.level == 'warn' and events == ['warn']
 
     def test_floor_scales_with_cells(self):
@@ -151,6 +170,59 @@ class TestFloor:
         guard = bg.Guard(BatteryConfig(floor_cell_volts=4.3))
         _, events = _run(guard, OK_V, 40, 0.0)
         assert guard.level == 'floor' and events == ['floor']
+
+
+class TestClearBand:
+    """A level clears only above its threshold plus the band, held for HOLD_SEC."""
+
+    def test_the_band_is_0_05_v_per_cell(self):
+        assert bg.CLEAR_BAND_CELL_VOLTS == 0.05
+        assert BAND_V == pytest.approx(0.15)
+
+    def test_a_pack_near_the_level_stays_at_warn(self):
+        # 11.05 V under load and 11.2 V at rest, in turn: inside the band, so
+        # no line and no bell at each turn.
+        guard = bg.Guard(BatteryConfig())
+        t, _ = _run(guard, WARN_V, 100, 0.0)
+        assert guard.level == 'warn'
+        events = []
+        for _ in range(4):
+            t, ev = _run(guard, IN_BAND_V, 30, t)
+            events += ev
+            t, ev = _run(guard, WARN_V, 30, t)
+            events += ev
+        assert guard.level == 'warn' and events == []
+
+    def test_a_median_inside_the_band_never_clears(self):
+        guard = bg.Guard(BatteryConfig())
+        t, _ = _run(guard, WARN_V, 100, 0.0)
+        _, events = _run(guard, IN_BAND_V, 300, t)
+        assert guard.level == 'warn' and events == []
+
+    def test_a_median_above_the_band_clears_after_the_hold(self):
+        guard = bg.Guard(BatteryConfig())
+        t, _ = _run(guard, WARN_V, 100, 0.0)
+        t, events = _run(guard, CLEAR_V, 60, t)
+        assert guard.level == 'warn' and events == []
+        _, events = _run(guard, CLEAR_V, 30, t)
+        assert guard.level == 'ok' and events == ['clear']
+
+    def test_a_dip_into_the_band_restarts_the_hold(self):
+        guard = bg.Guard(BatteryConfig())
+        t, _ = _run(guard, WARN_V, 100, 0.0)
+        t, _ = _run(guard, CLEAR_V, 50, t)
+        t, _ = _run(guard, IN_BAND_V, 40, t)
+        t, events = _run(guard, CLEAR_V, 50, t)
+        assert guard.level == 'warn' and events == []
+        _, events = _run(guard, CLEAR_V, 40, t)
+        assert guard.level == 'ok' and events == ['clear']
+
+    def test_floor_holds_inside_its_band(self):
+        # 11.05 V is under the first level and inside the stronger level's band.
+        guard = bg.Guard(BatteryConfig())
+        t, _ = _run(guard, FLOOR_V, 100, 0.0)
+        _, events = _run(guard, WARN_V, 300, t)
+        assert guard.level == 'floor' and events == []
 
 
 class TestSampleRule:

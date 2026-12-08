@@ -277,7 +277,8 @@ class WallFollowNode(Node):
         serr = target - self._enc
         gains_off = p['speed_kp'] == 0 and p['speed_kd'] == 0
         odom_stale = time.monotonic() - self._enc_stamp > 0.5
-        if p['speed'] <= 1e-3:
+        stopped = p['speed'] <= 1e-3
+        if stopped:
             self._trim = 0.0
             self._speed_cmd = 0.0
         elif gains_off or odom_stale:
@@ -296,7 +297,10 @@ class WallFollowNode(Node):
 
         out = AckermannDriveStamped()
         out.drive.speed = set_max_speed(self._speed_cmd)
-        out.drive.steering_angle = float(-cmd)  # wire positive = left on this car
+        # With the slider at 0 the steering is 0 too, so the servo holds still
+        # until the car is asked to move. The overlay and the log below keep
+        # the controller's own command, so a car on a stand shows its numbers.
+        out.drive.steering_angle = 0.0 if stopped else float(-cmd)  # wire positive = left
         self._pub.publish(out)
 
         t = _now()

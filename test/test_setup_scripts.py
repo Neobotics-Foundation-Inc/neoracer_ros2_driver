@@ -780,7 +780,9 @@ class TestTerminalUnit:
 
     def test_pam_file_installed_by_setup(self):
         pam = read('pam.d-neoracer-terminal')
-        assert '@include common-auth' in pam and 'pam_faildelay.so' in pam
+        assert '@include common-auth' in pam and 'pam_faildelay.so' not in pam
+        # The delay after a wrong password is terminal.py's.
+        assert 'terminal.py' in pam and '3 s' in pam
         setup = read('setup_user_env.sh')
         assert 'PAM_DST="/etc/pam.d/neoracer-terminal"' in setup
         assert 'PAM_SRC="${SCRIPT_DIR}/pam.d-neoracer-terminal"' in setup

@@ -602,7 +602,10 @@ def check_network() -> list[Check]:
     if not ap:
         out.append(Check(g, 'hotspot', SKIP, 'nmcli unavailable'))
     elif hotspot_up:
-        ssid = networking_setting('RACECAR_AP_SSID', 'neoracer-1')
+        # The name the radio broadcasts is the connection profile's; the
+        # setting is the fallback, because the two can differ.
+        ssid = _run(['nmcli', '-g', '802-11-wireless.ssid', 'con', 'show', AP_CONNECTION]).strip()
+        ssid = ssid or networking_setting('RACECAR_AP_SSID', 'neoracer-1')
         out.append(Check(g, 'hotspot', OK, f'{ssid} up on {wifi_iface}'))
     elif eth:
         out.append(Check(g, 'hotspot', OK, 'not in use: the router link is up'))

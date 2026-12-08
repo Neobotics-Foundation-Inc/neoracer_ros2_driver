@@ -13,7 +13,7 @@ one student library serves both cars; see [Topic contract](#topic-contract).
 
 | Module (path) | Responsibility | Depends on |
 | --- | --- | --- |
-| `controller` (neoracer_ros2_driver/controller.py) | ESP32 serial bridge; maps `/motor` to the `v` command, publishes `/imu/fused`, `/odom`, `/odom/integrated` and its TF `odom -> base_link`, `/joy`, `/mag`, `/battery/state`, the scalar `rc.physics` topics, and its link report on `/diagnostics` once a second from the reader thread; `/imu/fused`, `/odom` and `/encoder/speed` go out only while each has a subscriber, read once a second ([Node CPU](#node-cpu)); on a read error it closes the port, waits `reconnect_period_sec` (a value that is not a finite number above 0 is replaced by 1.0) and opens it again. A NaN or infinite `/motor` value reads as 0, each field on its own | controller_lib, controller_link, odometry, pyserial |
+| `controller` (neoracer_ros2_driver/controller.py) | ESP32 serial bridge; maps `/motor` to the `v` command, publishes `/imu/fused`, `/odom`, `/odom/integrated` and its TF `odom -> base_link`, `/joy`, `/mag`, `/battery/state`, the scalar `rc.physics` topics, and its link report on `/diagnostics` once a second from the reader thread; `/imu/fused`, `/odom` and `/encoder/speed` go out only while each has a subscriber, read once a second ([Node CPU](#node-cpu)); on a read error it closes the port, waits `reconnect_period_sec` (a value that is not a finite number above 0 is replaced by 1.0) and opens it again; the board stops the motor 0.5 s after the last `v` line it received, so a read error while driving reads as a stop, and the reopen as a restart under the live `/motor` stream. A NaN or infinite `/motor` value reads as 0, each field on its own | controller_lib, controller_link, odometry, pyserial |
 | `controller_lib` (neoracer_ros2_driver/controller_lib.py) | pure parsing + FlySky-to-Joy mapping (unit-tested) | - |
 | `controller_link` (neoracer_ros2_driver/controller_link.py) | the ESP32 link statistics: lines accepted, parse failures, unknown lines, reconnects, the state frame rate and the longest host-clock gap, as a `DiagnosticStatus` in dictionary form (`controller: esp32 link`; no ROS, unit-tested). The rate sits under the RealSense driver's rate key, so `sysinfo.DIAGNOSTIC_RATE_NAMES` gives `racecar status` and the 8080 page the rate of `/imu/fused`, `/odom` and `/encoder/speed` without a subscription | - |
 | `gamepad_node` (neoracer_ros2_driver/gamepad_node.py) | `/joy` to `/gamepad_drive` | ackermann_msgs |
@@ -202,14 +202,17 @@ until the estimate carries minutes and power, which needs a current reading.
 
 Levels: `warn` when the 30 s median voltage is at or under `warn_cell_volts`
 times the cell count, `floor` at or under `floor_cell_volts` times the cell
-count (`config/battery.yaml`; `cells` is 3). The median needs 12 of the 15
-readings expected at the board's 0.5 Hz. A level rises as soon as the median
-reaches it and falls once the median has stayed above it for 60 s; each
-change is an event in the journal and the CSV, and each level entered
-writes its line, yellow for the first and red for the stronger one. While a level holds, the display shows its words in turn,
+count (`config/battery.yaml`; `cells` is 3). The median takes plausible
+readings only and needs 12 of the 15 expected at the board's 0.5 Hz. A level
+rises as soon as the median reaches it and falls once the median has stayed
+0.05 V per cell (0.15 V on the 3S pack) above it for 60 s, so a pack near a
+level does not cycle in and out of it; each change is an event in the journal
+and the CSV, and each level entered writes its line, yellow for the first and red for the stronger one. While a level holds, the display shows its words in turn,
 ahead of a student's text; `led_matrix_node` writes the text back about 2 s
 after the last word. Readings that are stale (5 s) or outside 3.0 to 4.3 V per cell
-never warn. The cell count is fixed because upstream reads it from the first
+never warn, and the implausible ones never count in the median, so the board's
+reading on USB power alone, about 1 V, never pulls the median down once a pack
+is connected. The cell count is fixed because upstream reads it from the first
 voltage, and on USB power alone the board reads about 1 V, which would fix
 the count at 1 for the run.
 
@@ -255,8 +258,13 @@ does for every other unit). Standard library only, plus `pam` from
   tmux is 3.2a.
 - Login: the password of the account running the unit, through PAM service
   `neoracer-terminal` (`scripts/pam.d-neoracer-terminal`, installed to
-  `/etc/pam.d/` by `setup_user_env.sh`, 3 s fail delay). Five failures lock
-  the login for 60 s. Sessions are in memory and end after 30 minutes without
+  `/etc/pam.d/` by `setup_user_env.sh`). `terminal.py` answers a wrong
+  password after at least 3 s, in the request's own thread; PAM adds its own
+  fail delay when the system has one. Five wrong passwords in a row from one
+  address lock that address for 60 s, and twenty from any addresses within 60
+  s lock the login for every address for 60 s. An attempt is counted before
+  the password check, so attempts in flight at once from one address are held
+  to five checks. Sessions are in memory and end after 30 minutes without
   requests or traffic. Logins come from the access point subnet (10.42.0.0/24,
   the hotspot of `scripts/setup_networking.sh`), the router link's subnet
   (192.168.10.0/24) and the car only, unless the profile's `car.yaml` sets

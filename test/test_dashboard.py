@@ -1332,6 +1332,41 @@ class TestNetwork:
 
         assert dashboard.network_view(run) == []
 
+    @pytest.fixture
+    def server(self, dashboard, monkeypatch):
+        monkeypatch.setattr(
+            dashboard,
+            '_sampler',
+            SimpleNamespace(battery=lambda: (11.05, 1.0), estimate=lambda: (GUARD_VALUES, 0.5)),
+        )
+        monkeypatch.setattr(dashboard, '_refresh_apps', lambda: None)
+        srv = ThreadingHTTPServer(('127.0.0.1', 0), dashboard.DashboardHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def request(path):
+            conn = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=5)
+            conn.request('GET', path)
+            resp = conn.getresponse()
+            return resp.status, json.loads(resp.read())
+
+        yield request
+        srv.shutdown()
+        srv.server_close()
+
+    def test_the_first_status_after_idle_carries_the_rows(self, dashboard, server, monkeypatch):
+        # The monitor loop reads the rows on its first pass after a page wakes
+        # it; the request that woke it must not answer without them.
+        rows = dashboard.network_view(_fake_network())
+        monkeypatch.setattr(dashboard, 'network_view', lambda run=None: rows)
+        monkeypatch.setattr(dashboard, '_last_view', 0.0)  # idle
+        monkeypatch.setitem(dashboard._latest_status, 'network', [])
+        status, body = server('/api/status')
+        assert status == 200 and body['network'] == rows
+        assert not dashboard.note_view()  # the request counted as a view
+
+    def test_the_rows_are_seeded_empty(self, dashboard):
+        assert 'network' in dashboard._latest_status
+
     def test_clock(self, dashboard):
         clock = dashboard.clock_view(1000.0)
         assert clock['epoch'] == 1000.0

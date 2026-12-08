@@ -44,22 +44,95 @@ class TestSessions:
         assert not s.touch(token, 1.0)
 
 
-class TestLoginGuard:
-    def test_locks_after_five_failures(self):
-        g = term.LoginGuard()
-        for _ in range(4):
-            g.record(False, 0.0)
-        assert not g.locked(0.0)
-        g.record(False, 0.0)
-        assert g.locked(1.0) and not g.locked(61.0)
+IP, OTHER = '10.42.0.5', '10.42.0.6'
 
-    def test_success_resets(self):
+
+def _fail(guard, ip, now, times=1):
+    for _ in range(times):
+        assert guard.begin(ip, now)
+        guard.settle(ip, False, now)
+
+
+class TestLoginGuard:
+    def test_locks_an_address_after_five_failures(self):
         g = term.LoginGuard()
-        for _ in range(4):
-            g.record(False, 0.0)
-        g.record(True, 0.0)
-        g.record(False, 0.0)
-        assert not g.locked(0.0)
+        _fail(g, IP, 0.0, 4)
+        assert not g.locked(IP, 0.0)
+        _fail(g, IP, 0.0)
+        assert g.locked(IP, 1.0) and not g.begin(IP, 1.0)
+        assert not g.locked(IP, 61.0) and g.begin(IP, 61.0)
+
+    def test_another_address_still_logs_in(self):
+        g = term.LoginGuard()
+        _fail(g, IP, 0.0, 5)
+        assert not g.begin(IP, 1.0)
+        assert not g.locked(OTHER, 1.0) and g.begin(OTHER, 1.0)
+        g.settle(OTHER, True, 1.0)
+
+    def test_success_clears_the_count(self):
+        g = term.LoginGuard()
+        _fail(g, IP, 0.0, 4)
+        assert g.begin(IP, 0.0)
+        g.settle(IP, True, 0.0)
+        _fail(g, IP, 0.0)
+        assert not g.locked(IP, 0.0)
+
+    def test_an_attempt_counts_before_it_settles(self):
+        # Ten wrong passwords at once from one address: five reach PAM.
+        g = term.LoginGuard()
+        assert [g.begin(IP, 0.0) for _ in range(10)] == [True] * 5 + [False] * 5
+        assert not g.locked(IP, 0.0) and g.begin(OTHER, 0.0)
+        for _ in range(5):
+            g.settle(IP, False, 0.1)
+        assert g.locked(IP, 1.0) and not g.locked(OTHER, 1.0)
+
+    def test_twenty_failures_from_any_addresses_lock_everyone(self):
+        g = term.LoginGuard()
+        for i in range(19):
+            _fail(g, f'10.42.0.{i + 10}', float(i))
+        assert g.begin('10.42.0.100', 19.0)
+        g.settle('10.42.0.100', False, 19.0)
+        assert g.locked('10.42.0.200', 19.5) and not g.begin('10.42.0.200', 19.5)
+        assert not g.locked('10.42.0.200', 80.0) and g.begin('10.42.0.200', 80.0)
+
+    def test_old_failures_leave_the_global_window(self):
+        g = term.LoginGuard()
+        for i in range(19):
+            _fail(g, f'10.42.0.{i + 10}', float(i))
+        _fail(g, '10.42.0.100', 70.0)
+        assert g.begin('10.42.0.200', 70.0)
+
+    def test_a_success_leaves_the_global_window(self):
+        # Correct logins never count toward the backstop, so a class logging
+        # in within a minute locks nobody out.
+        g = term.LoginGuard()
+        for i in range(19):
+            _fail(g, f'10.42.0.{i + 10}', 0.0)
+        for _ in range(5):
+            assert g.begin(OTHER, 1.0)
+            g.settle(OTHER, True, 1.0)
+        assert g.begin('10.42.0.200', 2.0)
+
+    def test_an_entry_goes_once_its_lock_has_ended(self):
+        g = term.LoginGuard()
+        _fail(g, IP, 0.0, 5)
+        assert g.begin(OTHER, 1.0)
+        g.settle(OTHER, True, 1.0)
+        assert len(g) == 2  # the locked address and the success, until the next attempt
+        assert g.begin('10.42.0.7', 59.0)
+        assert OTHER not in g._clients and IP in g._clients  # the lock still holds
+        assert g.begin('10.42.0.8', 61.0)
+        assert IP not in g._clients  # its lock has ended with no failure counted
+
+    def test_the_oldest_address_goes_when_the_table_is_full(self):
+        g = term.LoginGuard(addresses=2)
+        for ip in ('10.42.0.10', '10.42.0.11', '10.42.0.12'):
+            assert g.begin(ip, 0.0)  # three attempts in flight
+        assert len(g) == 2 and '10.42.0.10' not in g._clients
+
+    def test_constants(self):
+        assert term.LOCK_FAILURES == 5 and term.LOCK_SEC == 60.0
+        assert term.GLOBAL_LOCK_FAILURES == 20 and term.FAIL_DELAY_SEC == 3.0
 
 
 class TestRules:
@@ -262,6 +335,7 @@ def client(tmp_path):
         start=lambda tree: started.append(tree),
         capture=lambda pane: None if pane == 'gone' else f'scrollback of {pane}\n',
         exports=lambda: tmp_path,
+        fail_delay=0,
     )
     srv = ThreadingHTTPServer(('127.0.0.1', 0), term.make_handler(ctx))
     srv.daemon_threads = True
@@ -283,6 +357,7 @@ def client(tmp_path):
         return resp
 
     request.login = login
+    request.ctx = ctx
     request.port = srv.server_address[1]
     request.closed = closed
     request.started = started
@@ -316,6 +391,32 @@ class TestServer:
             client.login('wrong')
         assert client.login('wrong').getheader('Location') == '/?e=locked'
         assert client.login('right').getheader('Location') == '/?e=locked'
+
+    def test_a_refused_login_leaves_the_connection_clean(self, client):
+        # A browser follows the redirect on the same kept-alive connection; an
+        # unread form body there would be read as the next request line.
+        for _ in range(5):
+            client.login('wrong')
+        conn = http.client.HTTPConnection('127.0.0.1', client.port, timeout=5)
+        form = {'Content-Type': 'application/x-www-form-urlencoded'}
+        conn.request('POST', '/login', 'password=wrong', form)
+        resp = conn.getresponse()
+        resp.read()
+        assert resp.getheader('Location') == '/?e=locked'
+        conn.request('GET', '/?e=locked')
+        resp = conn.getresponse()
+        resp.read()
+        conn.close()
+        assert resp.status == 200
+
+    def test_a_wrong_password_is_answered_after_the_delay(self, client, monkeypatch):
+        slept = []
+        monkeypatch.setattr(term.time, 'sleep', slept.append)
+        client.ctx.fail_delay = 2.5
+        assert client.login('wrong').getheader('Location') == '/?e=password'
+        assert slept == [2.5]
+        client.login('right')
+        assert slept == [2.5]
 
     def test_app_page_with_a_session(self, client):
         cookie = client.login().getheader('Set-Cookie').split(';')[0]

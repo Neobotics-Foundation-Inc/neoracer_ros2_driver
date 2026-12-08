@@ -23,7 +23,8 @@ for grp in dialout video; do
 done
 
 # PAM service for the terminal app's login (scripts/terminal.py): the racecar
-# password through common-auth, with a 3 s delay after a failure.
+# password through common-auth. terminal.py itself adds the 3 s delay after a
+# failure.
 PAM_SRC="${SCRIPT_DIR}/pam.d-neoracer-terminal"
 PAM_DST="/etc/pam.d/neoracer-terminal"
 if sudo cmp -s "$PAM_SRC" "$PAM_DST" 2>/dev/null; then

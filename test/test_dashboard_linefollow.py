@@ -331,7 +331,11 @@ def test_stop_stops_a_car_that_has_lost_the_line(node):
     feed(node, frame())  # the line is lost; the last command is held
     lf.update_params({'speed': 0})  # the page's Stop
     node._actuate()
-    assert node._pub.msgs[-1].drive.speed == 0.0
+    msg = node._pub.msgs[-1]
+    # The steering is 0 too, so the servo holds still; the page keeps the
+    # controller's own command.
+    assert msg.drive.speed == 0.0 and msg.drive.steering_angle == 0.0
+    assert node._steer_cmd != 0.0 and lf._state['steer'] == round(node._steer_cmd, 3)
 
 
 def test_a_slider_raised_after_stop_keeps_zero_while_the_line_is_lost(node):
@@ -342,7 +346,9 @@ def test_a_slider_raised_after_stop_keeps_zero_while_the_line_is_lost(node):
     node._actuate()
     lf.update_params({'speed': 0.4})  # the slider raised with the line still lost
     node._actuate()
-    assert node._pub.msgs[-1].drive.speed == 0.0
+    msg = node._pub.msgs[-1]
+    assert msg.drive.speed == 0.0
+    assert msg.drive.steering_angle == pytest.approx(-node._steer_cmd)  # steering is back
 
 
 def test_a_lowered_slider_caps_a_held_command(node):

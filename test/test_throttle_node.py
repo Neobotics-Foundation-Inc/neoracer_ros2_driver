@@ -7,6 +7,7 @@ from unittest import mock
 
 from ackermann_msgs.msg import AckermannDriveStamped
 from diagnostic_msgs.msg import DiagnosticStatus, KeyValue
+from neoracer_ros2_driver.params import declare_positive_param
 from neoracer_ros2_driver.throttle_node import (
     cap_speed,
     scale_speed,
@@ -253,48 +254,62 @@ class TestThrottleNodeCallbacks:
         ]
 
 
+class _ParamNode:
+    """declare_parameter() and get_logger() for the parameter guard, under test control."""
+
+    def __init__(self, value):
+        self.value = value
+        self.logger = mock.Mock()
+
+    def declare_parameter(self, name, default, descriptor=None):
+        return SimpleNamespace(value=self.value)
+
+    def get_logger(self):
+        return self.logger
+
+
 class TestCapGuard:
     """A cap that is not a finite number above 0 is replaced by its default, with an error."""
 
-    @staticmethod
-    def _node(**values):
-        node = ThrottleNode.__new__(ThrottleNode)
-        node.get_parameter = lambda name: SimpleNamespace(value=values[name])
-        node.logger = mock.Mock()
-        node.get_logger = lambda: node.logger
-        return node
-
     @pytest.mark.parametrize('bad', [-0.083, 0.0, NAN, INF])
     def test_a_bad_speed_cap_uses_the_default(self, bad):
-        node = self._node(mapping_speed_cap=bad)
-        assert node._positive_param('mapping_speed_cap', 0.083) == 0.083
+        node = _ParamNode(bad)
+        assert declare_positive_param(node, 'mapping_speed_cap', 0.083) == 0.083
         node.logger.error.assert_called_once()
         assert 'mapping_speed_cap' in node.logger.error.call_args[0][0]
 
     def test_a_negative_steering_cap_uses_the_default(self):
-        node = self._node(mapping_steering_cap=-0.3)
-        assert node._positive_param('mapping_steering_cap', 1.0) == 1.0
+        node = _ParamNode(-0.3)
+        assert declare_positive_param(node, 'mapping_steering_cap', 1.0) == 1.0
         node.logger.error.assert_called_once()
 
     def test_a_good_cap_is_kept_without_an_error(self):
-        node = self._node(mapping_speed_cap=0.05)
-        assert node._positive_param('mapping_speed_cap', 0.083) == 0.05
+        node = _ParamNode(0.05)
+        assert declare_positive_param(node, 'mapping_speed_cap', 0.083) == 0.05
+        node.logger.error.assert_not_called()
+
+    def test_an_integer_cap_is_read_as_a_number(self):
+        # A YAML `speed_cap: 1` arrives as an int; a strictly typed double
+        # parameter would stop the node at start, before the guard ran.
+        node = _ParamNode(1)
+        value = declare_positive_param(node, 'speed_cap', 1.0)
+        assert value == 1.0 and isinstance(value, float)
         node.logger.error.assert_not_called()
 
     @pytest.mark.parametrize('bad', [-0.167, 0.0, NAN, INF])
     def test_a_bad_speed_cap_is_off(self, bad):
         # 0 would hold the car still, a negative cap would turn a stop into
         # the cap, and a NaN cap would turn every command into NaN.
-        node = self._node(speed_cap=bad)
-        assert node._positive_param('speed_cap', 1.0) == 1.0
+        node = _ParamNode(bad)
+        assert declare_positive_param(node, 'speed_cap', 1.0) == 1.0
         assert 'speed_cap must be a finite number above 0' in node.logger.error.call_args[0][0]
 
     @pytest.mark.parametrize(
         'name,fallback', [('max_speed_forward', 0.17), ('max_steering', 0.625)]
     )
     def test_a_bad_scale_uses_the_fallback(self, name, fallback):
-        node = self._node(**{name: NAN})
-        assert node._positive_param(name, fallback) == fallback
+        node = _ParamNode(NAN)
+        assert declare_positive_param(node, name, fallback) == fallback
         assert f'{name} must be a finite number above 0' in node.logger.error.call_args[0][0]
 
     def test_every_cap_and_scale_is_read_through_the_guard(self):
@@ -308,4 +323,4 @@ class TestCapGuard:
             'speed_cap',
         )
         for name in names:
-            assert f"self._positive_param('{name}'" in source
+            assert f"declare_positive_param(self, '{name}'" in source

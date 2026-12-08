@@ -64,6 +64,7 @@ import time
 from . import controller_lib
 from . import controller_link
 from .odometry import OdomIntegrator, OdomState, yaw_quaternion
+from .params import declare_finite_param, declare_float_param, declare_positive_param
 from .spin import spin
 
 _INT_ARRAY = ParameterDescriptor(type=ParameterType.PARAMETER_INTEGER_ARRAY)
@@ -80,42 +81,6 @@ ODOM_BIAS_LOG_STEP = math.radians(0.05)
 # 5 s window, where a gated start would read short, and takes the three gated
 # topics' rate from the link report.
 LISTENER_REFRESH_SEC = 1.0
-
-
-def declare_float_param(node: Node, name: str, default: float) -> float:
-    """
-    Declare a double parameter that tolerates integer YAML values.
-
-    A hand-edited ``steering_trim_deg: -5`` arrives from the YAML as an int,
-    and a strictly-typed double parameter kills the node at startup over the
-    missing ``.0``. Declare dynamically typed and cast instead; fall back to
-    the default (loudly) if the value is not a number at all.
-    """
-    value = node.declare_parameter(name, default, ParameterDescriptor(dynamic_typing=True)).value
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        node.get_logger().error(
-            f"parameter '{name}' must be a number, got {value!r}; " f"using the default {default}"
-        )
-        return float(default)
-
-
-def declare_positive_param(node: Node, name: str, default: float) -> float:
-    """
-    Declare a double parameter that must be a finite number above 0.
-
-    A value that is not is logged and replaced by the default, as the
-    odometry parameters are, because this node also carries the drive
-    commands and a bad value must not stop it.
-    """
-    value = declare_float_param(node, name, default)
-    if math.isfinite(value) and value > 0.0:
-        return value
-    node.get_logger().error(
-        f'{name} must be a finite number above 0, got {value:g}; using {default:g}'
-    )
-    return float(default)
 
 
 def build_battery_state(volts: float, v_min: float, v_max: float) -> BatteryState:
@@ -191,7 +156,9 @@ class ControllerNode(Node):
         # Drive command mapping (normalized /motor -> firmware m/s + degrees).
         self.max_speed_mps = declare_positive_param(self, 'max_speed_mps', 6.0)
         self.max_steering_angle_deg = declare_positive_param(self, 'max_steering_angle_deg', 30.0)
-        self.steering_trim_deg = declare_float_param(self, 'steering_trim_deg', 0.0)
+        # The trim is added to every steering command, so it must be a finite
+        # number; the car's trim lives in the firmware and this stays 0.
+        self.steering_trim_deg = declare_finite_param(self, 'steering_trim_deg', 0.0)
 
         # Frames.
         self.imu_frame = self.declare_parameter('imu_frame', 'imu_link').value
@@ -449,6 +416,10 @@ class ControllerNode(Node):
         as often (_refresh_listeners). On a read error it closes the port, counts a
         reconnect, waits reconnect_period_sec and opens the port again, so a
         board that is unplugged and plugged back comes back without a restart.
+        The board stops the motor 0.5 s after the last `v` line it received,
+        so a read error while driving reads as a stop, and the reopen as a
+        restart under the live /motor stream: the first /motor message after
+        the port is open drives the car again.
         """
         while rclpy.ok():
             self._report_link()
