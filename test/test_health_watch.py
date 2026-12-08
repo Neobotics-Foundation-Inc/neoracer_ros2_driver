@@ -249,6 +249,38 @@ class TestMotionReport:
         assert extra['input_samples'] == [(1.0, 5.07, 6.7), (12.0, 5.062, 6.9), (35.0, 5.066, 6.8)]
 
 
+class TestInputLoop:
+    def test_ends_without_a_power_monitor(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(watch.sysinfo, 'read_power_rails', dict)
+        w = watch.Watch(tmp_path)
+        w._input_loop()
+        assert w.inputs == [] and w.events == []
+
+    def test_skips_one_failed_read(self, monkeypatch, tmp_path):
+        rails = [
+            {'VDD_IN': {'mv': 5070, 'ma': 1320, 'mw': 6692}},
+            {},
+            {'VDD_IN': {'mv': 4700, 'ma': 1360, 'mw': 6392}},
+        ]
+        read = lambda: rails.pop(0) if rails else {}  # noqa: E731  a stand-in reader
+        monkeypatch.setattr(watch.sysinfo, 'read_power_rails', read)
+        times = iter([1.0, 2.0])
+        w = watch.Watch(tmp_path, clock=lambda: next(times))
+        waits = []
+
+        def wait(seconds):
+            waits.append(seconds)
+            if not rails:
+                w._stop.set()
+            return w._stop.is_set()
+
+        monkeypatch.setattr(w._stop, 'wait', wait)
+        w._input_loop()
+        assert w.inputs == [(1.0, 5.07, 6.692), (2.0, 4.7, 6.392)]
+        assert [(e.kind, e.detail) for e in w.events] == [('input rail', '4.700 V')]
+        assert waits == [watch.sysinfo.INPUT_SAMPLE_SEC] * 3
+
+
 class TestLinkEvents:
     def test_new_counts_become_events(self):
         before = {'parse_failures': 1, 'reconnects': 0, 'unknown_lines': 2}

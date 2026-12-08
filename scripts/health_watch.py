@@ -154,7 +154,13 @@ class Watch:
         while not self._stop.is_set():
             rail = sysinfo.read_power_rails().get(sysinfo.INPUT_RAIL)
             if rail is None:
-                return
+                # No power monitor: the thread ends, as upstream's does when
+                # vcgencmd is gone. One empty read with samples behind it is
+                # a hwmon hiccup: skip it and read again.
+                if not self.inputs:
+                    return
+                self._stop.wait(sysinfo.INPUT_SAMPLE_SEC)
+                continue
             t = self.clock()
             volts = rail['mv'] / 1000.0
             self.inputs.append((t, volts, rail['mw'] / 1000.0))

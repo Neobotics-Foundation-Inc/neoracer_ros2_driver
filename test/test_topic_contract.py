@@ -124,7 +124,7 @@ SCAN_READERS = (
     _overview(61),
     End(
         'racecar health shake and poke',
-        'scripts/health_watch.py:238 (qos_profile_sensor_data)',
+        'scripts/health_watch.py:244 (qos_profile_sensor_data)',
         BE,
     ),
     End('autonomy_node', f'{AUTONOMY_NODE}:188 (raw)', BE),
@@ -223,7 +223,7 @@ TABLE = (
             _dash('webteleop', 'teleop', 327, 'qos_profile_sensor_data, raw'),
             End(
                 'racecar health shake and poke',
-                'scripts/health_watch.py:237 (qos_profile_sensor_data)',
+                'scripts/health_watch.py:243 (qos_profile_sensor_data)',
                 BE,
             ),
         ),
@@ -347,7 +347,7 @@ TABLE = (
             End('racecar status', 'scripts/diagnose.py:915 (best effort)', BE),
             End('8080 dashboard', 'scripts/dashboard.py:211 (depth 10)', REL),
             End('racecar health', 'scripts/health.py:333 (depth 10)', REL),
-            End('racecar health shake and poke', 'scripts/health_watch.py:244 (depth 10)', REL),
+            End('racecar health shake and poke', 'scripts/health_watch.py:250 (depth 10)', REL),
         ),
         evidence=(
             (
