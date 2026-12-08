@@ -14,6 +14,7 @@ ROS 2 driver for the NeoRacer V1, a 1:12-scale autonomous Ackermann-steering rac
 - [Lab dashboards](#lab-dashboards)
 - [Battery guard](#battery-guard)
 - [Terminal app](#terminal-app)
+- [Hardware health](#hardware-health)
 - [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library)
 - [GPU stack](#gpu-stack)
 - [Object detection](#object-detection)
@@ -215,6 +216,7 @@ racecar selftest --led[=TEXT]   # send test text to the 8x8 display
 racecar clear --led             # blank the display until something writes to it
 racecar udev                    # re-install the udev rules
 racecar status                  # whole-car diagnostic (--quick, --json, --strict)
+racecar health                  # power, the ESP32 link and the data drive over time, with a saved report
 racecar cleanup [--force]       # list / kill stale processes + SHM orphans
 racecar help                    # full usage
 ```
@@ -341,7 +343,7 @@ With `neoracer-dashboard` running, browse to `http://neoracer.local:8080`:
 
 - **Apps**: Terminal, JupyterLab and the map viewer in Core, then the seven lab dashboards. A tile opens its app in a new tab and starts its service when it is stopped; Terminal is started this way, and JupyterLab and the map viewer run from boot. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). Clear apps stops every lab dashboard and leaves Terminal running. See [Terminal app](#terminal-app).
 - **Features**: the camera, detections and autonomy. Turning the camera or detections on or off restarts teleop. Camera Label and Line Follow need the camera, Pure Pursuit and Smart Follow need detections, and the page offers to turn them on.
-- **System status**: the battery, each node's state and topic rate, the junction temperature, throttling, the data root, the ESP32 link, the autonomy service, and the tail of `~/logs/latest/watchdog.log`. The rates of `/imu/fused` and `/odom` come from the controller's link report, so the page holds no subscription on the 200 Hz topics.
+- **System status**: the battery, each node's state and topic rate, the junction temperature, throttling, the data root (with the drive's temperature on a kernel that exposes it), the ESP32 link, the autonomy service, and the tail of `~/logs/latest/watchdog.log`. These health chips refresh every 15 s. The rates of `/imu/fused` and `/odom` come from the controller's link report, so the page holds no subscription on the 200 Hz topics.
 - **Battery**: the badge in the bar reads System OK or Check system, and the [battery guard](#battery-guard)'s level replaces that word: Low battery at the first level, Charge now at the stronger one. A banner at the top of the page says the same, yellow at the first level and red at the stronger one, and so does one on every other page the car serves: the launch page, the map viewer, System Health and the seven lab dashboards, which ask this page for the level through `/api/battery`. The battery card under System status keeps the voltage and the 3S percent, and reads Empty below 10.8 V, where the board has stopped the motor. Upstream's time and power pills sit in the bar hidden: they show the time left and the power drawn, which need a current reading the board does not give.
 - **Clock and network**: the bar shows the car's own time and time zone on a window at least 1200 px wide. The network pill names the network the car is on: the name of a Wi-Fi network the car has joined, Ethernet when a wired link is up, Access point when only the hotspot is, or No network. It is green while a link other than the hotspot is up. A click on it lists every Ethernet and Wi-Fi interface with its state and address: the Wi-Fi interface (`wlP1p1s0`, with the hotspot's name), the router link (`nr_eth0`, the board's USB-Ethernet bridge), the lidar link (`usb0`) and the Jetson's RJ45 port, which reads No cable with nothing plugged in. The page reads NetworkManager and `ip` for the pill every 15 s while it is open. On a phone the bar puts the title beside the logo and the badges and buttons on a row under it, on every page the car serves.
 - **System Health** (`/health`): the camera, lidar, IMU and encoder panels, the Jetson's load, temperatures and power, and the battery history.
@@ -429,6 +431,29 @@ tmux -L neoracer-terminal attach -t rcn-main   # Ctrl+B, then D, to detach
 ```
 
 `racecar service stop terminal` stops the app and every terminal. `racecar status` has a `neoracer-terminal` row under services, and `racecar service status` lists the unit with its address.
+
+## Hardware health
+
+`racecar health` (`scripts/health.py`) checks the Jetson's power, the ESP32 link and the data drive over time and saves a report. `racecar status` takes one reading of each; `racecar health` samples and tests.
+
+```sh
+racecar health          # power, link, then nvme
+racecar health power    # the Jetson's input rail for 30 s, throttling, the battery
+racecar health link     # the ESP32 serial link for 30 s
+racecar health nvme     # the data drive: a 256 MB write and read, free space, kernel log
+```
+
+| Step | Checks | FAIL when |
+|---|---|---|
+| `power` | the Jetson module's input rail (`VDD_IN` on the board's INA3221 power monitor) 20 times a second for 30 s: the lowest and mean voltage, the share under 4.75 V, the mean and peak power; the SoC's over-current counters before and after; the ARM clock; the battery voltage from `/battery/state` against the [battery guard](#battery-guard)'s two levels | a sample under 4.75 V; an over-current event during the run; the battery under the guard's stronger level (10.95 V) |
+| `link` | the controller's ESP32 link report for 30 s: the frame rate against 200 Hz, the longest gap, and the parse failures, unknown lines and reconnects new during the sample, with the totals since teleop started | no report; a gap over 50 ms; a parse failure or a reconnect during the sample |
+| `nvme` | the drive the Jetson boots from: its model; a 256 MB write and read-back in the data root (`~/neoracer_data/.racecar-health-speed`, removed when the test ends) that bypasses the page cache, with MB/s; free space; the drive's temperature when the kernel exposes it; NVMe, PCIe and USB errors in this boot's kernel log | no drive; a read-back mismatch; a kernel log error |
+
+Under 4.85 V, an over-current event from earlier in the boot, the battery under the guard's first level (11.1 V), a slow drive (under 100 MB/s write or 150 MB/s read), an unknown line on the link, or a frame rate more than 2.5% off 200 Hz warn. The battery row needs teleop running; without it the row is skipped. A pack voltage outside 3.0 to 4.3 V per cell, as on USB power alone, warns and is not judged.
+
+Each run writes `report.md`, `report.json` and `samples.csv` (every input rail sample: time, volts, watts) to `health/<time>/` under the data root. The exit code is 1 when a check fails. `--seconds N` sets the power and link sample time.
+
+The car's kernel exposes no hwmon entry for the NVMe drive, so `racecar status` has no `nvme` row and the 8080 page's Data chip shows no drive temperature. On a kernel that exposes `/sys/class/nvme/nvme0/hwmon*/temp1_input`, the row and the chip show the temperature, warn at 70 C and fail at 80 C. Upstream's SMART rows and its Power chip are not ported: the car has no nvme-cli and the Jetson has no PMIC rail to read.
 
 ## Jupyter notebooks and the student library
 
@@ -644,6 +669,12 @@ The car profile's `car.yaml` holds the car's name and one setting of the [termin
 **The terminal page says "Not allowed from this network."** The browser is not on the car's access point. Join the access point, or set `terminal: {allow_lan: true}` in `~/.config/racecar/car.yaml` and restart the app, as [Terminal app](#terminal-app) describes. "Too many tries." means five wrong passwords; the login opens again after a minute. The login page comes back after a while because a login ends after 30 minutes without use, and every login ends when the app restarts.
 
 **The terminals are gone.** Stopping the app (`racecar service stop terminal`, a reboot) ends every terminal. The layout is kept, so the page opens new shells in the same places. "The terminal is starting." means `ttyd` has not opened its socket yet, or started again; reload after a few seconds, and `racecar service logs terminal` shows why it stopped.
+
+**`racecar health power` fails the input row.** The Jetson module's input rail dipped under 4.75 V during the 30 s sample. `samples.csv` in the report folder has every sample, for a plot of when the dips happened. Check the battery, the drive board's supply to the Jetson and the harness between them.
+
+**`racecar health power` skips the battery row, or it reads "not a 3S pack voltage".** The row needs teleop running, since the controller publishes `/battery/state`. On USB power alone the board reads about 1 V, so the row warns and judges nothing; connect the pack.
+
+**`racecar health nvme` fails the kernel log row.** The row names the first NVMe, PCIe or USB error line of this boot; `journalctl -k -b` shows them all. A USB line names the device by its port (`usb 1-2.2`), and `lsusb -t` maps the port to the device. The FAIL holds until the next boot, since the check reads the whole boot's log.
 
 **JetPack dpkg errors.** Reset the dpkg info directory:
 

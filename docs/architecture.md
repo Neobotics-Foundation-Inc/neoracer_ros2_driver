@@ -27,6 +27,7 @@ one student library serves both cars; see [Topic contract](#topic-contract).
 | `racecar map` (scripts/neoracer_map.py, scripts/map_control.py) | the operator front end for mapping and localization: checks the request, writes the mode file `~/.config/racecar/autonomy.conf`, stops and starts `neoracer-autonomy.service` through `sudo -n systemctl`, and waits for `/autonomy/status`. A mapping start reads the speed switch on `/rc/channels` and goes ahead only with it UP; `racecar service start|restart autonomy` runs the same check for a mapping run through the hidden `start-check` action. A start or load stops the lab apps that publish `/drive` | autonomy, maps, rclpy |
 | map viewer (scripts/mapview.py, scripts/mapview.html, neoracer-mapview.service) | the web front end of `racecar map` on port 8088: the live map, the car's pose and trail, the scan, and the autonomy status. Its buttons run `racecar map` as a child process, one at a time. Set pose publishes `/initialpose` and Find me calls `/autonomy/global_localization`; it publishes no `/drive`. It subscribes to `/autonomy/status`, `/autonomy/pose`, `/map` and `/scan` only while a browser polls, and reads the map list and thumbnails from the map folder. Its warnings use the Jetson readers in scripts/sysinfo.py. Setup installs the unit and enables it at boot | map_control, autonomy, maps, sysinfo, webui, rclpy, Pillow |
 | battery guard (scripts/battery_guard.py, scripts/battery_alert.py, neoracer_ros2_driver/battery.py, neoracer-battery-guard.service) | the low-battery warning, from boot and apart from teleop: the 30 s median of `/battery/state` against two per-cell levels sets a level (`ok`, `warn`, `floor`) on `/battery/estimate` (latched, 1 Hz), which the 8080 page reads for its badge and its banner, writes a yellow line (first level) or a red line (stronger level) on the user's terminals and in the tmux status bar, sends the level's word to the 8x8 display on `/dotmatrix/alert` (`battery_display.py`), and appends each reading to a CSV under the data root's `health/battery/`. It warns only; the board stops the motor below 10.8 V ([Battery guard](#battery-guard)) | battery, battery_alert, battery_display, car_profile, data_root, rclpy |
+| `racecar health` (scripts/health.py) | hardware checks over time with a saved report under the data root's `health/<time>/`: the Jetson's input rail from the INA3221 for 30 s with the SoC's over-current counters before and after, the ARM clock and the battery against the guard's two levels; the controller's ESP32 link report for 30 s; the drive's model, a 256 MB write and read-back in the data root with O_DIRECT, free space, the hwmon temperature when the kernel exposes it, and this boot's kernel log for NVMe, PCIe and USB errors. It reuses `diagnose.Check`, its status words and `nvme_check` ([Hardware health](#hardware-health)) | diagnose, sysinfo, battery, car_profile, data_root, controller_link, rclpy |
 | terminal app (scripts/terminal.py, scripts/terminal.html, scripts/terminal_login.html, neoracer-terminal.service) | shells on the car in the browser on port 8091, behind the racecar user's password through PAM (service `neoracer-terminal`). One `ttyd` child on a Unix socket draws every terminal; each terminal is a tmux session `rcn-<id>` on the socket `neoracer-terminal`, so it outlives a reload. The layout and the car's presets live in the profile's `terminal/`, exports under the data root's `terminal/`. Installed, not enabled: the 8080 Terminal tile starts the unit through `sudo -n systemctl` ([Terminal app](#terminal-app)) | webui, car_profile, data_root, ttyd, tmux, python3-pampy |
 | `camera` (neoracer_ros2_driver/camera.py) | USB webcam to `/camera/color` (JPEG-in-Image) | opencv, numpy |
 | `inference_node` (neoracer_ros2_driver/inference_node.py) | YOLO on `/camera/color` frames to `/edgetpu/inference` (Detection2DArray), paused while `/autonomy/status` reports mapping | inference_lib, ultralytics, torch, vision_msgs |
@@ -276,6 +277,44 @@ does for every other unit). Standard library only, plus `pam` from
   shows no line.
 - `racecar status` reads the unit with `systemctl is-active` and counts the
   `rcn-` sessions on the socket; `racecar service status` lists the unit.
+
+## Hardware health
+
+`scripts/health.py` is the sampling counterpart of `racecar status`: it reuses
+`diagnose.Check`, its status words and `nvme_check`, but measures over time
+and keeps a record. `racecar health [power|link|nvme]` runs the steps named,
+or all three, and writes the report under the data root's `health/<time>/`.
+
+```
+racecar health [power|link|nvme]
+  power ── sample_input_rail (INA3221 VDD_IN, 20/s, 30 s) ─┐
+         ├ read_oc_counts before and after                 │
+         ├ read_arm_clock                                  │
+         ├ BatterySampler (/battery/state, rclpy)          ├─► Check rows ─┐
+  link ── collect_link (/diagnostics, 1 Hz, 30 s)          │               │
+  nvme ─ ├ speed_test (O_DIRECT 256 MB, read back)         │               ▼
+         ├ read_disk, read_nvme_temp                       │   <data root>/health/<time>/
+         └ journalctl -k -b (NVMe, PCIe, USB errors) ──────┘     report.md, report.json,
+                                                                 samples.csv
+```
+
+The power step reads the Jetson where upstream reads the Pi: the board's
+INA3221 power monitor gives the module's input rail in place of the PMIC's
+EXT5V, and the SoC's over-current counters, read before and after the
+sample, take the place of the throttle bits (an event during the run fails,
+one from earlier in the boot warns). The battery row reads the guard's two
+levels from `config/battery.yaml` with the car profile on top: under the
+first warns, under the stronger fails. The link step is upstream's over the
+controller's report (`controller_link`): a parse failure stands in for a
+CRC failure, an unknown line for skipped bytes. The nvme step keeps the
+write and read-back, the free space and the kernel log, and leaves out
+upstream's mount, data root placement and SMART rows: the Jetson boots from
+its drive, the data root is in the home folder, and the car has no nvme-cli.
+`sysinfo.read_nvme_temp` reads the drive's hwmon entry, which the car's
+kernel does not expose; with it, `racecar status` gains an `nvme` row and
+the 8080 page's Data chip the temperature. `report.json` is the
+machine-readable form for later tools, and `samples.csv` holds every input
+rail sample as time, volts and watts.
 
 ## Node CPU
 
