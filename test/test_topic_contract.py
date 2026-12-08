@@ -246,6 +246,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
             _dash('webteleop', 'teleop', 331, 'depth 10', REL),
+            End('battery guard', 'scripts/battery_guard.py:332 (depth 10)', REL),
         ),
         evidence=((CONTROLLER, "create_publisher(BatteryState, '/battery/state', 10)"),),
         note='added by F07; the library subscribes RELIABLE, so /battery/state must stay RELIABLE',
@@ -304,7 +305,7 @@ TABLE = (
         ),
         subscribers=(
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
-            End('racecar status', 'scripts/diagnose.py:884 (best effort)', BE),
+            End('racecar status', 'scripts/diagnose.py:885 (best effort)', BE),
             End('8080 dashboard', 'scripts/dashboard.py:205 (depth 10)', REL),
         ),
         evidence=(

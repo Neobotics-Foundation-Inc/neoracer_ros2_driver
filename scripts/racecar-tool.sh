@@ -19,7 +19,7 @@ fi
 # here: setup installs it, but it rides on teleop and `racecar map` or the map
 # viewer starts it on demand.
 _RC_CORE_UNITS=(neoracer-teleop neoracer-watchdog neoracer-dashboard
-                neoracer-jupyter neoracer-mapview)
+                neoracer-jupyter neoracer-mapview neoracer-battery-guard)
 
 # Lab dashboards, installed disabled and started per session. Each holds the
 # camera or the GPU for its whole run, so they are opt-in rather than part of
@@ -568,7 +568,7 @@ actions:
   logs [name]    journalctl -u neoracer-<name> -f; default = teleop
   status         active/enabled snapshot for every unit (default)
 core units:      teleop, watchdog, dashboard (8080), jupyter (8888),
-                 mapview (8088)
+                 mapview (8088), battery-guard (the low-battery warning)
 lab dashboards:  camlabel (8082), wallfollow (8081), pursuit (8083),
                  eps (8084), smartfollow (8085), linefollow (8086), webteleop (8087)
 wallfollow, pursuit, eps, smartfollow, linefollow and webteleop publish
@@ -1224,7 +1224,8 @@ Commands:
                           logs [name]          journalctl -f for neoracer-<name>
                           status               active/enabled summary (default)
                         Core units: teleop, watchdog, dashboard (8080),
-                          jupyter (8888), mapview (8088)
+                          jupyter (8888), mapview (8088), battery-guard (the
+                          low-battery warning on the terminals; it warns only)
                         Lab dashboards, off until started. One that drives
                         the car runs at a time, and camlabel runs beside it:
                           camlabel (8082), wallfollow (8081), pursuit (8083),
@@ -1421,7 +1422,7 @@ _racecar_complete() {
                 local action="${COMP_WORDS[2]}"
                 case "$action" in
                     start|stop|restart|logs|enable|disable)
-                        COMPREPLY=( $(compgen -W "teleop watchdog dashboard jupyter mapview autonomy camlabel wallfollow pursuit eps smartfollow linefollow webteleop" -- "$cur") )
+                        COMPREPLY=( $(compgen -W "teleop watchdog dashboard jupyter mapview battery-guard autonomy camlabel wallfollow pursuit eps smartfollow linefollow webteleop" -- "$cur") )
                         ;;
                 esac
             fi

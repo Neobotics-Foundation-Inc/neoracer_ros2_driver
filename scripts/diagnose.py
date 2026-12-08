@@ -178,6 +178,7 @@ SERVICE_UNITS = (
     'neoracer-jupyter',
     'neoracer-mapview',
     'neoracer-data',
+    'neoracer-battery-guard',
 )
 
 # Started for mapping or localization, never at boot, so it is not a service

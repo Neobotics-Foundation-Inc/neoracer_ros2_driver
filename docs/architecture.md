@@ -26,6 +26,7 @@ one student library serves both cars; see [Topic contract](#topic-contract).
 | validation (scripts/validation/) | test tools on top of the autonomy launch, run from the source tree: `slam_session.py` runs a mapping or localization session (teleop, the launch, foxglove_bridge, an MCAP bag, a load record of the Jetson) and replays its bag through slam_toolbox or AMCL offline; `slam_eval.py`, `scan_fit.py`, `live_fit.py` and `compare_maps.py` measure loads, poses, scan fits and maps. Records go under the data root's `slam_eval/` | the autonomy launch, sysinfo, numpy, SciPy, Pillow |
 | `racecar map` (scripts/neoracer_map.py, scripts/map_control.py) | the operator front end for mapping and localization: checks the request, writes the mode file `~/.config/racecar/autonomy.conf`, stops and starts `neoracer-autonomy.service` through `sudo -n systemctl`, and waits for `/autonomy/status`. A mapping start reads the speed switch on `/rc/channels` and goes ahead only with it UP; `racecar service start|restart autonomy` runs the same check for a mapping run through the hidden `start-check` action. A start or load stops the lab apps that publish `/drive` | autonomy, maps, rclpy |
 | map viewer (scripts/mapview.py, scripts/mapview.html, neoracer-mapview.service) | the web front end of `racecar map` on port 8088: the live map, the car's pose and trail, the scan, and the autonomy status. Its buttons run `racecar map` as a child process, one at a time. Set pose publishes `/initialpose` and Find me calls `/autonomy/global_localization`; it publishes no `/drive`. It subscribes to `/autonomy/status`, `/autonomy/pose`, `/map` and `/scan` only while a browser polls, and reads the map list and thumbnails from the map folder. Its warnings use the Jetson readers in scripts/sysinfo.py. Setup installs the unit and enables it at boot | map_control, autonomy, maps, sysinfo, webui, rclpy, Pillow |
+| battery guard (scripts/battery_guard.py, scripts/battery_alert.py, neoracer_ros2_driver/battery.py, neoracer-battery-guard.service) | the low-battery warning, from boot and apart from teleop: the 30 s median of `/battery/state` against two per-cell levels sets a level (`ok`, `warn`, `floor`) on `/battery/estimate` (latched, 1 Hz), writes a yellow line (first level) or a red line (stronger level) on the user's terminals and in the tmux status bar, and appends each reading to a CSV under the data root's `health/battery/`. It warns only; the board stops the motor below 10.8 V ([Battery guard](#battery-guard)) | battery, battery_alert, car_profile, data_root, rclpy |
 | `camera` (neoracer_ros2_driver/camera.py) | USB webcam to `/camera/color` (JPEG-in-Image) | opencv, numpy |
 | `inference_node` (neoracer_ros2_driver/inference_node.py) | YOLO on `/camera/color` frames to `/edgetpu/inference` (Detection2DArray), paused while `/autonomy/status` reports mapping | inference_lib, ultralytics, torch, vision_msgs |
 | `inference_lib` (neoracer_ros2_driver/inference_lib.py) | pure frame decode + box geometry (unit-tested) | opencv, numpy |
@@ -56,8 +57,9 @@ student lib -> /dotmatrix/text -> led_matrix -> 8x8 display
 - USB video: camera at `/dev/osrbot_usb_cam` (camera.py).
 - Topics: `/motor`, `/imu/fused`, `/odom`, `/odom/integrated`, `/joy`, `/mag`, `/battery/state`, `/scan`,
   `/camera/color`, `/edgetpu/inference`, `/dotmatrix/text`, `/drive`, the
-  scalar `/encoder/speed`, `/battery/voltage`, `/rc/channels`, and
-  `/diagnostics` (the controller's link report, the inference node's health).
+  scalar `/encoder/speed`, `/battery/voltage`, `/rc/channels`,
+  `/diagnostics` (the controller's link report, the inference node's health),
+  and `/battery/estimate` (the battery guard's level).
 - TF: the static tree from `base_link` (frames), `odom -> base_link` from the
   controller, and `map -> odom` from slam_toolbox or AMCL in the autonomy launch.
 - Weights: `share/neoracer_ros2_driver/models/`, searched before the working
@@ -159,6 +161,43 @@ moved in-tree, setup cloned each one's repository to
 `checkouts.py` carries a car across, as [docs/dashboards.md](dashboards.md)
 describes. `racecar service restart` acts only on enabled units, so a field
 update never brings a dashboard up on its own.
+
+## Battery guard
+
+`scripts/battery_guard.py`, run by `neoracer-battery-guard.service` from boot,
+apart from teleop, so a teleop restart never stops it. The guard only warns:
+it has no countdown, no shutdown sequence and no cancel path, because the
+Jetson has no power-off privilege on the NeoRacer and the board stops the
+motor by itself below 10.8 V. Modules:
+
+| File | Role |
+|---|---|
+| `neoracer_ros2_driver/battery.py` | Upstream's estimator: the per-cell levels and plausible range, the cell count, charge from the curve, power and time left, `CapacityLearner`; no ROS. With a current that is not finite the charge, power and time left are None and the learner skips the sample |
+| `scripts/battery_guard.py` | `Guard` level machine (ok, warn, floor) over the 30 s median voltage, `/battery/estimate`, the CSV log |
+| `scripts/battery_alert.py` | Red line on every terminal of the user and in the tmux status bar (the default socket and upstream's terminal-app socket), as upstream wrote it |
+
+```
+  /battery/state -> battery_guard -+-> /battery/estimate (level, valid, volts, cells; soc, power_w, minutes_left empty)
+      (0.5 Hz)                     +-> terminals, tmux status bar
+                                   `-> <data root>/health/battery/<start>_guard.csv
+```
+
+Levels: `warn` when the 30 s median voltage is at or under `warn_cell_volts`
+times the cell count, `floor` at or under `floor_cell_volts` times the cell
+count (`config/battery.yaml`; `cells` is 3). The median needs 12 of the 15
+readings expected at the board's 0.5 Hz. A level rises as soon as the median
+reaches it and falls once the median has stayed above it for 60 s; each
+change is an event in the journal and the CSV, and the first level writes
+the red line. Readings that are stale (5 s) or outside 3.0 to 4.3 V per cell
+never warn. The cell count is fixed because upstream reads it from the first
+voltage, and on USB power alone the board reads about 1 V, which would fix
+the count at 1 for the run.
+
+Upstream's charge, power and time left need the current, which the board
+does not report, so `/battery/estimate` carries them as empty strings, never
+0 or NaN, and the capacity learner stays at `capacity_mah`. Upstream's
+countdown, `safe_shutdown.py`, polkit power rule, dot matrix and LED frames
+and `battery_curve.py` are not ported in this release.
 
 ## Node CPU
 

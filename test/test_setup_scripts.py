@@ -70,13 +70,22 @@ PY_ENTRY_POINTS = [
 ]
 
 # Enabled at boot.
-BOOT_UNITS = ['data', 'teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview']
+BOOT_UNITS = ['data', 'teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'battery-guard']
 # Installed, started on demand.
 ON_DEMAND_UNITS = ['autonomy']
 LAB_UNITS = ['wallfollow', 'camlabel', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop']
 # Started and stopped with no password. neoracer-data is a oneshot that runs
 # only at boot.
-SUDO_UNITS = ['teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'autonomy', *LAB_UNITS]
+SUDO_UNITS = [
+    'teleop',
+    'watchdog',
+    'dashboard',
+    'jupyter',
+    'mapview',
+    'battery-guard',
+    'autonomy',
+    *LAB_UNITS,
+]
 SUDOERS = SCRIPTS / 'sudoers.d-neoracer'
 
 
@@ -400,15 +409,19 @@ class TestEnableState:
     def test_a_failed_first_enable_is_retried_on_the_next_run(self, tmp_path):
         # The first run stops at the map viewer's enable. Its new file is
         # removed again, so the next run counts it as a first install. The
-        # units enabled before the failure keep their files.
+        # units enabled before the failure keep their files; the units after
+        # it were never enabled, so their new files go too.
         units = tmp_path / 'units'
         self.run(tmp_path, code=1, RC_ENABLE_FAILS='neoracer-mapview.service')
         assert not (units / 'neoracer-mapview.service').exists()
-        before = [u for u in self.boot_units() if u != 'neoracer-mapview.service']
+        failed_at = self.boot_units().index('neoracer-mapview.service')
+        rest = failed_at + 1
+        before, after = self.boot_units()[:failed_at], self.boot_units()[rest:]
         assert all((units / u).is_file() for u in before)
+        assert after and not any((units / u).exists() for u in after)
         out, calls = self.run(tmp_path, enabled=before)
         enabled = [c.split()[-1] for c in calls if c.startswith('sudo systemctl enable')]
-        assert enabled == ['neoracer-mapview.service']
+        assert enabled == ['neoracer-mapview.service', *after]
 
 
 JUPYTER_GIT = r"""#!/bin/bash
@@ -711,11 +724,33 @@ class TestSystemdServices:
     def test_teleop_calls_launch_wrapper(self):
         assert 'launch_teleop.sh' in read('neoracer-teleop.service')
 
+    def test_battery_guard_independent_of_teleop(self):
+        # The guard keeps watching across teleop restarts.
+        text = read('neoracer-battery-guard.service')
+        assert 'teleop' not in text.split('[Service]')[0]
+        assert 'scripts/battery_guard.py' in text
+        assert 'Restart=always' in text
+
+    def test_battery_guard_enabled_by_setup_services(self):
+        services = read('setup_services.sh')
+        assert 'neoracer-battery-guard.service' in bash_array(services, 'SERVICES')
+        assert 'neoracer-battery-guard.service' not in bash_array(services, 'INSTALL_ONLY')
+
+    def test_battery_guard_unit_fits_the_car(self):
+        # Humble's setup file, the data root first for the CSV log, and no
+        # discovery range: the car's other units set none either.
+        text = read('neoracer-battery-guard.service')
+        assert 'source /opt/ros/humble/setup.bash' in text
+        assert 'Wants=neoracer-data.service' in text and 'After=neoracer-data.service' in text
+        assert 'EnvironmentFile=-/run/racecar/environment' in text
+        assert 'ROS_AUTOMATIC_DISCOVERY_RANGE' not in text
+        assert 'jazzy' not in text
+
 
 class TestSudoers:
     """/etc/sudoers.d/neoracer, installed from scripts/sudoers.d-neoracer."""
 
-    RULE = re.compile(r'/usr/bin/systemctl (start|stop|restart) (neoracer-[a-z]+\.service)')
+    RULE = re.compile(r'/usr/bin/systemctl (start|stop|restart) (neoracer-[a-z-]+\.service)')
 
     def rules(self):
         text = SUDOERS.read_text()

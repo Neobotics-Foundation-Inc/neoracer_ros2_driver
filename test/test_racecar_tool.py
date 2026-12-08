@@ -49,7 +49,7 @@ COMMANDS = (
     'selftest',
     'status',
 )
-CORE = ('teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview')
+CORE = ('teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'battery-guard')
 DRIVE = ('wallfollow', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop')
 LABS = ('camlabel', *DRIVE)
 EVERY_UNIT = ' '.join(f'neoracer-{u}' for u in (*CORE, 'autonomy', *LABS))
@@ -383,6 +383,13 @@ class TestService:
             assert f'{name} ({port})' in out
         assert 'only one of them runs at a time' in out
         assert 'racecar map' in out
+
+    def test_both_help_texts_name_the_battery_guard_as_a_core_unit(self, car):
+        service_help = ' '.join(car.run('service', 'help').stdout.split())
+        top_help = ' '.join(car.run('help').stdout.split())
+        assert 'mapview (8088), battery-guard' in service_help
+        assert 'mapview (8088), battery-guard' in top_help
+        assert 'warns only' in top_help
 
     def test_both_help_texts_enable_the_core_stack_at_first_install_only(self, car):
         # setup_services.sh enables a core unit only when its unit file is new.
