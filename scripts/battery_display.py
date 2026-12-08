@@ -20,7 +20,6 @@ DOWN.
 
 from __future__ import annotations
 
-
 # The panel loops a written text with no gap, so a word that holds longer than
 # one pass reads twice (LOWLOW), and a word that holds less is cut short. Each
 # word therefore holds for one pass of the panel, from its letter count: the
@@ -43,7 +42,8 @@ def word_hold(word: str, letter_sec: float = LETTER_SEC) -> float:
 
 
 def dot_word(level: str, elapsed: float, letter_sec: float = LETTER_SEC) -> str | None:
-    """Return the dot matrix word for `level` at `elapsed` seconds into it, or None for no alert.
+    """
+    Return the dot matrix word for `level` at `elapsed` seconds into it, or None.
 
     The cycle starts at the level's first word, so a fresh level shows a whole
     word from its first letter.
@@ -53,7 +53,7 @@ def dot_word(level: str, elapsed: float, letter_sec: float = LETTER_SEC) -> str 
         return None
     holds = [word_hold(word, letter_sec) for word in cycle]
     into = elapsed % sum(holds)
-    for word, hold in zip(cycle, holds):
+    for word, hold in zip(cycle, holds, strict=True):
         if into < hold:
             return word
         into -= hold
