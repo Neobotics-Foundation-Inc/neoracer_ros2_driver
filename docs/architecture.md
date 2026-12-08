@@ -179,7 +179,7 @@ motor by itself below 10.8 V. Modules:
 | `neoracer_ros2_driver/battery.py` | Upstream's estimator: the per-cell levels and plausible range, the cell count, charge from the curve, power and time left, `CapacityLearner`; no ROS. With a current that is not finite the charge, power and time left are None and the learner skips the sample |
 | `scripts/battery_guard.py` | `Guard` level machine (ok, warn, floor) over the 30 s median voltage, `/battery/estimate`, the CSV log |
 | `scripts/battery_alert.py` | Red line on every terminal of the user and in the tmux status bar (the default socket and upstream's terminal-app socket), as upstream wrote it |
-| `scripts/battery_display.py` | The 8x8 display's word for each level: LOW and BATT in turn at `warn`, CHARGE and NOW at `floor`, each word sent with a trailing space and held for one pass of the panel plus that space (`LETTER_SEC` 0.5 s per letter, measured on a car); the words of upstream's module, without its pixel frames and LED strip pattern |
+| `scripts/battery_display.py` | The 8x8 display's word for each level: LOW and BATT in turn at `warn`, CHARGE and NOW at `floor`, each word sent with three trailing spaces and held for one pass of the panel plus one letter's time (`LETTER_SEC` 0.5 s per letter, measured on a car); the words of upstream's module, without its pixel frames and LED strip pattern |
 
 ```
   /battery/state -> battery_guard -+-> /battery/estimate (level, valid, volts, cells; soc, power_w, minutes_left empty)
