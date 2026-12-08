@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NeoRacer</title>
 <link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v=3">
-<script src="/ui/theme.js?v=3"></script>
+<link rel="stylesheet" href="/ui/neoracer.css?v=4">
+<script src="/ui/theme.js?v=4"></script>
 <style>
   /* This page only: the app tiles, the sections that fold, and the status views. */
   /* The battery pills in the bar: hidden until the guard's estimate carries minutes and power. */
@@ -508,6 +508,7 @@ function renderBatteryBanner() {
       ? `Low battery: ${Math.round(e.minutes_left)} min left. Charge or swap the battery.`
       : 'Low battery: Charge or swap the battery.';
   }
+  $('battery-banner').classList.toggle('warn', !!(e && e.level === 'warn'));
   $('battery-text').textContent = text;
   $('battery-banner').hidden = !text;
 }
