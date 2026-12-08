@@ -12,8 +12,9 @@ terminal on a Unix socket in a 0700 folder; this server is the only TCP listener
   PAM (service `neoracer-terminal`). Five failures lock the login for 60 s.
 - Session: a random cookie (HttpOnly, SameSite=Strict) kept in memory, ended
   after 30 minutes without requests or terminal traffic.
-- Network: logins only from the car's access point (and this machine),
-  unless the car profile's car.yaml sets `terminal: {allow_lan: true}`.
+- Network: logins only from the car's own networks, the access point and the
+  router link (and this machine), unless the car profile's car.yaml sets
+  `terminal: {allow_lan: true}`.
 - Proxy: /pane/<id>/ goes to ttyd with the terminal id as its tmux argument. A
   WebSocket upgrade also needs an Origin that matches the Host; the bytes are
   copied both ways without parsing frames.
@@ -59,8 +60,11 @@ PAM_SERVICE = 'neoracer-terminal'
 IDLE_SEC = 30 * 60
 LOCK_FAILURES = 5
 LOCK_SEC = 60.0
-# NetworkManager's shared (access point) subnet on the car.
+# The car's own networks: NetworkManager's shared (access point) subnet, and the
+# router link through the drive board's USB-Ethernet bridge (nr_eth0).
 AP_NETWORK = ipaddress.ip_network('10.42.0.0/24')
+ROUTER_NETWORK = ipaddress.ip_network('192.168.10.0/24')
+CAR_NETWORKS = (AP_NETWORK, ROUTER_NETWORK)
 PANE_BASE = '/pane'
 TTYD_RESTART_SEC = 2.0
 IDLE_CHECK_SEC = 5.0
@@ -145,14 +149,14 @@ class LoginGuard:
 
 
 def client_allowed(ip: str, allow_lan: bool) -> bool:
-    """Return True for the access point subnet and this machine, or anyone with allow_lan."""
+    """Return True for the car's own subnets and this machine, or anyone with allow_lan."""
     if allow_lan:
         return True
     try:
         addr = ipaddress.ip_address(ip)
     except ValueError:
         return False
-    return addr.is_loopback or addr in AP_NETWORK
+    return addr.is_loopback or any(addr in net for net in CAR_NETWORKS)
 
 
 def origin_ok(origin: str | None, host: str | None) -> bool:

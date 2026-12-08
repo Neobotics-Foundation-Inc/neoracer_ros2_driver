@@ -404,7 +404,7 @@ A level is set as soon as the median reaches it, from at least 12 readings in th
 
 Shells on the car in a browser, at `http://neoracer.local:8091`. Open it from the Terminal tile in Core on the 8080 page; the first tap starts `neoracer-terminal.service`, which setup installs without enabling it. `scripts/terminal.py` serves the page and checks the login; one `ttyd` child draws the terminals, and each terminal is a tmux session on the socket `neoracer-terminal`, so it outlives a reload or a dropped link.
 
-**Login.** Use the racecar user's password. Five wrong tries lock the login for a minute. A login lasts until Log out, or 30 minutes without use. Logins work from the car's access point (`10.42.0.0/24`, the hotspot `racecar setup networking` makes) and from the car itself. To log in from another network, set `terminal: {allow_lan: true}` in `~/.config/racecar/car.yaml`, as [Launch](#launch) describes, and restart the app with `racecar service restart terminal`. The password crosses the network unencrypted: on the access point WPA2 protects it, and on a shared LAN anyone on that network can read it, so allow it only on a network you trust.
+**Login.** Use the racecar user's password. Five wrong tries lock the login for a minute. A login lasts until Log out, or 30 minutes without use. Logins work from the car's access point (`10.42.0.0/24`, the hotspot `racecar setup networking` makes), from the router link (`192.168.10.0/24`) and from the car itself. To log in from another network, set `terminal: {allow_lan: true}` in `~/.config/racecar/car.yaml`, as [Launch](#launch) describes, and restart the app with `racecar service restart terminal`. The password crosses the network unencrypted: on the access point WPA2 protects it, and on a shared LAN anyone on that network can read it, so allow it only on a network you trust.
 
 **Terminals.** Each new terminal opens in `~/jupyter_ws`. Up to 8 fit on the page.
 
@@ -448,7 +448,7 @@ racecar health poke     # press each connector, one at a time
 
 | Step | Checks | FAIL when |
 |---|---|---|
-| `power` | the Jetson module's input rail (`VDD_IN` on the board's INA3221 power monitor) 20 times a second for 30 s: the lowest and mean voltage, the share under 4.75 V, the mean and peak power; the SoC's over-current counters before and after; the ARM clock; the battery voltage from `/battery/state` against the [battery guard](#battery-guard)'s two levels | a sample under 4.75 V; an over-current event during the run; the battery under the guard's stronger level (10.95 V) |
+| `power` | the Jetson module's input rail (`VDD_IN` on the board's INA3221 power monitor) about 20 times a second for 30 s: the lowest and mean voltage, the share under 4.75 V (the module's minimum in NVIDIA's Jetson Orin Nano Series data sheet), the mean and peak power; the SoC's over-current counters before and after; the ARM clock; the battery voltage from `/battery/state` against the [battery guard](#battery-guard)'s two levels | a sample under 4.75 V; an over-current event during the run; the battery under the guard's stronger level (10.95 V) |
 | `link` | the controller's ESP32 link report for 30 s: the frame rate against 200 Hz, the longest gap, and the parse failures, unknown lines and reconnects new during the sample, with the totals since teleop started | no report; a gap over 50 ms; a parse failure or a reconnect during the sample |
 | `nvme` | the drive the Jetson boots from: its model; a 256 MB write and read-back in the data root (`~/neoracer_data/.racecar-health-speed`, removed when the test ends) that bypasses the page cache, with MB/s; free space; the drive's temperature when the kernel exposes it; NVMe, PCIe and USB errors in this boot's kernel log | no drive; a read-back mismatch; a kernel log error |
 
@@ -686,7 +686,7 @@ The car profile's `car.yaml` holds the car's name and one setting of the [termin
 
 **The terminals are gone.** Stopping the app (`racecar service stop terminal`, a reboot) ends every terminal. The layout is kept, so the page opens new shells in the same places. "The terminal is starting." means `ttyd` has not opened its socket yet, or started again; reload after a few seconds, and `racecar service logs terminal` shows why it stopped.
 
-**`racecar health power` fails the input row.** The Jetson module's input rail dipped under 4.75 V during the 30 s sample. `samples.csv` in the report folder has every sample, for a plot of when the dips happened. Check the battery, the drive board's supply to the Jetson and the harness between them.
+**`racecar health power` fails the input row.** The Jetson module's input rail dipped under 4.75 V during the 30 s sample. `samples.csv` in the report folder has every sample, for a plot of when the dips happened. Check the battery and the lead that powers the Jetson.
 
 **`racecar health power` skips the battery row, or it reads "not a 3S pack voltage".** The row needs teleop running, since the controller publishes `/battery/state`. On USB power alone the board reads about 1 V, so the row warns and judges nothing; connect the pack.
 

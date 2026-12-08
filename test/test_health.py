@@ -47,6 +47,13 @@ class TestPower:
         assert samples == [(0.25, 5.072, 6.695), (0.5, 5.072, 6.695), (0.75, 5.072, 6.695)]
         assert waits == [health.sysinfo.INPUT_SAMPLE_SEC] * 3
 
+    def test_one_failed_read_is_left_out(self):
+        reads = iter([_rails(), {}, _rails(mv=5060, mw=6600)])
+        samples = health.sample_input_rail(
+            1.0, read=lambda: next(reads), clock=_clock(0.25), sleep=lambda s: None
+        )
+        assert samples == [(0.25, 5.072, 6.695), (0.75, 5.06, 6.6)]
+
     def test_stops_without_a_power_monitor(self):
         samples = health.sample_input_rail(1.0, read=dict, clock=_clock(0.1), sleep=lambda s: None)
         assert samples == []
@@ -111,6 +118,12 @@ class TestPower:
     def test_battery_current_shows_only_when_it_is_a_number(self):
         assert ' A' not in health.battery_row([(12.4, math.nan)], _cfg()).detail
         assert ', 2.50 A;' in health.battery_row([(12.4, 2.5), (12.3, 2.5)], _cfg()).detail
+
+    def test_battery_cells_come_from_the_config(self):
+        # 13.2 V reads as a 4S pack by voltage; the config says 3S, so the
+        # reading is outside the 3S range and the row warns.
+        row = health.battery_row([(13.2, math.nan)], _cfg())
+        assert row.status == 'WARN' and 'not a 3S pack voltage' in row.detail
 
     def test_battery_cells_read_from_the_voltage_when_not_set(self):
         row = health.battery_row([(7.8, 2.5), (7.7, 2.6)], _cfg(cells=0))

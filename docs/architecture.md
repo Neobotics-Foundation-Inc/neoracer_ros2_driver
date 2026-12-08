@@ -258,8 +258,9 @@ does for every other unit). Standard library only, plus `pam` from
   `/etc/pam.d/` by `setup_user_env.sh`, 3 s fail delay). Five failures lock
   the login for 60 s. Sessions are in memory and end after 30 minutes without
   requests or traffic. Logins come from the access point subnet (10.42.0.0/24,
-  the hotspot of `scripts/setup_networking.sh`) and the car only, unless the
-  profile's `car.yaml` sets `terminal.allow_lan`.
+  the hotspot of `scripts/setup_networking.sh`), the router link's subnet
+  (192.168.10.0/24) and the car only, unless the profile's `car.yaml` sets
+  `terminal.allow_lan`.
 - Layout: a tree of terminals and splits in the profile's
   `terminal/layout.json`, versioned; a save over an older version returns
   409 and the current layout. The page places every terminal absolutely
@@ -365,6 +366,13 @@ percent, about 62 on average, on the test car just before this change. The
 watchdog's freshness monitor holds a subscription on `/imu/fused` for its
 whole run, so that topic never gates in service; the saving is the `/odom` and
 `/encoder/speed` work while no page or program reads them.
+
+Measured the same way after the gate, on the same car: 55 to 67 percent with
+no page open and 60 to 63 percent with the System Health page open, which is
+no measurable change. The watchdog holds `/imu/fused` for its whole run, and
+the controller's cost sits in reading and parsing the 200 Hz serial stream
+rather than in publishing, so the gate saves little on this car; `/odom` and
+`/encoder/speed` do stop while nothing reads them.
 
 ## Constraints
 

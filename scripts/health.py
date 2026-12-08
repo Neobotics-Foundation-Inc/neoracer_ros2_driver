@@ -154,13 +154,22 @@ def sample_input_rail(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[tuple[float, float, float]]:
-    """Read the input rail every sysinfo.INPUT_SAMPLE_SEC for `seconds`; return (t, V, W)."""
+    """
+    Read the input rail every sysinfo.INPUT_SAMPLE_SEC for `seconds`; return (t, volts, watts).
+
+    No reading at all ends the sample at once; a reading that fails once the
+    sample has started is left out.
+    """
     start = clock()
     samples: list[tuple[float, float, float]] = []
     while (t := clock() - start) < seconds:
         rail = read().get(sysinfo.INPUT_RAIL)
         if rail is None:
-            break
+            if not samples:
+                break
+            # One read over I2C failed; the sample goes on.
+            sleep(sysinfo.INPUT_SAMPLE_SEC)
+            continue
         samples.append((t, rail['mv'] / 1000.0, rail['mw'] / 1000.0))
         sleep(sysinfo.INPUT_SAMPLE_SEC)
     return samples
