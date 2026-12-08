@@ -566,7 +566,7 @@ TABLE = (
     Row(
         '/battery/estimate',
         'diagnostic_msgs/msg/DiagnosticStatus',
-        publishers=(End('battery guard', 'scripts/battery_guard.py:325 (latched)', REL, TL),),
+        publishers=(End('battery guard', 'scripts/battery_guard.py:338 (latched)', REL, TL),),
         subscribers=(End('8080 dashboard', 'scripts/dashboard.py:220 (latched)', REL, TL),),
         evidence=(
             (
@@ -719,7 +719,7 @@ BASELINE = {
 }
 
 # The rows the 0.9.0 feature map's F44 block lists, less /battery, which 0.9.1
-# F07 removed (plan D14).
+# F07 removed.
 FEATURE_MAP_ROWS = {
     '/scan', '/imu/fused', '/odom', '/odom/integrated', '/encoder/speed', '/battery/state',
     '/battery/voltage', '/mag', '/camera/color', '/rc/channels', '/rc/link', '/joy',

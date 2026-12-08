@@ -276,7 +276,7 @@ class TestBattery:
         assert dashboard._battery_host() is None and dashboard._battery_card() is None
 
     def test_the_page_reads_battery_state(self):
-        # Plan D14: /battery, kept one release for this page, is gone; the page
+        # /battery, kept one release for this page, is gone; the page
         # reads the topic the library and the guard read, RELIABLE as they do.
         source = (SCRIPTS / 'dashboard.py').read_text()
         call = "create_subscription(BatteryState, '/battery/state', self._record_battery, 10)"
@@ -286,7 +286,7 @@ class TestBattery:
         assert "'/battery'" not in controller and 'battery_pub' not in controller
 
     def test_the_card_keeps_the_voltage_and_the_percent(self, dashboard):
-        # Plan D11: the 3S card stays beside the guard's words; CHARGE NOW is
+        # The 3S card stays beside the guard's words; CHARGE NOW is
         # the guard's stronger level now, so the card below 10.8 V reads Empty.
         for page in ('dashboard.html', 'health.html'):
             html = (SCRIPTS / page).read_text()
@@ -1176,7 +1176,7 @@ class TestBatteryPage:
         assert "'Low battery: Charge or swap the battery.'" in banner and charge_now in banner
 
     def test_no_turn_off_tile_and_no_cancel(self, dashboard):
-        # Plan D3: no power-off from the Jetson, and the guard only warns.
+        # No power-off from the Jetson, and the guard only warns.
         html = dashboard._load_dashboard_html()
         for gone in (
             'poweroff',
