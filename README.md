@@ -445,7 +445,7 @@ racecar health nvme     # the data drive: a 256 MB write and read, free space, k
 
 | Step | Checks | FAIL when |
 |---|---|---|
-| `power` | the Jetson module's input rail (`VDD_IN` on the board's INA3221 power monitor) 20 times a second for 30 s: the lowest and mean voltage, the share under 4.75 V, the mean and peak power; the SoC's over-current counters before and after; the ARM clock; the battery voltage from `/battery/state` against the [battery guard](#battery-guard)'s two levels | a sample under 4.75 V; an over-current event during the run; the battery under the guard's stronger level (10.95 V) |
+| `power` | the Jetson module's input rail (`VDD_IN` on the board's INA3221 power monitor) about 20 times a second for 30 s: the lowest and mean voltage, the share under 4.75 V, the mean and peak power; the SoC's over-current counters before and after; the ARM clock; the battery voltage from `/battery/state` against the [battery guard](#battery-guard)'s two levels | a sample under 4.75 V; an over-current event during the run; the battery under the guard's stronger level (10.95 V) |
 | `link` | the controller's ESP32 link report for 30 s: the frame rate against 200 Hz, the longest gap, and the parse failures, unknown lines and reconnects new during the sample, with the totals since teleop started | no report; a gap over 50 ms; a parse failure or a reconnect during the sample |
 | `nvme` | the drive the Jetson boots from: its model; a 256 MB write and read-back in the data root (`~/neoracer_data/.racecar-health-speed`, removed when the test ends) that bypasses the page cache, with MB/s; free space; the drive's temperature when the kernel exposes it; NVMe, PCIe and USB errors in this boot's kernel log | no drive; a read-back mismatch; a kernel log error |
 
@@ -670,7 +670,7 @@ The car profile's `car.yaml` holds the car's name and one setting of the [termin
 
 **The terminals are gone.** Stopping the app (`racecar service stop terminal`, a reboot) ends every terminal. The layout is kept, so the page opens new shells in the same places. "The terminal is starting." means `ttyd` has not opened its socket yet, or started again; reload after a few seconds, and `racecar service logs terminal` shows why it stopped.
 
-**`racecar health power` fails the input row.** The Jetson module's input rail dipped under 4.75 V during the 30 s sample. `samples.csv` in the report folder has every sample, for a plot of when the dips happened. Check the battery, the drive board's supply to the Jetson and the harness between them.
+**`racecar health power` fails the input row.** The Jetson module's input rail dipped under 4.75 V during the 30 s sample. `samples.csv` in the report folder has every sample, for a plot of when the dips happened. Check the battery and the lead that powers the Jetson.
 
 **`racecar health power` skips the battery row, or it reads "not a 3S pack voltage".** The row needs teleop running, since the controller publishes `/battery/state`. On USB power alone the board reads about 1 V, so the row warns and judges nothing; connect the pack.
 

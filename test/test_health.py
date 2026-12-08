@@ -112,6 +112,12 @@ class TestPower:
         assert ' A' not in health.battery_row([(12.4, math.nan)], _cfg()).detail
         assert ', 2.50 A;' in health.battery_row([(12.4, 2.5), (12.3, 2.5)], _cfg()).detail
 
+    def test_battery_cells_come_from_the_config(self):
+        # 13.2 V reads as a 4S pack by voltage; the config says 3S, so the
+        # reading is outside the 3S range and the row warns.
+        row = health.battery_row([(13.2, math.nan)], _cfg())
+        assert row.status == 'WARN' and 'not a 3S pack voltage' in row.detail
+
     def test_battery_cells_read_from_the_voltage_when_not_set(self):
         row = health.battery_row([(7.8, 2.5), (7.7, 2.6)], _cfg(cells=0))
         assert row.status == 'OK' and 'levels 7.40 V and 7.30 V (2S)' in row.detail
