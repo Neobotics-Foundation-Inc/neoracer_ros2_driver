@@ -127,7 +127,7 @@ class TestDelivery:
 
     def test_tmux_ttys_get_the_status_line_not_writes(self, tmp_path):
         client, pane = str(tmp_path / '0'), str(tmp_path / '1')
-        run, calls = self._tmux({None: [client]}, {'racecar-terminal': [pane]})
+        run, calls = self._tmux({None: [client]}, {'neoracer-terminal': [pane]})
         ann, rec = _announcer(tmp_path, run=run)
         ann.update(['warn'], 'warn', None, 14.0, 0.0)
         assert rec.writes == []
@@ -145,11 +145,11 @@ class TestDelivery:
         ]
 
     def test_terminal_app_socket(self, tmp_path):
-        run, calls = self._tmux({'racecar-terminal': ['/dev/pts/99']}, {})
+        run, calls = self._tmux({'neoracer-terminal': ['/dev/pts/99']}, {})
         ann, _ = _announcer(tmp_path, run=run)
         ann.update(['warn'], 'warn', None, 14.0, 0.0)
         shown = [c for c in calls if 'display-message' in c]
-        assert shown[0][:3] == ['tmux', '-L', 'racecar-terminal']
+        assert shown[0][:3] == ['tmux', '-L', 'neoracer-terminal']
 
     def test_every_countdown_second_reaches_tmux(self, tmp_path):
         run, calls = self._tmux({None: ['/dev/pts/99']}, {})
