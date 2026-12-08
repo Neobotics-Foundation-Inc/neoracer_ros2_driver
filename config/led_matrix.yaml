@@ -6,7 +6,9 @@ led_matrix_node:
     input_topic: "/dotmatrix/text"
     # The battery guard's words (scripts/battery_guard.py). An alert received
     # within alert_timeout_sec is written ahead of input_topic; after that the
-    # last user text, or idle_text, is written back.
+    # last user text, or idle_text, is written back. A timeout that is not a
+    # finite number above 0 is logged and replaced by 2.0; an integer value,
+    # such as alert_timeout_sec: 3, is read as a number.
     alert_topic: "/dotmatrix/alert"
     alert_timeout_sec: 2.0
     append_newline: true

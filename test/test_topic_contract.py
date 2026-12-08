@@ -484,7 +484,7 @@ TABLE = (
             End(LIB, 'library/real/display_real.py:53 (depth 1)', REL),
             _dash('webteleop', 'teleop', 332, 'depth 1', REL),
         ),
-        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:95', REL),),
+        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:91', REL),),
         evidence=(
             (
                 'neoracer_ros2_driver/led_matrix_node.py',
@@ -501,7 +501,7 @@ TABLE = (
         '/dotmatrix/alert',
         'std_msgs/msg/String',
         publishers=(End('battery_guard', 'scripts/battery_guard.py:343', REL),),
-        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:96', REL),),
+        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:92', REL),),
         evidence=(
             ('scripts/battery_guard.py', "create_publisher(String, '/dotmatrix/alert', 1)"),
             (

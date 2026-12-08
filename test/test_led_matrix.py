@@ -222,3 +222,14 @@ def test_a_bad_alert_timeout_falls_back_to_the_default(monkeypatch, value):
     finally:
         if rclpy.ok():
             rclpy.shutdown()
+
+
+def test_an_integer_alert_timeout_is_read_as_a_number(monkeypatch):
+    # A YAML `alert_timeout_sec: 3` arrives as an int; a strictly typed double
+    # parameter would stop the node at start.
+    try:
+        node = _node_with_args(monkeypatch, ['--ros-args', '-p', 'alert_timeout_sec:=3'])
+        assert node.alert_timeout_sec == 3.0
+    finally:
+        if rclpy.ok():
+            rclpy.shutdown()
