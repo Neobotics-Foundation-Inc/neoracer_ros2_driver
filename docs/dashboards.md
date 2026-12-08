@@ -52,7 +52,11 @@ instead of driving the last command forever.
 Steering is negated on publish: the pages and controllers use the student
 convention, positive right, and positive on `/drive` turns the NeoRacer left
 (REP-103, verified on the car). Speed on `/drive` is capped at 1.0 in every
-dashboard. The NeoRacer mux forwards `/drive` with no software deadman; the
+dashboard. In wallfollow, smartfollow, linefollow and pursuit the steering on
+`/drive` is 0 while the speed slider that governs the published speed is at
+0, so the servo holds still until the car is asked to move; the page's
+overlay, chart and log keep the controller's own command, so a car on a
+stand still shows its numbers. The NeoRacer mux forwards `/drive` with no software deadman; the
 handset's mode switch is the physical gate, and every shipped yaml has its
 speed at 0.0. With the handset off or out of range the ESP32 follows `/drive`
 too, so the handset stays on while a dashboard drives.

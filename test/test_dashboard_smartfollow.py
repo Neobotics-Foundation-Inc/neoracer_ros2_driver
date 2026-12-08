@@ -276,6 +276,35 @@ def test_wall_follower_drives_when_nothing_was_ever_detected(node, params):
     assert msg.drive.steering_angle == pytest.approx(-0.4)  # negated on the wire
 
 
+def test_a_wall_slider_at_zero_publishes_steering_zero(node, params):
+    # The servo holds still until the car is asked to move; the page keeps
+    # the controller's own command.
+    params['wall']['speed'], params['car']['speed'] = 0.0, 1.0
+    node._wall_steer_cmd, node._wall_speed_cmd = 0.4, 0.3
+    node._actuate()
+    msg = node._pub.msgs[-1]
+    assert msg.drive.speed == 0.0 and msg.drive.steering_angle == 0.0
+    assert sf._state['steer'] == 0.4
+
+
+def test_the_car_slider_governs_the_steering_while_following_the_car(node, params):
+    node._wall_steer_cmd, node._wall_speed_cmd = 0.4, 0.3
+    node._car_steer_cmd, node._car_speed_cmd = -0.9, 0.8
+    # The car slider at 0 holds the steering while the car follower is active.
+    params['wall']['speed'], params['car']['speed'] = 1.0, 0.0
+    node._last_target_stamp = time.monotonic()
+    node._actuate()
+    msg = node._pub.msgs[-1]
+    assert msg.drive.speed == 0.0 and msg.drive.steering_angle == 0.0
+    # The wall slider at 0 does not, while the car follower is active.
+    params['wall']['speed'], params['car']['speed'] = 0.0, 1.0
+    node._car_speed_cmd = 0.8
+    node._last_target_stamp = time.monotonic()
+    node._actuate()
+    msg = node._pub.msgs[-1]
+    assert msg.drive.speed == 0.8 and msg.drive.steering_angle == pytest.approx(0.9)
+
+
 def test_a_fresh_target_hands_over_to_car_following(node, params):
     params['wall']['speed'] = params['car']['speed'] = 1.0
     node._wall_steer_cmd, node._wall_speed_cmd = 0.4, 0.3

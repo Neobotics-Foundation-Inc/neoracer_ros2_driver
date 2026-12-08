@@ -49,7 +49,7 @@ All parameters are documented in wallfollow.yaml.
 
 ## Speed
 
-The speed slider is the throttle. With speed_kp and speed_kd at zero, the shipped values, the car holds that constant command. Nonzero gains bend the throttle toward a target set by how much road the chosen line has, using the measured speed from /odom: slower into corners, corrected for battery and surface. The live throttle shows in the summary.
+The speed slider is the throttle. At 0 the steering is 0 too, so the servo holds still while the overlay shows the controller's own angle. With speed_kp and speed_kd at zero, the shipped values, the car holds that constant command. Nonzero gains bend the throttle toward a target set by how much road the chosen line has, using the measured speed from /odom: slower into corners, corrected for battery and surface. The live throttle shows in the summary.
 
 ## Parameters
 

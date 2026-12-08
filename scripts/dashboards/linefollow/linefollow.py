@@ -399,15 +399,18 @@ class LineFollowNode(Node):
     def _actuate(self) -> None:
         with _lock:
             cap = set_max_speed(_params['speed'])
-        if cap <= 1e-3:
+        stopped = cap <= 1e-3
+        if stopped:
             # Stop also drops the held throttle, so a slider raised again while
             # the line is still lost leaves the car still until the line is back.
             self._speed_cmd = 0.0
         out = AckermannDriveStamped()
         # A held command never outruns the slider, so Stop also stops a car
-        # that has lost the line.
+        # that has lost the line. With the slider at 0 the steering is 0 too,
+        # so the servo holds still; the page keeps the controller's own command.
         out.drive.speed = min(set_max_speed(self._speed_cmd), cap)
-        out.drive.steering_angle = float(-self._steer_cmd)  # wire positive = left on this car
+        # Wire positive = left on this car.
+        out.drive.steering_angle = 0.0 if stopped else float(-self._steer_cmd)
         self._pub.publish(out)
         with _lock:
             _state['enc_speed'] = round(self._enc, 3)

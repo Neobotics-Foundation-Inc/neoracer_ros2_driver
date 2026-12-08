@@ -494,10 +494,15 @@ class SmartFollowNode(Node):
         # slider by design, so the wall slider applies here only at 0.
         if car:
             speed = min(speed, caps['car'])
+        # The slider that governs the published speed governs the steering
+        # too: at 0 the steering is 0, so the servo holds still until the car
+        # is asked to move. The page and the log below keep the controller's
+        # own command, so a car on a stand shows its numbers.
+        stopped = caps['car' if car else 'wall'] <= 1e-3
 
         out = AckermannDriveStamped()
         out.drive.speed = set_max_speed(speed)
-        out.drive.steering_angle = float(-steer)  # wire positive = left on this car
+        out.drive.steering_angle = 0.0 if stopped else float(-steer)  # wire positive = left
         self._pub.publish(out)
 
         t, flag = _now(), 1 if car else 0

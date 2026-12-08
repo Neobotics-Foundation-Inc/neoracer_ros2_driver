@@ -191,8 +191,11 @@ def test_a_slider_at_zero_stops_a_car_that_has_lost_its_target(pp, node, params)
     node._speed_cmd, node._steer_cmd = 0.4, 0.2  # the held command
     params['speed'] = 0.0
     node._actuate()
+    # The steering is 0 too, so the servo holds still; the page keeps the
+    # controller's own command.
     assert node._pub.msgs[-1].drive.speed == 0.0
-    assert node._pub.msgs[-1].drive.steering_angle == pytest.approx(-0.2)
+    assert node._pub.msgs[-1].drive.steering_angle == 0.0
+    assert node._steer_cmd == 0.2
 
 
 def test_a_slider_raised_after_stop_keeps_zero_with_no_target(pp, node, params):
@@ -202,6 +205,7 @@ def test_a_slider_raised_after_stop_keeps_zero_with_no_target(pp, node, params):
     params['speed'] = 0.4  # the slider raised with no target in view
     node._actuate()
     assert node._pub.msgs[-1].drive.speed == 0.0
+    assert node._pub.msgs[-1].drive.steering_angle == pytest.approx(-0.2)  # steering is back
 
 
 def test_a_lowered_slider_caps_a_held_command(pp, node, params):
