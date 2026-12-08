@@ -416,6 +416,10 @@ class ControllerNode(Node):
         as often (_refresh_listeners). On a read error it closes the port, counts a
         reconnect, waits reconnect_period_sec and opens the port again, so a
         board that is unplugged and plugged back comes back without a restart.
+        The board stops the motor 0.5 s after the last `v` line it received,
+        so a read error while driving reads as a stop, and the reopen as a
+        restart under the live /motor stream: the first /motor message after
+        the port is open drives the car again.
         """
         while rclpy.ok():
             self._report_link()
