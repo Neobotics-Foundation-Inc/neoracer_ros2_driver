@@ -601,6 +601,34 @@ class TestHome:
             server.server_close()
         assert not dashboard.app_ready(port, timeout=0.2)
 
+    def test_app_ready_reads_the_whole_answer(self, dashboard):
+        # A probe that closed with the page unread cut the app off mid-write,
+        # and Python's http.server printed a traceback in the app's journal.
+        errors = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                body = b'x' * (4 << 20)
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except OSError as exc:
+                    errors.append(exc)
+
+            def log_message(self, fmt, *args):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            assert dashboard.app_ready(server.server_address[1], timeout=5)
+        finally:
+            server.shutdown()
+            server.server_close()  # joins the request thread, so errors is complete
+        assert errors == []
+
     def test_launch_page_opens_then_waits(self, dashboard):
         html = dashboard._read_page(dashboard._LAUNCH_PATH)
         assert "fetch('/api/open'" in html and '/api/ready?app=' in html

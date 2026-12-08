@@ -666,6 +666,17 @@ class Context:
         return self._close(pane_id)
 
 
+class Server(ThreadingHTTPServer):
+    """The app's HTTP server: a connection the client dropped is one log line, not a traceback."""
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError)):
+            log.info('Connection dropped by %s', client_address[0])
+            return
+        super().handle_error(request, client_address)
+
+
 def make_handler(ctx: Context) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
@@ -934,7 +945,7 @@ def main() -> int:
     sock = runtime_dir() / 'ttyd.sock'
     ttyd = Ttyd(sock, CONFIG_DIR / 'terminal.tmux.conf')
     ttyd.start()
-    server = ThreadingHTTPServer(('', PORT), make_handler(Context(sock)))
+    server = Server(('', PORT), make_handler(Context(sock)))
     server.daemon_threads = True
 
     def stop(signum: int, _frame: FrameType | None) -> None:

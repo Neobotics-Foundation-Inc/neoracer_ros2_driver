@@ -1,8 +1,9 @@
 """Unit tests for scripts/terminal.py: sessions, login, network, proxy rules, ttyd command."""
 
 import http.client
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -337,7 +338,7 @@ def client(tmp_path):
         exports=lambda: tmp_path,
         fail_delay=0,
     )
-    srv = ThreadingHTTPServer(('127.0.0.1', 0), term.make_handler(ctx))
+    srv = term.Server(('127.0.0.1', 0), term.make_handler(ctx))
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
@@ -463,6 +464,52 @@ def _split(a, b, d='row', ratio=0.5):
 
 def _pane(i, title=''):
     return {'type': 'pane', 'id': i, 'title': title}
+
+
+class TestDroppedConnections:
+    """A connection the client dropped leaves one log line; another error keeps its traceback."""
+
+    @staticmethod
+    def _serve(exc):
+        """Serve one request with a handler that raises `exc`, and wait for its thread."""
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                raise exc
+
+            def log_message(self, fmt, *args):
+                pass
+
+        srv = term.Server(('127.0.0.1', 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        conn = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=5)
+        try:
+            conn.request('GET', '/')
+            conn.getresponse()
+        except (http.client.HTTPException, OSError):
+            pass
+        finally:
+            conn.close()
+        srv.shutdown()
+        srv.server_close()  # joins the request thread, so its log line is in by now
+
+    @pytest.mark.parametrize('exc', [ConnectionResetError(), BrokenPipeError()])
+    def test_a_dropped_connection_is_one_log_line(self, caplog, capsys, exc):
+        with caplog.at_level(logging.INFO, logger='terminal'):
+            self._serve(exc)
+        assert [r.getMessage() for r in caplog.records] == ['Connection dropped by 127.0.0.1']
+        assert capsys.readouterr().err == ''
+
+    def test_another_error_keeps_its_traceback(self, caplog, capsys):
+        with caplog.at_level(logging.INFO, logger='terminal'):
+            self._serve(RuntimeError('boom'))
+        assert caplog.records == []
+        err = capsys.readouterr().err
+        assert 'Traceback' in err and 'RuntimeError: boom' in err
+
+    def test_main_serves_through_this_server(self):
+        source = Path(term.__file__).read_text()
+        assert "Server(('', PORT), make_handler(Context(sock)))" in source
 
 
 class TestLayout:
