@@ -23,13 +23,14 @@ from __future__ import annotations
 # The panel loops a written text with no gap and scrolls one letter through in
 # LETTER_SEC: BATT took 2 s and CHARGE 3 s on a car (2026-12-07). A word held
 # longer than its pass reads twice (LOWLOW); held less, it is cut short. Each
-# word therefore goes to the panel with two trailing spaces, about one letter's
-# width of gap the loop lacks, and holds for its letters plus one letter's time,
-# so the next word lands in that gap (one space was narrower than a letter and
-# the first letter of the loop showed). Upstream holds every word for
-# FRAME_SEC, 1.0 s, on a matrix that shows a word whole.
+# word therefore goes to the panel with three trailing spaces, more than a
+# letter's width of blank, and holds for its letters plus one letter's time.
+# The letters are not all one width (CHARGE ran short of its hold, NOW a touch
+# long), so the hold cannot be exact; a wide blank means an overrun shows
+# blank, never the next letter. Upstream holds every word for FRAME_SEC,
+# 1.0 s, on a matrix that shows a word whole.
 LETTER_SEC = 0.5
-GAP = '  '
+GAP = '   '
 GAP_LETTERS = 1
 WARN_CYCLE = ('LOW', 'BATT')
 FLOOR_CYCLE = ('CHARGE', 'NOW')
