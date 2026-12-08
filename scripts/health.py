@@ -27,7 +27,7 @@ Ported from upstream's health.py. The power step reads the Jetson's board
 power monitor (INA3221, hwmon) and the SoC's over-current counters in place
 of the Pi's PMIC and throttle bits; the nvme step keeps the write and
 read-back, the free space and the kernel log, and leaves out the mount and
-SMART checks: the Jetson boots from its drive, and the car has no nvme-cli.
+SMART checks: the Jetson boots from its drive, and the port reads no SMART data.
 """
 
 from __future__ import annotations

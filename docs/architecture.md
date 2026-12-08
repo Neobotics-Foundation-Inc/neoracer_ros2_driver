@@ -181,7 +181,7 @@ motor by itself below 10.8 V. Modules:
 |---|---|
 | `neoracer_ros2_driver/battery.py` | Upstream's estimator: the per-cell levels and plausible range, the cell count, charge from the curve, power and time left, `CapacityLearner`; no ROS. With a current that is not finite the charge, power and time left are None and the learner skips the sample |
 | `scripts/battery_guard.py` | `Guard` level machine (ok, warn, floor) over the 30 s median voltage, `/battery/estimate`, the CSV log |
-| `scripts/battery_alert.py` | Red line on every terminal of the user and in the tmux status bar (the default socket and the terminal app's socket `neoracer-terminal`), as upstream wrote it |
+| `scripts/battery_alert.py` | A yellow line at the first level and a red line at the stronger one on every terminal of the user and in the tmux status bar (the default socket and the terminal app's socket `neoracer-terminal`); upstream's module with the second level's line and the two colours added |
 | `scripts/battery_display.py` | The 8x8 display's word for each level: LOW and BATT in turn at `warn`, CHARGE and NOW at `floor`, each word sent with three trailing spaces and held for one pass of the panel plus one letter's time (`LETTER_SEC` 0.5 s per letter, measured on a car); the words of upstream's module, without its pixel frames and LED strip pattern |
 
 ```
@@ -205,8 +205,8 @@ times the cell count, `floor` at or under `floor_cell_volts` times the cell
 count (`config/battery.yaml`; `cells` is 3). The median needs 12 of the 15
 readings expected at the board's 0.5 Hz. A level rises as soon as the median
 reaches it and falls once the median has stayed above it for 60 s; each
-change is an event in the journal and the CSV, and the first level writes
-the red line. While a level holds, the display shows its words in turn,
+change is an event in the journal and the CSV, and each level entered
+writes its line, yellow for the first and red for the stronger one. While a level holds, the display shows its words in turn,
 ahead of a student's text; `led_matrix_node` writes the text back about 2 s
 after the last word. Readings that are stale (5 s) or outside 3.0 to 4.3 V per cell
 never warn. The cell count is fixed because upstream reads it from the first
