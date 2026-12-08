@@ -1134,3 +1134,23 @@ class TestLinkCheck:
         source = SCRIPT.read_text()
         assert "if 'sensors' in requested:" in source
         assert 'checks.append(link_check(ros))' in source
+
+
+class TestTerminalCheck:
+    def test_not_installed(self, diag):
+        assert diag.terminal_check('', '').status == diag.SKIP
+
+    def test_stopped_is_fine(self, diag):
+        check = diag.terminal_check('inactive', '')
+        assert check.status == diag.OK and check.detail.startswith('inactive')
+
+    def test_running_counts_panes(self, diag):
+        check = diag.terminal_check('active', 'rcn-main\nrcn-t1\nother\n')
+        assert check.status == diag.OK and check.detail == 'active, 2 terminal(s)'
+
+    def test_the_row_names_the_neoracer_unit_and_socket(self, diag):
+        # Not a boot unit, so it is not in SERVICE_UNITS: stopped is OK, not WARN.
+        assert diag.TERMINAL_UNIT == 'neoracer-terminal'
+        assert diag.TERMINAL_UNIT not in diag.SERVICE_UNITS
+        source = Path(diag.__file__).read_text()
+        assert "_run(['tmux', '-L', 'neoracer-terminal', 'ls', '-F', '#S'])" in source

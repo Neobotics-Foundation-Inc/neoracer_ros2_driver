@@ -246,7 +246,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
             _dash('webteleop', 'teleop', 331, 'depth 10', REL),
-            End('8080 dashboard', 'scripts/dashboard.py:229 (depth 10)', REL),
+            End('8080 dashboard', 'scripts/dashboard.py:232 (depth 10)', REL),
             End('battery guard', 'scripts/battery_guard.py:342 (depth 10)', REL),
         ),
         evidence=(
@@ -319,8 +319,8 @@ TABLE = (
         ),
         subscribers=(
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
-            End('racecar status', 'scripts/diagnose.py:885 (best effort)', BE),
-            End('8080 dashboard', 'scripts/dashboard.py:207 (depth 10)', REL),
+            End('racecar status', 'scripts/diagnose.py:903 (best effort)', BE),
+            End('8080 dashboard', 'scripts/dashboard.py:210 (depth 10)', REL),
         ),
         evidence=(
             (
@@ -341,7 +341,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/slam_real.py:50 (latched)', REL, TL),
             End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:83 (latched)', REL, TL),
-            End('8080 dashboard', 'scripts/dashboard.py:217 (latched)', REL, TL),
+            End('8080 dashboard', 'scripts/dashboard.py:220 (latched)', REL, TL),
             _viewer(413, 'latched', REL, TL),
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:159 (latched)', REL, TL),
         ),
@@ -567,7 +567,7 @@ TABLE = (
         '/battery/estimate',
         'diagnostic_msgs/msg/DiagnosticStatus',
         publishers=(End('battery guard', 'scripts/battery_guard.py:341 (latched)', REL, TL),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:222 (latched)', REL, TL),),
+        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:225 (latched)', REL, TL),),
         evidence=(
             (
                 'scripts/battery_guard.py',

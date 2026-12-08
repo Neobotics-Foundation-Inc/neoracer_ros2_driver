@@ -180,6 +180,8 @@ SERVICE_UNITS = (
     'neoracer-data',
     'neoracer-battery-guard',
 )
+# Started from the 8080 Terminal tile, not at boot, so stopped is fine.
+TERMINAL_UNIT = 'neoracer-terminal'
 
 # Started for mapping or localization, never at boot, so it is not a service
 # row; the autonomy section samples these while it runs.
@@ -495,8 +497,24 @@ def check_services() -> list[Check]:
             out.append(
                 Check('services', unit, WARN, f'active={active or "?"} enabled={enabled or "?"}')
             )
+    out.append(
+        terminal_check(
+            _run(['systemctl', 'is-active', TERMINAL_UNIT]).strip(),
+            _run(['tmux', '-L', 'neoracer-terminal', 'ls', '-F', '#S']),
+        )
+    )
     out.append(watchdog_check(sysinfo.read_watchdog_state()))
     return out
+
+
+def terminal_check(active: str, sessions: str) -> Check:
+    """Summarize the terminal app: running with its terminal count, stopped, or not installed."""
+    if not active:
+        return Check('services', TERMINAL_UNIT, SKIP, 'unit not installed')
+    if active != 'active':
+        return Check('services', TERMINAL_UNIT, OK, f'{active} (starts from the Terminal tile)')
+    count = sum(1 for line in sessions.splitlines() if line.startswith('rcn-'))
+    return Check('services', TERMINAL_UNIT, OK, f'active, {count} terminal(s)')
 
 
 def watchdog_check(state: dict[str, Any] | None) -> Check:
