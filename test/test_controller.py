@@ -132,6 +132,14 @@ def test_motor_to_command_stops_on_a_value_that_is_not_finite(bad):
     assert cl.motor_to_command(0.5, bad, 6.0, 30.0, 0.0) == 'v 3.000 0.00\n'
 
 
+@pytest.mark.parametrize('bad', [math.nan, math.inf, -math.inf])
+def test_a_trim_that_is_not_finite_reads_as_zero(bad):
+    # The trim is added to every steering command, so a NaN trim would turn
+    # each one into NaN.
+    assert cl.motor_to_command(0.0, 0.0, 6.0, 30.0, bad) == 'v 0.000 0.00\n'
+    assert cl.motor_to_command(0.5, 1.0, 6.0, 30.0, bad) == 'v 3.000 30.00\n'
+
+
 # ---------- rc_to_joy ----------
 
 
@@ -664,6 +672,36 @@ def test_the_drive_scales_are_read_through_the_guard():
     source = (ROOT / 'neoracer_ros2_driver' / 'controller.py').read_text()
     for name, default in (('max_speed_mps', '6.0'), ('max_steering_angle_deg', '30.0')):
         assert f"declare_positive_param(self, '{name}', {default})" in source
+
+
+@pytest.mark.parametrize('bad', [math.nan, math.inf, -math.inf])
+def test_a_steering_trim_that_is_not_finite_uses_the_default(controller, bad):
+    # A NaN trim would send `v 0.000 nan` to the board for every command.
+    node = _ParamNode(bad)
+    assert controller.declare_finite_param(node, 'steering_trim_deg', 0.0) == 0.0
+    assert node.log.lines == [f'steering_trim_deg must be a finite number, got {bad:g}; using 0']
+
+
+@pytest.mark.parametrize('value', [-2.5, 0.0, 4.0, 3])
+def test_a_finite_steering_trim_is_kept_without_an_error(controller, value):
+    node = _ParamNode(value)
+    trim = controller.declare_finite_param(node, 'steering_trim_deg', 0.0)
+    assert trim == value and isinstance(trim, float)
+    assert node.log.lines == []
+
+
+def test_the_steering_trim_is_read_through_the_finite_guard():
+    source = (ROOT / 'neoracer_ros2_driver' / 'controller.py').read_text()
+    assert "declare_finite_param(self, 'steering_trim_deg', 0.0)" in source
+
+
+def test_an_integer_value_is_read_as_a_number(controller):
+    # A YAML `reconnect_period_sec: 2` arrives as an int; a strictly typed
+    # double parameter would stop the node at start, before any guard ran.
+    node = _ParamNode(2)
+    value = controller.declare_positive_param(node, 'reconnect_period_sec', 1.0)
+    assert value == 2.0 and isinstance(value, float)
+    assert node.log.lines == []
 
 
 def test_the_reopen_wait_is_under_the_watchdogs_freshness_window():
