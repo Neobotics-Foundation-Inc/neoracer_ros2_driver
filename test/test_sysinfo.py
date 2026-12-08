@@ -1,5 +1,6 @@
 """Unit tests for scripts/sysinfo.py."""
 
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -158,6 +159,24 @@ class TestDecodeThrottled:
         assert sysinfo.read_throttled(tmp_path) == (None, [])
 
 
+class TestOcCounts:
+    def test_the_cars_counters(self, tmp_path):
+        root = _hwmon_tree(tmp_path, {1: 0, 2: 0, 3: 4})
+        assert sysinfo.read_oc_counts(root) == {1: 0, 2: 0, 3: 4}
+
+    def test_no_counters_is_none(self, tmp_path):
+        (tmp_path / 'hwmon0').mkdir()
+        (tmp_path / 'hwmon0' / 'name').write_text('ina3221\n')
+        assert sysinfo.read_oc_counts(tmp_path) is None
+
+    def test_throttle_state_matches_decode(self):
+        counts = {1: 0, 2: 2, 3: 0}
+        assert sysinfo.throttle_state(counts) == sysinfo.decode_throttled(
+            'oc1_event_cnt:0\noc2_event_cnt:2\noc3_event_cnt:0'
+        )
+        assert sysinfo.throttle_state({}) == (None, [])
+
+
 class TestClassifyRtc:
     def test_above_ok_is_healthy(self):
         status, label = sysinfo.classify_rtc(2.95)
@@ -188,6 +207,21 @@ class TestRtcVoltage:
     def test_no_rtc_cell_reading_on_the_jetson(self, fake_run):
         assert sysinfo.read_rtc_voltage() is None
         assert fake_run.calls == []
+
+
+class TestNvme:
+    def test_temperature_from_hwmon(self, tmp_path):
+        (tmp_path / 'hwmon3').mkdir()
+        (tmp_path / 'hwmon3' / 'temp1_input').write_text('56850\n')
+        assert sysinfo.read_nvme_temp(tmp_path) == pytest.approx(56.85)
+
+    def test_no_hwmon_is_none(self, tmp_path):
+        # The car's kernel exposes no hwmon entry under /sys/class/nvme/nvme0.
+        (tmp_path / 'model').write_text('NVMe drive\n')
+        assert sysinfo.read_nvme_temp(tmp_path) is None
+
+    def test_the_cars_drive_path(self):
+        assert sysinfo.NVME_SYS == Path('/sys/class/nvme/nvme0')
 
 
 class TestUnderVoltageAlarm:

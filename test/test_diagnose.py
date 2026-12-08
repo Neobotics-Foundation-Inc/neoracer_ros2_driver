@@ -763,6 +763,21 @@ class TestJetsonSystem:
         assert diag.gpu_check(None).status == diag.SKIP
 
 
+class TestNvmeRow:
+    def test_row_only_with_the_drives_hwmon_entry(self, diag, monkeypatch):
+        # The car's kernel exposes no hwmon entry for the drive, so no row.
+        assert 'nvme' not in _system(diag, monkeypatch, read_nvme_temp=None)
+        row = _system(diag, monkeypatch, read_nvme_temp=57.4)['nvme']
+        assert (row.status, row.detail) == (diag.OK, '57 C')
+
+    @pytest.mark.parametrize(
+        'temp, status',
+        [(57.0, 'OK'), (69.9, 'OK'), (70.0, 'WARN'), (79.9, 'WARN'), (80.0, 'FAIL')],
+    )
+    def test_temperature_bands(self, diag, temp, status):
+        assert diag.nvme_check(temp).status == status
+
+
 class TestDataRoot:
     def test_writable_root_is_ok(self, diag, data_root_dir, monkeypatch):
         monkeypatch.setattr(

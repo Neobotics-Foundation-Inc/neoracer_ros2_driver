@@ -46,6 +46,16 @@ DEVFREQ_DIR = Path('/sys/class/devfreq')
 # The GPU's devfreq entry is named after its bus address, 17000000.gpu on the Orin.
 GPU_DEVFREQ_SUFFIX = '.gpu'
 
+# The NVMe drive the Jetson boots from, and the temperature it reports to
+# hwmon without root. The car's kernel exposes no hwmon entry for the drive,
+# so read_nvme_temp() is None there; a kernel that does puts it under this
+# path. Upstream's SMART log needs nvme-cli and a sudoers rule, neither of
+# which the NeoRacer has.
+NVME_SYS = Path('/sys/class/nvme/nvme0')
+# Consumer drives throttle from about 70 C and are rated to about 85 C.
+NVME_TEMP_WARN_C = 70.0
+NVME_TEMP_FAIL_C = 80.0
+
 # Rates published on /diagnostics, by status name, and the topics each one
 # stands for. The controller's ESP32 link report carries the state frame
 # rate, which is the rate of the three 200 Hz board topics
@@ -270,6 +280,25 @@ def oc_hwmon_dir(root: Path = HWMON_DIR) -> Path | None:
     return hwmon_by_name(OC_HWMON_NAME, root)
 
 
+def read_oc_counts(root: Path = HWMON_DIR) -> dict[int, int] | None:
+    """
+    Return {alarm k: events since boot} from the SoC's over-current counters, or None.
+
+    None without the counters. `racecar health power` reads them before and
+    after its sample, so a count that grows during the run is an event then.
+    """
+    hwmon = oc_hwmon_dir(root)
+    if hwmon is None:
+        return None
+    lines = []
+    for counter in sorted(hwmon.glob('oc*_event_cnt')):
+        try:
+            lines.append(f'{counter.name}:{counter.read_text().strip()}')
+        except OSError:
+            continue
+    return parse_oc_counts('\n'.join(lines))
+
+
 def read_throttled(root: Path = HWMON_DIR) -> tuple[int | None, list[str]]:
     """
     Return (raw flags, condition names) from the SoC's over-current throttle counters.
@@ -277,21 +306,15 @@ def read_throttled(root: Path = HWMON_DIR) -> tuple[int | None, list[str]]:
     Bit k-1 of the flags is set when alarm k has fired since boot. The counts
     only grow until reboot, so every name says "has occurred".
     """
-    hwmon = oc_hwmon_dir(root)
-    if hwmon is None:
+    counts = read_oc_counts(root)
+    if counts is None:
         return (None, [])
-    lines = []
-    for counter in sorted(hwmon.glob('oc*_event_cnt')):
-        try:
-            lines.append(f'{counter.name}:{counter.read_text().strip()}')
-        except OSError:
-            continue
-    return decode_throttled('\n'.join(lines))
+    return throttle_state(counts)
 
 
-def decode_throttled(text: str) -> tuple[int | None, list[str]]:
+def parse_oc_counts(text: str) -> dict[int, int]:
     """
-    Parse over-current counter lines into (raw flags, set condition names).
+    Parse over-current counter lines into {alarm k: count}.
 
     Each line is `oc<k>_event_cnt:<count>`, as `grep . oc*_event_cnt` prints
     it (a leading path is ignored).
@@ -301,6 +324,11 @@ def decode_throttled(text: str) -> tuple[int | None, list[str]]:
         m = re.search(r'oc(\d+)_event_cnt\D*?(\d+)\s*$', line)
         if m:
             counts[int(m.group(1))] = int(m.group(2))
+    return counts
+
+
+def throttle_state(counts: dict[int, int]) -> tuple[int | None, list[str]]:
+    """Turn over-current counts into (raw flags, set condition names); None with no counts."""
     if not counts:
         return (None, [])
     flags = 0
@@ -310,6 +338,11 @@ def decode_throttled(text: str) -> tuple[int | None, list[str]]:
             flags |= 1 << (k - 1)
             active.append(f'over-current throttling oc{k} has occurred ({counts[k]} events)')
     return (flags, active)
+
+
+def decode_throttled(text: str) -> tuple[int | None, list[str]]:
+    """Parse over-current counter lines (see parse_oc_counts) into (raw flags, names)."""
+    return throttle_state(parse_oc_counts(text))
 
 
 def _read_int(path: Path) -> int | None:
@@ -386,6 +419,16 @@ def read_gpu(root: Path = DEVFREQ_DIR) -> dict[str, float | None] | None:
         'cur_mhz': cur / 1e6 if cur is not None else None,
         'max_mhz': top / 1e6 if top is not None else None,
     }
+
+
+def read_nvme_temp(nvme_sys: Path = NVME_SYS) -> float | None:
+    """Return the NVMe drive's temperature in Celsius from hwmon, or None."""
+    for temp in sorted(nvme_sys.glob('hwmon*/temp1_input')):
+        try:
+            return int(temp.read_text().strip()) / 1000.0
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 def read_cpu_times() -> tuple[int, int] | None:

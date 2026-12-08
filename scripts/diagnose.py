@@ -386,7 +386,22 @@ def check_system(cpu_interval: float = CPU_SAMPLE_SEC) -> list[Check]:
 
     out.append(check_profile())
     out.append(check_data_root())
+    # The car's kernel exposes no hwmon entry for the drive, so the row
+    # appears only on a kernel that does.
+    nvme_temp = sysinfo.read_nvme_temp()
+    if nvme_temp is not None:
+        out.append(nvme_check(nvme_temp))
     return out
+
+
+def nvme_check(temp: float) -> Check:
+    """Report the NVMe drive's temperature; `racecar health nvme` tests the drive itself."""
+    status = OK
+    if temp >= sysinfo.NVME_TEMP_FAIL_C:
+        status = FAIL
+    elif temp >= sysinfo.NVME_TEMP_WARN_C:
+        status = WARN
+    return Check('system', 'nvme', status, f'{temp:.0f} C')
 
 
 def gpu_check(gpu: dict[str, float | None] | None) -> Check:
