@@ -340,12 +340,17 @@ def main(argv: list[str] | None = None) -> int:
             self._pub_dot = self.create_publisher(String, '/dotmatrix/alert', 1)
             self.create_timer(TICK_SEC, self._tick)
             self.create_timer(DISPLAY_SEC, self._display)
+            self._shown_level = 'ok'
+            self._level_since = time.time()
 
         def _display(self) -> None:
             now = time.time()
             with lock:
                 level = guard.level
-            word = battery_display.dot_word(level, now)
+            if level != self._shown_level:
+                self._shown_level = level
+                self._level_since = now
+            word = battery_display.dot_word(level, now - self._level_since)
             if word is not None:
                 self._pub_dot.publish(String(data=word))
 
