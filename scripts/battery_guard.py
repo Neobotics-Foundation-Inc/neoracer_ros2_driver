@@ -13,7 +13,7 @@ config/battery.yaml, sets the level:
 - floor: the median is at or under floor_cell_volts times the cell count
   (the stronger level).
 
-The guard only warns: a level is a name on /battery/estimate, a red line on
+The guard only warns: a level is a name on /battery/estimate, a yellow or red line on
 the terminals and in the tmux status bar, a word on the dot matrix
 (battery_display.py, over /dotmatrix/alert) and an event in the log.
 Nothing counts down, nothing stops and nothing powers off; the board itself
@@ -340,12 +340,17 @@ def main(argv: list[str] | None = None) -> int:
             self._pub_dot = self.create_publisher(String, '/dotmatrix/alert', 1)
             self.create_timer(TICK_SEC, self._tick)
             self.create_timer(DISPLAY_SEC, self._display)
+            self._shown_level = 'ok'
+            self._level_since = time.time()
 
         def _display(self) -> None:
             now = time.time()
             with lock:
                 level = guard.level
-            word = battery_display.dot_word(level, now)
+            if level != self._shown_level:
+                self._shown_level = level
+                self._level_since = now
+            word = battery_display.dot_word(level, now - self._level_since)
             if word is not None:
                 self._pub_dot.publish(String(data=word))
 

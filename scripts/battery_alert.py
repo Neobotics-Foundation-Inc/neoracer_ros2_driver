@@ -43,7 +43,12 @@ COUNTDOWN_MARKS = (30, 20)
 COUNTDOWN_EVERY_FROM = 10
 
 RED = '\x1b[1;31m'
+YELLOW = '\x1b[1;33m'
 RESET = '\x1b[0m'
+# The terminal colour and the tmux colour name of each message kind: the first
+# battery level is a warning in yellow, the stronger level and upstream's
+# shutdown messages are red.
+COLORS = {'warn': (YELLOW, 'yellow')}
 BELL = '\a'
 
 
@@ -62,7 +67,7 @@ def warn_message(minutes: float | None) -> Message:
 
 
 def floor_message() -> Message:
-    return Message('floor', 'Low battery: charge now.')
+    return Message('floor', 'Low battery: Charge now.')
 
 
 def countdown_message(seconds: int, start: bool = False) -> Message:
@@ -79,9 +84,15 @@ def canceled_message() -> Message:
     return Message('canceled', 'Shutdown canceled.')
 
 
+def message_colors(msg: Message) -> tuple[str, str]:
+    """Return (terminal escape, tmux colour): yellow for the first level, red for the rest."""
+    return COLORS.get(msg.kind, (RED, 'red'))
+
+
 def tty_bytes(msg: Message) -> bytes:
-    """Return the red line as written to a terminal: own line, CRLF, bell if set."""
-    return f'\r\n{RED}{msg.text}{RESET}\r\n{BELL if msg.bell else ""}'.encode()
+    """Return the coloured line as written to a terminal: own line, CRLF, bell if set."""
+    color, _ = message_colors(msg)
+    return f'\r\n{color}{msg.text}{RESET}\r\n{BELL if msg.bell else ""}'.encode()
 
 
 def foreground_group(path: str, proc: Path = Path('/proc')) -> int | None:
@@ -194,7 +205,7 @@ def tmux_message_argv(socket: str | None, client: str, msg: Message) -> list[str
         client,
         '-d',
         str(TMUX_SHOW_MS),
-        f'#[fg=red,bold]{text}',
+        f'#[fg={message_colors(msg)[1]},bold]{text}',
     )
 
 
