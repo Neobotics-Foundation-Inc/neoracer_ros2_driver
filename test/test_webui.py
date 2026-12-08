@@ -8,6 +8,16 @@ from conftest import load_script
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parent.parent / 'scripts'
+# The seven lab dashboards' pages, by folder.
+LAB_PAGES = (
+    ('camlabel', 'camlabel.html'),
+    ('eps', 'eps.html'),
+    ('linefollow', 'linefollow.html'),
+    ('pursuit', 'pursuit.html'),
+    ('smartfollow', 'smartfollow.html'),
+    ('wallfollow', 'wallfollow.html'),
+    ('webteleop', 'teleop.html'),
+)
 
 
 @pytest.fixture(scope='module')
@@ -106,6 +116,8 @@ def test_icons_parse_and_have_ids(webui):
     root = ElementTree.parse(webui.WEB_DIR / 'icons.svg').getroot()
     ids = {el.get('id') for el in root if el.tag.endswith('symbol')}
     assert {'map', 'gamepad', 'pulse', 'check', 'alert', 'gauge', 'bolt', 'battery'} <= ids
+    # Upstream's 0.9.1 icons: power with the battery banner, wifi for the network pill.
+    assert {'power', 'wifi'} <= ids
 
 
 def test_pages_link_shared_files_with_the_asset_version(webui):
@@ -114,9 +126,33 @@ def test_pages_link_shared_files_with_the_asset_version(webui):
     pages = ('health.html', 'dashboard.html', 'dashboard_launch.html', 'mapview.html')
     for page in (SCRIPTS / n for n in pages):
         text = page.read_text()
-        for name in ('neoracer.css', 'charts.js', 'theme.js', 'lost.js'):
+        for name in ('neoracer.css', 'charts.js', 'theme.js', 'lost.js', 'battery.js'):
             for link in re.findall(rf'"/ui/{re.escape(name)}[^"]*"', text):
                 assert link == f'"/ui/{name}?v={webui.ASSET_VERSION}"', (page.name, link)
+
+
+def test_app_pages_show_the_low_battery_banner(webui):
+    # The 8080 apps page draws its own banner; every other page the car serves
+    # loads /ui/battery.js, which asks 8080 for the guard's estimate.
+    pages = [
+        'dashboard_launch.html',
+        'mapview.html',
+        'health.html',
+        *(f'dashboards/{name}/{html}' for name, html in LAB_PAGES),
+    ]
+    assert len(pages) == 10
+    tag = f'<script src="/ui/battery.js?v={webui.ASSET_VERSION}" defer></script>'
+    for page in pages:
+        assert tag in (SCRIPTS / page).read_text(), page
+    assert '/ui/battery.js' not in (SCRIPTS / 'dashboard.html').read_text()
+    body, kind = webui.static_file('/ui/battery.js')
+    assert kind.startswith('text/javascript')
+    assert b':8080/api/battery' in body and b'nr-banner' in body
+    for level, word in ((b"'warn'", b'Low battery'), (b"'floor'", b'Charge now')):
+        assert level in body and word in body
+    # Nothing counts down and nothing powers off on the NeoRacer.
+    for gone in (b'countdown', b'shutdown', b'Turning the car off'):
+        assert gone not in body
 
 
 def test_the_health_page_shows_the_logo_for_each_theme():

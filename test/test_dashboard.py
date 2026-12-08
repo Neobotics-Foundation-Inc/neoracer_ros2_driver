@@ -97,6 +97,7 @@ def sampler(dashboard, monkeypatch):
     s._lock = threading.Lock()
     s._battery = None
     s._autonomy = None
+    s._estimate = None
     s._diagnostic_rates = {}
     s._diagnostic_last_update = {}
     s._link = None
@@ -146,6 +147,18 @@ class TestRateSampler:
         s._record_autonomy(SimpleNamespace(values=kv))
         clock.t += 2.0
         assert s.autonomy() == ({'mode': 'mapping', 'map': 'hall'}, 2.0)
+
+    def test_battery_estimate_values_and_age(self, sampler):
+        s, clock = sampler
+        assert s.estimate() == (None, None)
+        kv = [
+            SimpleNamespace(key='level', value='warn'),
+            SimpleNamespace(key='volts', value='11.05'),
+            SimpleNamespace(key='minutes_left', value=''),
+        ]
+        s._record_estimate(SimpleNamespace(values=kv))
+        clock.t += 1.5
+        assert s.estimate() == ({'level': 'warn', 'volts': '11.05', 'minutes_left': ''}, 1.5)
 
     @staticmethod
     def _link_report(level, rate='200.0', **counts):
@@ -248,7 +261,7 @@ class TestBattery:
         [
             (12.4, 1.0, 'ok', 'healthy', ''),
             (11.0, 1.0, 'low', 'stale', 'Low'),
-            (10.7, 1.0, 'charge', 'dead', 'CHARGE NOW'),
+            (10.7, 1.0, 'charge', 'dead', 'Empty'),
             (12.4, 20.0, 'stale', 'stale', 'No reading'),
         ],
     )
@@ -261,6 +274,25 @@ class TestBattery:
     def test_no_reading_yet(self, dashboard, monkeypatch):
         monkeypatch.setattr(dashboard, '_sampler', SimpleNamespace(battery=lambda: None))
         assert dashboard._battery_host() is None and dashboard._battery_card() is None
+
+    def test_the_page_reads_battery_state(self):
+        # /battery, kept one release for this page, is gone; the page
+        # reads the topic the library and the guard read, RELIABLE as they do.
+        source = (SCRIPTS / 'dashboard.py').read_text()
+        call = "create_subscription(BatteryState, '/battery/state', self._record_battery, 10)"
+        assert call.replace(' ', '') in re.sub(r'\s+', '', source)
+        assert "'/battery'" not in source
+        controller = (SCRIPTS.parent / 'neoracer_ros2_driver' / 'controller.py').read_text()
+        assert "'/battery'" not in controller and 'battery_pub' not in controller
+
+    def test_the_card_keeps_the_voltage_and_the_percent(self, dashboard):
+        # The 3S card stays beside the guard's words; CHARGE NOW is
+        # the guard's stronger level now, so the card below 10.8 V reads Empty.
+        for page in ('dashboard.html', 'health.html'):
+            html = (SCRIPTS / page).read_text()
+            assert "charge: ['err', 'Empty']" in html and 'of a 3S pack (10.8 to 12.6 V)' in html
+            assert 'CHARGE NOW' not in html
+        assert 'batteryBox(data.battery)' in dashboard.DASHBOARD_HTML
 
 
 class TestDashboardHTML:
@@ -972,3 +1004,197 @@ class TestLink:
             assert topic in dashboard.DISPLAY_RATE_TOPICS
             assert topic in dashboard.sysinfo.DIAGNOSTIC_RATE_TOPICS
         assert "['health', 'link', 'Link', 'compute']" in dashboard.DASHBOARD_HTML
+
+
+# What the battery guard publishes on /battery/estimate, as the NeoRacer's
+# guard writes it: no current, so no charge, power or time left.
+GUARD_VALUES = {
+    'level': 'warn',
+    'valid': 'true',
+    'volts': '11.05',
+    'soc': '',
+    'power_w': '',
+    'minutes_left': '',
+    'capacity_mah': '5200',
+    'cells': '3',
+    'cells_known': 'true',
+}
+# Upstream's guard carries the estimate when the current is known.
+ESTIMATE_VALUES = {**GUARD_VALUES, 'soc': '3', 'power_w': '17.4', 'minutes_left': '2'}
+
+
+class TestBatteryEstimate:
+    def test_view(self, dashboard):
+        view = dashboard.estimate_view(ESTIMATE_VALUES, 0.5)
+        assert view == {'level': 'warn', 'minutes_left': 2.0, 'power_w': 17.4, 'soc': 3.0}
+
+    def test_stale_or_missing(self, dashboard):
+        assert dashboard.estimate_view(ESTIMATE_VALUES, 6.0) is None
+        assert dashboard.estimate_view(None, None) is None
+
+    def test_empty_values_are_none(self, dashboard):
+        view = dashboard.estimate_view({'level': 'ok', 'minutes_left': ''}, 0.5)
+        assert view['minutes_left'] is None and view['level'] == 'ok'
+
+    def test_the_neoracer_guard_gives_a_level_and_no_estimate(self, dashboard):
+        # The board reports no current, so the pills stay hidden and the level
+        # alone reaches the page; the JSON holds null, never NaN.
+        view = dashboard.estimate_view(GUARD_VALUES, 0.5)
+        assert view == {'level': 'warn', 'minutes_left': None, 'power_w': None, 'soc': None}
+        assert 'NaN' not in json.dumps(view)
+
+    def test_no_shutdown_fields(self, dashboard):
+        # The guard only warns: nothing counts down and nothing is canceled.
+        view = dashboard.estimate_view({**GUARD_VALUES, 'level': 'floor'}, 0.5)
+        assert view['level'] == 'floor'
+        for gone in ('trigger', 'shutdown_in', 'can_cancel', 'cancel_used'):
+            assert gone not in view
+
+    def test_the_reading_carries_the_estimate(self, dashboard, monkeypatch):
+        monkeypatch.setattr(
+            dashboard,
+            '_sampler',
+            SimpleNamespace(battery=lambda: (11.05, 1.0), estimate=lambda: (GUARD_VALUES, 0.5)),
+        )
+        battery = dashboard.current_battery()
+        assert (battery['volts'], battery['state']) == (11.05, 'low')
+        assert battery['estimate']['level'] == 'warn'
+        assert dashboard._battery_host()['estimate'] is None
+
+
+class TestOrigins:
+    @pytest.mark.parametrize(
+        'origin, allowed',
+        [
+            ('http://car.local:8081', True),
+            ('http://car.local:8087', True),
+            ('http://car.local:8088', True),
+            ('http://car.local:8888', True),
+            ('http://car.local:8089', False),
+            ('http://car.local:8080', False),
+            ('https://car.local:8081', False),
+            ('http://other:8081', False),
+        ],
+    )
+    def test_lab_origin(self, dashboard, origin, allowed):
+        assert (dashboard.lab_origin(origin, 'car.local:8080') is not None) is allowed
+
+    def test_no_origin_or_host(self, dashboard):
+        assert dashboard.lab_origin(None, 'car.local:8080') is None
+        assert dashboard.lab_origin('http://car.local:8081', None) is None
+
+    def test_every_app_port_may_read_the_battery(self, dashboard):
+        # The banner script runs on the lab pages and the map viewer.
+        for app in dashboard.APPS:
+            origin = f"http://car.local:{app['port']}"
+            assert dashboard.lab_origin(origin, 'car.local:8080') == origin, app['id']
+
+
+class TestBatteryEndpoints:
+    @pytest.fixture
+    def server(self, dashboard, monkeypatch):
+        monkeypatch.setattr(
+            dashboard,
+            '_sampler',
+            SimpleNamespace(battery=lambda: (11.05, 1.0), estimate=lambda: (GUARD_VALUES, 0.5)),
+        )
+        srv = ThreadingHTTPServer(('127.0.0.1', 0), dashboard.DashboardHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def request(method, path, headers=None):
+            conn = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=5)
+            conn.request(
+                method, path, body=b'{}' if method == 'POST' else None, headers=headers or {}
+            )
+            resp = conn.getresponse()
+            request.cors = resp.getheader('Access-Control-Allow-Origin')
+            body = resp.read()
+            try:
+                return resp.status, json.loads(body)
+            except ValueError:
+                # send_error answers with an HTML page.
+                return resp.status, None
+
+        yield request
+        srv.shutdown()
+        srv.server_close()
+
+    def test_battery_for_a_lab_page(self, server):
+        status, body = server('GET', '/api/battery', {'Origin': 'http://127.0.0.1:8081'})
+        assert status == 200 and server.cors == 'http://127.0.0.1:8081'
+        assert body['battery']['volts'] == 11.05
+        assert body['battery']['estimate'] == {
+            'level': 'warn',
+            'minutes_left': None,
+            'power_w': None,
+            'soc': None,
+        }
+
+    def test_battery_for_another_site_gets_no_cors_header(self, server):
+        status, body = server('GET', '/api/battery', {'Origin': 'http://evil.example'})
+        assert status == 200 and server.cors is None
+        assert body['battery']['estimate']['level'] == 'warn'
+
+    def test_status_carries_the_estimate(self, server, dashboard, monkeypatch):
+        monkeypatch.setattr(dashboard, 'note_view', lambda: False)
+        status, body = server('GET', '/api/status')
+        assert status == 200 and body['battery']['estimate']['level'] == 'warn'
+
+    def test_no_shutdown_and_no_cancel_route(self, server):
+        # The Jetson has no power-off privilege, and the guard only warns.
+        assert server('POST', '/api/shutdown')[0] == 404
+        assert server('POST', '/api/battery/cancel')[0] == 404
+
+
+class TestBatteryPage:
+    def test_header_pills_and_banner(self, dashboard):
+        html = dashboard._load_dashboard_html()
+        for element in ('batt-time', 'batt-power', 'battery-banner', 'battery-text'):
+            assert f'id="{element}"' in html
+        # The pills start hidden and show only with minutes and power in the estimate.
+        assert 'id="batt-time" role="button" tabindex="0" hidden' in html
+        assert 'time.hidden = !(e && e.minutes_left !== null);' in html
+        assert 'power.hidden = !(e && e.power_w !== null);' in html
+        assert html.index('id="battery-banner"') < html.index('id="apps-panel"')
+        assert 'renderBattery(data.battery);' in html
+
+    def test_time_pill_switches_views(self, dashboard):
+        html = dashboard._load_dashboard_html()
+        assert "const PILL_VIEWS = ['percent', 'time', 'clock'];" in html
+        assert 'until ${at.toLocaleTimeString' in html
+        assert "store.set('nr-battery-view', pillView)" in html
+
+    def test_badge_and_banner_words_follow_the_guard_levels(self, dashboard):
+        html = dashboard._load_dashboard_html()
+        assert "if (e && e.level === 'floor') [kind, word] = ['err', 'Charge now'];" in html
+        assert "[kind === 'err' ? 'err' : 'warn', 'Low battery']" in html
+        assert "'Low battery: Charge or swap the battery.'" in html
+        charge_now = 'Charge now: the battery is nearly empty. The motor stops below 10.8 V.'
+        assert charge_now in html
+        # The app pages' script says the same two things.
+        banner = (SCRIPTS / 'web' / 'battery.js').read_text()
+        assert "'Low battery: Charge or swap the battery.'" in banner and charge_now in banner
+
+    def test_no_turn_off_tile_and_no_cancel(self, dashboard):
+        # No power-off from the Jetson, and the guard only warns.
+        html = dashboard._load_dashboard_html()
+        for gone in (
+            'poweroff',
+            'Turn Off',
+            'Turn the car off?',
+            '/api/shutdown',
+            'battery-cancel',
+            '/api/battery/cancel',
+            'Shutting down',
+            'Turning the car off',
+        ):
+            assert gone not in html, gone
+        source = (SCRIPTS / 'dashboard.py').read_text()
+        for gone in ('/api/shutdown', '/api/battery/cancel', 'cancel_shutdown', 'page_origin'):
+            assert gone not in source, gone
+
+    def test_hover_tips_end_without_a_period(self, dashboard):
+        for item in dashboard.APPS + dashboard.FEATURES:
+            assert not item['desc'].endswith('.'), item['id']
+        html = dashboard._load_dashboard_html()
+        assert "replace(/\\.$/, '')" in html

@@ -11,8 +11,7 @@ IMU, wheel odometry, FlySky RC receiver, and the motor/steering ESC. It:
   ``v <speed_mps> <steer_deg>``,
 - publishes ``/imu/fused`` (sensor_msgs/Imu), ``/odom`` (nav_msgs/Odometry),
   ``/mag`` (sensor_msgs/MagneticField), and ``/battery/state``
-  (sensor_msgs/BatteryState, the racecar_neo name; ``/battery`` carries the
-  same message for one more release) parsed from the board,
+  (sensor_msgs/BatteryState, the racecar_neo name) parsed from the board,
 - publishes ``/joy`` (sensor_msgs/Joy) synthesized from the FlySky RC channels,
   so the same software pipeline (gamepad -> mux -> throttle) and the student
   controller API both work without a USB gamepad, and
@@ -250,13 +249,12 @@ class ControllerNode(Node):
         self.imu_pub = self.create_publisher(Imu, '/imu/fused', 10)
         self.odom_pub = self.create_publisher(Odometry, '/odom', 10)
         self.tf_broadcaster = TransformBroadcaster(self) if self.publish_tf else None
-        self.battery_pub = self.create_publisher(BatteryState, '/battery', qos_profile_sensor_data)
-        # /battery/state is the racecar_neo name, which library v0.9.0-neobotics reads;
-        # /battery carries the same message for one more release for the dashboard.
+        # /battery/state is the racecar_neo name, which library v0.9.0-neobotics
+        # and the battery guard read.
         self.battery_state_pub = self.create_publisher(BatteryState, '/battery/state', 10)
-        # The scalar racecar_neo sensor topics. They carry no information /battery,
-        # /odom, and /joy do not already hold; they exist so the same names work on
-        # both platforms. rc.physics reads /encoder/speed and /rc/channels, and
+        # The scalar racecar_neo sensor topics. They carry no information
+        # /battery/state, /odom, and /joy do not already hold; they exist so the
+        # same names work on both platforms. rc.physics reads /encoder/speed and /rc/channels, and
         # `racecar status` reads /battery/voltage.
         # /battery/current has no counterpart: the OSRbot base has no current
         # shunt, so nothing publishes it and rc.physics raises there.
@@ -612,7 +610,6 @@ class ControllerNode(Node):
         msg = build_battery_state(data['voltage'], self._BATTERY_V_MIN, self._BATTERY_V_MAX)
         msg.header.stamp = self.get_clock().now().to_msg()
         self.battery_state_pub.publish(msg)
-        self.battery_pub.publish(msg)
         self.voltage_pub.publish(Float32(data=msg.voltage))
 
     def pub_encoder(self, data):

@@ -47,7 +47,7 @@ FlySky RC ──(ESP32)──> controller ──/joy──> gamepad_node ──/
                           │                                                ├──> mux_node ──/mux_out──> throttle_node ──/motor──┐
                           │        student library ─────────────/drive─────┘   (ESP32 mode switch: up manual, down auto)       │
                           │                                                                                                   │
-                          └──> /imu/fused, /odom, /battery                    controller writes "v <m/s> <deg>" to the ESP32 <───────┘
+                          └──> /imu/fused, /odom, /battery/state              controller writes "v <m/s> <deg>" to the ESP32 <───────┘
 
 LakiBeam1 ──(UDP)──> lakibeam1_scan_node ──/scan
 USB webcam ────────> camera ──/camera/color  (JPEG-in-Image) ──> inference_node ──/edgetpu/inference
@@ -57,10 +57,10 @@ battery_guard ──/dotmatrix/alert──> led_matrix  (LOW BATT or CHARGE NOW 
 
 Published topics:
 
-- `/imu/fused` (sensor_msgs/Imu), `/odom` (nav_msgs/Odometry), `/battery/state` (and `/battery`, the same message, for one more release): from the ESP32 V1.1 firmware state frame
+- `/imu/fused` (sensor_msgs/Imu), `/odom` (nav_msgs/Odometry), `/battery/state` (sensor_msgs/BatteryState): from the ESP32 V1.1 firmware state frame
 - `/joy` (sensor_msgs/Joy): synthesized from FlySky RC channels
 - `/mag` (sensor_msgs/MagneticField): ESP32 magnetometer, Gauss converted to Tesla
-- `/encoder/speed`, `/battery/voltage` (std_msgs/Float32), `/rc/channels` (std_msgs/Float32MultiArray): the scalar racecar_neo sensor topics the student library's `rc.physics` reads. Same data as `/odom`, `/battery`, and `/joy`, under the names the reference platform publishes
+- `/encoder/speed`, `/battery/voltage` (std_msgs/Float32), `/rc/channels` (std_msgs/Float32MultiArray): the scalar racecar_neo sensor topics the student library's `rc.physics` reads. Same data as `/odom`, `/battery/state`, and `/joy`, under the names the reference platform publishes
 - `/rc/link` (std_msgs/Bool): whether the transmitter is present, from the raw FlySky channels; for the mux, not the student library
 - `/odom/integrated` (nav_msgs/Odometry): the car's pose at 50 Hz from the state frame, for the calibration tools. `odometry.source` in `config/odom.yaml` picks the ESP32's own pose (`firmware`, the default) or an integration of the body speed and the gyro yaw rate (`integrated`). The controller also publishes its `odom -> base_link` transform, which SLAM and AMCL in the autonomy launch read
 - `/scan` (sensor_msgs/LaserScan): LakiBeam1
@@ -77,7 +77,7 @@ Safety and uptime layers:
 - **Mux** forwards fresh `/drive` and publishes zero once it is older than `command_timeout_sec` (0.5 s), so a stopped program stops the car. A lost handset does not zero it; see `config/mux.yaml`.
 - **Watchdog** (`scripts/watchdog.py`) supervises the control and sensor nodes, restarts a dead node, and monitors `/imu/fused` and `/scan` freshness.
 - **Seven systemd units at boot** (`neoracer-{data,teleop,watchdog,dashboard,jupyter,mapview,battery-guard}.service`), wired with `BindsTo=`/`Wants=` so the watchdog follows teleop up and down. `neoracer-autonomy.service` runs SLAM on top of teleop on demand. Setup installs it but does not enable it; see [Autonomy: SLAM](#autonomy-slam).
-- **Battery guard** (`scripts/battery_guard.py`) warns on every terminal and on the 8x8 display when the pack voltage is low. It warns only; the board stops the motor by itself below 10.8 V. See [Battery guard](#battery-guard).
+- **Battery guard** (`scripts/battery_guard.py`) warns on every terminal, on the 8x8 display and on the 8080 page when the pack voltage is low. It warns only; the board stops the motor by itself below 10.8 V. See [Battery guard](#battery-guard).
 - **Launch wrapper** (`scripts/launch_teleop.sh`) creates `~/logs/<timestamp>/`, updates `~/logs/latest`, sweeps FastRTPS SHM orphans, and `exec`s `ros2 launch` so systemd tracks the launch PID.
 
 ## Quickstart (fresh JetPack 6.2 install)
@@ -340,6 +340,7 @@ With `neoracer-dashboard` running, browse to `http://neoracer.local:8080`:
 - **Apps**: JupyterLab and the map viewer, then the seven lab dashboards. A tile opens its app in a new tab and starts its service when it is stopped. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). Clear apps stops every lab dashboard.
 - **Features**: the camera, detections and autonomy. Turning the camera or detections on or off restarts teleop. Camera Label and Line Follow need the camera, Pure Pursuit and Smart Follow need detections, and the page offers to turn them on.
 - **System status**: the battery, each node's state and topic rate, the junction temperature, throttling, the data root, the ESP32 link, the autonomy service, and the tail of `~/logs/latest/watchdog.log`. The rates of `/imu/fused` and `/odom` come from the controller's link report, so the page holds no subscription on the 200 Hz topics.
+- **Battery**: the badge in the bar reads System OK or Check system, and the [battery guard](#battery-guard)'s level replaces that word: Low battery at the first level, Charge now at the stronger one. A banner at the top of the page says the same, yellow at the first level and red at the stronger one, and so does one on every other page the car serves: the launch page, the map viewer, System Health and the seven lab dashboards, which ask this page for the level through `/api/battery`. The battery card under System status keeps the voltage and the 3S percent, and reads Empty below 10.8 V, where the board has stopped the motor. Upstream's time and power pills sit in the bar hidden: they show the time left and the power drawn, which need a current reading the board does not give.
 - **System Health** (`/health`): the camera, lidar, IMU and encoder panels, the Jetson's load, temperatures and power, and the battery history.
 
 The page starts and stops services with `sudo -n systemctl`, so it needs the sudoers drop-in `/etc/sudoers.d/neoracer`, which lets the `racecar` user start, stop and restart each `neoracer-*` unit with no password. Setup installs it from `scripts/sudoers.d-neoracer` once `visudo -c` passes. Without it, a tile reports that it has no permission.
@@ -382,8 +383,8 @@ The guard reads `/battery/state` (one reading about every 2 s) and compares the 
 
 | Level | When | What happens |
 |---|---|---|
-| `warn` | the median at or under `warn_cell_volts` per cell (3.7 V, 11.1 V for the 3S pack): the voltage the 8080 page's battery card calls low | A yellow line on every terminal of the racecar user (SSH, local consoles) and in the tmux status bar: "Low battery: Charge or swap the battery." LOW and BATT in turn on the 8x8 display. |
-| `floor` | the median at or under `floor_cell_volts` per cell (3.65 V, 10.95 V), upstream's floor, between the first level and the board's stop | A red line on the same terminals and in the tmux status bar: "Low battery: Charge now." The level on `/battery/estimate` reads `floor`. CHARGE and NOW in turn on the display. |
+| `warn` | the median at or under `warn_cell_volts` per cell (3.7 V, 11.1 V for the 3S pack): the voltage the 8080 page's battery card calls low | A yellow line on every terminal of the racecar user (SSH, local consoles) and in the tmux status bar: "Low battery: Charge or swap the battery." LOW and BATT in turn on the 8x8 display. The 8080 page's badge reads Low battery, and a yellow banner with the same line shows on it and on every other page the car serves. |
+| `floor` | the median at or under `floor_cell_volts` per cell (3.65 V, 10.95 V), upstream's floor, between the first level and the board's stop | A red line on the same terminals and in the tmux status bar: "Low battery: Charge now." CHARGE and NOW in turn on the display. The 8080 page's badge reads Charge now, and the banner turns red and says the battery is nearly empty and the motor stops below 10.8 V. The level on `/battery/estimate` reads `floor`. |
 
 A level is set as soon as the median reaches it, from at least 12 readings in the 30 s window, and it clears once the median has stayed above it for 60 s. Readings older than 5 s or outside 3.0 to 4.3 V per cell never warn, so a car running from USB power alone, where the board reads about 1 V, stays quiet.
 
@@ -600,7 +601,7 @@ The battery guard's settings work the same way: `params/battery.yaml` in the car
 
 **`/imu/fused`, `/odom` or `/encoder/speed` is silent for a moment after a program starts.** The controller publishes these three topics only while they have a subscriber, and reads the subscriber counts once a second (`LISTENER_REFRESH_SEC` in `neoracer_ros2_driver/controller.py`), so a new subscriber gets its first message within about 2 s (discovery plus that second) and the full rate from then on. The student library's `rc.physics` reads zeros until then, and the System Health page's IMU and encoder panels fill about 2 s after the page opens. Every other topic is never gated, so `racecar status` counts them over its whole window.
 
-**A yellow or red "Low battery" line on the terminal, LOW and BATT on the display.** The battery guard's first level: the pack's 30 s median voltage is at or under `warn_cell_volts` per cell (`config/battery.yaml`). The line is written when the first level is entered, and the tmux status bar shows it for 15 s. The display shows the words while the level holds, ahead of a student's text, and gives the text back about 2 s after the level clears; CHARGE and NOW mean the stronger level. Charge or swap the battery. The car keeps running; the board stops the motor by itself once the pack reads below 10.8 V for 3 s. `ros2 topic echo /battery/estimate` shows the level and the voltage. See [Battery guard](#battery-guard).
+**A yellow or red "Low battery" line on the terminal, LOW and BATT on the display.** The battery guard's first level: the pack's 30 s median voltage is at or under `warn_cell_volts` per cell (`config/battery.yaml`). The line is written when the first level is entered, and the tmux status bar shows it for 15 s; the 8080 page's badge reads Low battery, with a banner on every page the car serves. The display shows the words while the level holds, ahead of a student's text, and gives the text back about 2 s after the level clears; CHARGE and NOW mean the stronger level. Charge or swap the battery. The car keeps running; the board stops the motor by itself once the pack reads below 10.8 V for 3 s. `ros2 topic echo /battery/estimate` shows the level and the voltage. See [Battery guard](#battery-guard).
 
 **JetPack dpkg errors.** Reset the dpkg info directory:
 

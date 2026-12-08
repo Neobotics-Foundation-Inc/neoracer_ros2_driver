@@ -57,25 +57,25 @@ APPS: list[dict[str, Any]] = [
      'desc': 'Build and load maps'},
     {'id': 'wallfollow', 'name': 'Wall Follow', 'icon': 'wall', 'port': 8081,
      'group': 'apps', 'unit': 'neoracer-wallfollow', 'exclusive': True, 'startable': True,
-     'desc': 'Follow walls with the lidar.'},
+     'desc': 'Follow walls with the lidar'},
     {'id': 'camlabel', 'name': 'Camera Label', 'icon': 'tag', 'port': 8082,
      'group': 'apps', 'unit': 'neoracer-camlabel', 'exclusive': False, 'startable': True,
-     'desc': 'Capture camera frames and label them for training.', 'needs': 'camera'},
+     'desc': 'Capture camera frames and label them for training', 'needs': 'camera'},
     {'id': 'pursuit', 'name': 'Pure Pursuit', 'icon': 'target', 'port': 8083,
      'group': 'apps', 'unit': 'neoracer-pursuit', 'exclusive': True, 'startable': True,
-     'desc': 'Follow a detected target with the camera.', 'needs': 'inference'},
+     'desc': 'Follow a detected target with the camera', 'needs': 'inference'},
     {'id': 'eps', 'name': 'Policy Search', 'icon': 'refresh', 'port': 8084,
      'group': 'apps', 'unit': 'neoracer-eps', 'exclusive': True, 'startable': True,
-     'desc': 'Tune a gap follower from the result of each run.'},
+     'desc': 'Tune a gap follower from the result of each run'},
     {'id': 'smartfollow', 'name': 'Smart Follow', 'icon': 'merge', 'port': 8085,
      'group': 'apps', 'unit': 'neoracer-smartfollow', 'exclusive': True, 'startable': True,
-     'desc': 'Follow a detected car, or the walls when none is in view.', 'needs': 'inference'},
+     'desc': 'Follow a detected car, or the walls when none is in view', 'needs': 'inference'},
     {'id': 'linefollow', 'name': 'Line Follow', 'icon': 'line', 'port': 8086,
      'group': 'apps', 'unit': 'neoracer-linefollow', 'exclusive': True, 'startable': True,
-     'desc': 'Follow a colored line with the camera.', 'needs': 'camera'},
+     'desc': 'Follow a colored line with the camera', 'needs': 'camera'},
     {'id': 'webteleop', 'name': 'Web Teleop', 'icon': 'gamepad', 'port': 8087,
      'group': 'apps', 'unit': 'neoracer-webteleop', 'exclusive': True, 'startable': True,
-     'desc': 'Drive from the browser with camera and lidar.'},
+     'desc': 'Drive from the browser with camera and lidar'},
 ]
 
 # Features: parts of the car that cost CPU and can be turned off. The camera
@@ -83,11 +83,11 @@ APPS: list[dict[str, Any]] = [
 # restarts teleop. Autonomy is its own unit, started from the map viewer.
 FEATURES: list[dict[str, Any]] = [
     {'id': 'camera', 'name': 'Camera', 'icon': 'camera',
-     'desc': 'Turn the USB camera on or off.'},
+     'desc': 'Turn the USB camera on or off'},
     {'id': 'detections', 'name': 'Detections', 'icon': 'target',
-     'desc': 'Turn the YOLO detection node on or off.'},
+     'desc': 'Turn the YOLO detection node on or off'},
     {'id': 'autonomy', 'name': 'Autonomy', 'icon': 'radar',
-     'desc': 'Mapping or localization.'},
+     'desc': 'Mapping or localization'},
 ]
 # fmt: on
 TELEOP_UNIT = 'neoracer-teleop.service'
@@ -215,12 +215,17 @@ class _RateSampler(Node):
         self._autonomy_sub = self.create_subscription(
             DiagnosticStatus, '/autonomy/status', self._record_autonomy, latched
         )
+        # 1 Hz and latched too: the battery guard's level.
+        self._estimate: tuple[dict[str, str], float] | None = None
+        self._estimate_sub = self.create_subscription(
+            DiagnosticStatus, '/battery/estimate', self._record_estimate, latched
+        )
         # The pack voltage as (volts, monotonic stamp), kept while no page is
-        # open so the history has no gaps. None until the first /battery
+        # open so the history has no gaps. None until the first /battery/state
         # message; pre-V1.1 firmware never sends one.
         self._battery: tuple[float, float] | None = None
         self._battery_sub = self.create_subscription(
-            BatteryState, '/battery', self._record_battery, self._qos
+            BatteryState, '/battery/state', self._record_battery, 10
         )
 
     def _record(self, topic: str) -> None:
@@ -263,6 +268,19 @@ class _RateSampler(Node):
         values = {kv.key: kv.value for kv in msg.values}
         with self._lock:
             self._autonomy = (values, time.monotonic())
+
+    def _record_estimate(self, msg: DiagnosticStatus) -> None:
+        values = {kv.key: kv.value for kv in msg.values}
+        with self._lock:
+            self._estimate = (values, time.monotonic())
+
+    def estimate(self) -> tuple[dict[str, str] | None, float | None]:
+        """Return the last /battery/estimate values and their age in seconds."""
+        with self._lock:
+            if self._estimate is None:
+                return None, None
+            values, at = self._estimate
+            return dict(values), time.monotonic() - at
 
     def link(self) -> tuple[dict[str, float] | None, float | None, float | None]:
         """Return the last ESP32 link report, its age, and the age of its last problem."""
@@ -357,7 +375,7 @@ class _RateSampler(Node):
 
 _sampler: _RateSampler | None = None
 # The System Health page's sensor panels (overview.Overview once main() runs),
-# and its history charts: the battery voltage from /battery, the junction
+# and its history charts: the battery voltage from /battery/state, the junction
 # temperature and memory in use from the monitor loop.
 _overview: Any = None
 _battery_history = overview.History()
@@ -544,10 +562,37 @@ BATTERY_V_LOW = 11.1
 BATTERY_V_MIN = 10.8
 BATTERY_V_MAX = 12.6
 BATTERY_STALE_SEC = 15.0
+# neoracer-battery-guard publishes /battery/estimate at 1 Hz; older than this
+# it has stopped, and the page shows no estimate.
+ESTIMATE_STALE_SEC = 5.0
 
 
-def _battery_host() -> dict[str, Any] | None:
-    """Battery reading for /api/host and the apps page: volts, percent, age and state, or None."""
+def estimate_view(values: dict[str, str] | None, age: float | None) -> dict[str, Any] | None:
+    """Return the battery guard's /battery/estimate for the page, or None when it is stale."""
+    if values is None or age is None or age > ESTIMATE_STALE_SEC:
+        return None
+
+    def num(key: str) -> float | None:
+        try:
+            return float(values.get(key, ''))
+        except ValueError:
+            return None
+
+    return {
+        'level': values.get('level', 'ok'),
+        'minutes_left': num('minutes_left'),
+        'power_w': num('power_w'),
+        'soc': num('soc'),
+    }
+
+
+def _battery_host(estimate: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """
+    Battery reading for /api/host and the apps page, or None before the first reading.
+
+    volts, percent, age and state from the pack voltage, and the battery
+    guard's estimate when the caller passes one.
+    """
     sampler = _sampler
     reading = sampler.battery() if sampler is not None else None
     if reading is None:
@@ -567,14 +612,34 @@ def _battery_host() -> dict[str, Any] | None:
         'pct': round(pct * 100),
         'age_s': round(age, 1),
         'state': state,
+        'estimate': estimate,
     }
 
 
-# Battery state -> (card status, problem word).
+def current_battery() -> dict[str, Any] | None:
+    """Return the battery reading with the guard's estimate, for /api/status and /api/battery."""
+    estimate = estimate_view(*(_sampler.estimate() if _sampler else (None, None)))
+    return _battery_host(estimate)
+
+
+def lab_origin(origin: str | None, host: str | None) -> str | None:
+    """Return `origin` when an app page on this car (its own port) may read /api/battery."""
+    if not origin or not host:
+        return None
+    o, h = urlparse(origin), urlparse(f'//{host}')
+    ports = {a['port'] for a in APPS if a['port']}
+    if o.scheme == 'http' and o.hostname == h.hostname and o.port in ports:
+        return origin
+    return None
+
+
+# Battery state -> (card status, problem word). Below 10.8 V the board has
+# stopped the motor; the guard's own words, Low battery and Charge now, are
+# on the page's badge and banner.
 BATTERY_VIEW = {
     'ok': ('healthy', ''),
     'low': ('stale', 'Low'),
-    'charge': ('dead', 'CHARGE NOW'),
+    'charge': ('dead', 'Empty'),
     'stale': ('stale', 'No reading'),
 }
 
@@ -1110,7 +1175,7 @@ def _monitor_loop() -> None:
                 'log_dir': str(Path.home() / 'logs' / 'latest'),
                 'autonomy': autonomy_view(*(_sampler.autonomy() if _sampler else (None, None))),
                 'apps': app_list(unit_states(_app_units())),
-                'battery': _battery_host(),
+                'battery': current_battery(),
                 'host': socket.gethostname(),
             }
 
@@ -1164,8 +1229,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
     Serve the pages, their JSON, the camera's latest frame, and /ui/ (shared files).
 
     GET: /, /launch and /health are HTML; /api/status, /api/ready, /api/host,
-    /api/overview and /api/history are JSON; /api/overview/color.jpg is the
-    camera frame. POST: /api/open, /api/feature, /api/clear-apps and
+    /api/battery, /api/overview and /api/history are JSON; /api/overview/color.jpg
+    is the camera frame. POST: /api/open, /api/feature, /api/clear-apps and
     /api/clear-log.
     """
 
@@ -1186,7 +1251,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 _refresh_apps()
             if query.get('refresh') == ['1']:
                 _refresh_apps()
-            self._send_json(200, {**get_status(), 'features': features_view()})
+            self._send_json(
+                200, {**get_status(), 'battery': current_battery(), 'features': features_view()}
+            )
         elif route == '/api/ready':
             app = next((a for a in APPS if a['id'] == query.get('app', [''])[0]), None)
             if app is None:
@@ -1197,6 +1264,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._serve_health()
         elif route == '/api/host':
             self._serve_host()
+        elif route == '/api/battery':
+            origin = lab_origin(self.headers.get('Origin'), self.headers.get('Host'))
+            cors = {'Access-Control-Allow-Origin': origin, 'Vary': 'Origin'} if origin else {}
+            self._send_json(200, {'battery': current_battery()}, cors)
         elif route == '/api/overview':
             self._serve_overview()
         elif route == '/api/overview/color.jpg':
@@ -1216,12 +1287,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_json(self, code: int, data: Any) -> None:
+    def _send_json(self, code: int, data: Any, headers: dict[str, str] | None = None) -> None:
         body = json.dumps(data).encode()
         self.send_response(code)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 

@@ -39,8 +39,10 @@ with the whole browser side in one HTML file.
 
 Every page loads the shared NeoRacer styles, fonts, logos, charts and theme
 from `/ui/`, which each server answers through `scripts/webui.py`. Each page
-has the Dark and Light themes, and `lost.js` covers a page whose server has
-stopped with a link back to the apps page on 8080.
+has the Dark and Light themes, `lost.js` covers a page whose server has
+stopped with a link back to the apps page on 8080, and `battery.js` asks that
+page for the battery guard's level and shows its banner while the battery is
+low.
 
 `/drive` comes from a timer, never from a browser post. In webteleop a
 command older than `cmd_timeout` reads as released, so a closed tab, a
