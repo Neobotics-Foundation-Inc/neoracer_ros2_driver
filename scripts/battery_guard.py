@@ -67,6 +67,9 @@ TICK_SEC = 1.0
 # writes it only when it changes and drops it 2 s after the last send, so one
 # lost message costs one word.
 DISPLAY_SEC = 0.5
+# The word is checked this often, so a change reaches the panel inside the gap
+# after the word, not up to half a second into the next pass.
+DISPLAY_CHECK_SEC = 0.1
 # A level falls back once the median has stayed above it this long.
 HOLD_SEC = 60.0
 # The median voltage over this window sets the level (upstream's
@@ -339,9 +342,11 @@ def main(argv: list[str] | None = None) -> int:
             self.create_subscription(BatteryState, '/battery/state', self._on_state, 10)
             self._pub_dot = self.create_publisher(String, '/dotmatrix/alert', 1)
             self.create_timer(TICK_SEC, self._tick)
-            self.create_timer(DISPLAY_SEC, self._display)
+            self.create_timer(DISPLAY_CHECK_SEC, self._display)
             self._shown_level = 'ok'
             self._level_since = time.time()
+            self._shown_word: str | None = None
+            self._shown_at = 0.0
 
         def _display(self) -> None:
             now = time.time()
@@ -351,8 +356,13 @@ def main(argv: list[str] | None = None) -> int:
                 self._shown_level = level
                 self._level_since = now
             word = battery_display.dot_word(level, now - self._level_since)
-            if word is not None:
+            if word is None:
+                self._shown_word = None
+                return
+            if word != self._shown_word or now - self._shown_at >= DISPLAY_SEC:
                 self._pub_dot.publish(String(data=word))
+                self._shown_word = word
+                self._shown_at = now
 
         def _on_state(self, msg: BatteryState) -> None:
             with lock:
