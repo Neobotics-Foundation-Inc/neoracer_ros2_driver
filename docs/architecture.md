@@ -270,8 +270,10 @@ does for every other unit). Standard library only, plus `pam` from
   the layout, and closes the old terminals.
 - Export: `tmux capture-pane -p -J -S -`, returned to the page and written to
   `<data root>/terminal/<stamp>-<title>.txt`.
-- The battery guard's low-battery line reaches the terminals through the
-  tmux status bar on this socket (`TMUX_SOCKETS` in `scripts/battery_alert.py`).
+- The battery guard sends its low-battery line to the tmux status bar on this
+  socket (`TMUX_SOCKETS` in `scripts/battery_alert.py`). On the car's tmux 3.2a
+  the message has not drawn in a status bar yet, so a terminal in the app
+  shows no line.
 - `racecar status` reads the unit with `systemctl is-active` and counts the
   `rcn-` sessions on the socket; `racecar service status` lists the unit.
 
