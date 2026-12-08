@@ -52,7 +52,9 @@ COMMANDS = (
 CORE = ('teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'battery-guard')
 DRIVE = ('wallfollow', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop')
 LABS = ('camlabel', *DRIVE)
-EVERY_UNIT = ' '.join(f'neoracer-{u}' for u in (*CORE, 'autonomy', *LABS))
+# Installed, not enabled, started from the Terminal tile on the 8080 page.
+APPS = ('terminal',)
+EVERY_UNIT = ' '.join(f'neoracer-{u}' for u in (*CORE, 'autonomy', *APPS, *LABS))
 
 SYSTEMCTL = r"""#!/bin/bash
 # Stub: the unit lists come from RC_INSTALLED, RC_ACTIVE, RC_ACTIVATING and
@@ -335,11 +337,12 @@ class TestService:
         assert result.returncode == 0
         assert 'neoracer-teleop' in result.stdout
 
-    def test_status_lists_core_autonomy_and_dashboards(self, car):
+    def test_status_lists_core_autonomy_the_terminal_and_dashboards(self, car):
         out = car.run('service', 'status').stdout
-        for unit in (*CORE, 'autonomy', *LABS):
+        for unit in (*CORE, 'autonomy', *APPS, *LABS):
             assert f'neoracer-{unit}' in out, unit
-        assert out.index('neoracer-autonomy') < out.index('lab dashboards')
+        assert out.index('neoracer-autonomy') < out.index('terminal app')
+        assert out.index('neoracer-terminal') < out.index('lab dashboards')
 
     def test_status_gives_the_address_of_a_page(self, car):
         (car.units / 'neoracer-mapview.service').write_text(
@@ -356,8 +359,8 @@ class TestService:
             (car.units / path.name.removesuffix('.in')).write_text(path.read_text())
         lines = car.run('service', 'status').stdout.splitlines()
         ports = _unit_ports()
-        assert {'dashboard', 'jupyter', 'mapview', *LABS} == set(ports)
-        for name in (*CORE, 'autonomy', *LABS):
+        assert {'dashboard', 'jupyter', 'mapview', *APPS, *LABS} == set(ports)
+        for name in (*CORE, 'autonomy', *APPS, *LABS):
             line = next(ln for ln in lines if re.match(rf'\s+neoracer-{name}\s', ln))
             if name in ports:
                 assert line.rstrip().endswith(f'http://neoracer.local:{ports[name]}'), line
@@ -458,6 +461,29 @@ class TestService:
     def test_camlabel_runs_alongside_a_drive_dashboard(self, car):
         car.run('service', 'start', 'camlabel', RC_ACTIVE='neoracer-wallfollow')
         assert car.calls() == ['sudo systemctl start neoracer-camlabel.service']
+
+    def test_terminal_runs_alongside_a_drive_dashboard(self, car):
+        # The terminal app drives nothing, so it never stops a lab dashboard,
+        # and no lab dashboard stops it.
+        car.run('service', 'start', 'terminal', RC_ACTIVE='neoracer-wallfollow')
+        assert car.calls() == ['sudo systemctl start neoracer-terminal.service']
+        car.log.write_text('')
+        car.run('service', 'start', 'linefollow', RC_ACTIVE='neoracer-terminal')
+        assert car.calls() == ['sudo systemctl start neoracer-linefollow.service']
+
+    def test_terminal_is_an_app_unit_and_not_a_core_or_drive_unit(self):
+        apps = re.search(r'_RC_APP_UNITS=\(([^)]*)\)', TEXT).group(1).split()
+        assert apps == ['neoracer-terminal']
+        for name in ('_RC_CORE_UNITS', '_RC_DASH_UNITS', '_RC_DRIVE_UNITS'):
+            listed = re.search(rf'{name}=\(([^)]*)\)', TEXT).group(1).split()
+            assert 'neoracer-terminal' not in listed, name
+
+    def test_both_help_texts_name_the_terminal_app(self, car):
+        service_help = ' '.join(car.run('service', 'help').stdout.split())
+        top_help = ' '.join(car.run('help').stdout.split())
+        assert 'terminal (8091), installed but not enabled' in service_help
+        assert 'terminal (8091), installed but not enabled' in top_help
+        assert 'Terminal tile' in service_help and 'Terminal tile' in top_help
 
     def test_stopping_a_dashboard_stops_only_it(self, car):
         car.run('service', 'stop', 'pursuit', RC_ACTIVE='neoracer-pursuit neoracer-eps')
