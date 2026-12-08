@@ -819,14 +819,17 @@ def make_handler(ctx: Context) -> type[BaseHTTPRequestHandler]:
             if path != '/login':
                 self._send(404, b'Not found.', 'text/plain')
                 return
+            # The form is read before the guard answers, so a refused attempt
+            # leaves no unread body on a kept-alive connection, where the next
+            # request would read it as its request line.
+            length = min(int(self.headers.get('Content-Length') or 0), 4096)
+            form = parse_qs(self.rfile.read(length).decode('utf-8', 'replace'))
+            password = (form.get('password') or [''])[0]
             now = time.time()
             ip = self.client_address[0]
             if not ctx.guard.begin(ip, now):
                 self._redirect('/?e=locked')
                 return
-            length = min(int(self.headers.get('Content-Length') or 0), 4096)
-            form = parse_qs(self.rfile.read(length).decode('utf-8', 'replace'))
-            password = (form.get('password') or [''])[0]
             ok = False
             try:
                 ok = bool(password) and ctx.authenticate(ctx.user, password)
