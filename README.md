@@ -456,7 +456,7 @@ racecar health poke     # press each connector, one at a time
 
 | Watch | A fault |
 |---|---|
-| Input rail | a sample under 4.75 V (`VDD_IN`, 20 times a second) |
+| Input rail | a sample under 4.75 V (`VDD_IN`, about 20 times a second) |
 | Throttling | an over-current counter that grows |
 | Kernel log | a USB disconnect, reset or over-current trip; an NVMe or PCIe error |
 | Data root | a 4 KB write that fails or takes over 1 s (one a second) |
@@ -692,7 +692,7 @@ The car profile's `car.yaml` holds the car's name and one setting of the [termin
 
 **`racecar health nvme` fails the kernel log row.** The row names the first NVMe, PCIe or USB error line of this boot; `journalctl -k -b` shows them all. A USB line names the device by its port (`usb 1-2.2`), and `lsusb -t` maps the port to the device. The FAIL holds until the next boot, since the check reads the whole boot's log.
 
-**A `racecar health shake` or `poke` step fails.** The row names the step and its first event, and the events table in `report.md` lists every one with its time. `input rail` while the battery plug is pressed: the plug or its lead is loose. `usb` on the camera's or the display's step: reseat that lead at both ends, with the car powered off. `usb` or `ESP32 link` on the board's step: the frames from the board stopped for over 50 ms, or the controller reopened the port; the harness between the Jetson and the drive board is the suspect, and it is checked with the car powered off and never replugged under power. The same event on another step points at a lead that moved with the car. A stream that drops and stays down counts against the step it went down in only. `nvme` or `pcie`: the drive's seating. `sensor rate` alone: the scan slowed without a disconnect; repeat the step before replacing a cable. `between steps`: the fault came while no step ran, as when the car was set down or picked up. Events before the first step are not counted, because the watch is still starting then.
+**A `racecar health shake` or `poke` step fails.** The row names the step and its first event, and the events table in `report.md` lists every one with its time. `input rail` while the battery plug is pressed: the plug or its lead is loose. `usb` on the camera's or the display's step: reseat that lead at both ends, with the car powered off. `usb` or `ESP32 link` on the board's step: the frames from the board stopped for over 50 ms, or the controller reopened the port; the harness between the Jetson and the drive board is the suspect, and it is checked with the car powered off and never replugged under power. The same event on another step points at a lead that moved with the car. A stream that drops and stays down counts against the step it went down in only. `nvme` or `pcie`: the drive's seating. `sensor rate` alone: the scan slowed without a disconnect; repeat the step before replacing a cable. `between steps`: the fault came while no step ran, as when the car was set down or picked up. Events before the first step are not counted, because the watch is still starting then. An `ESP32 link` event in the first minute after teleop starts can come from the start-up load, when nine processes start at once; repeat the test a minute later before suspecting a lead.
 
 **`racecar health shake` or `poke` writes one `teleop` FAIL row and runs no step.** The watch saw no `/imu/fused` frame within 5 s. Start teleop with `racecar service start teleop`; the controller publishes the topic once the watch subscribes.
 

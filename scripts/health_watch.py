@@ -6,7 +6,7 @@ Everything that shows a loose contact is sampled together while the
 operator moves the car one timed step at a time:
 
     input rail      the Jetson module's input (VDD_IN on the board's INA3221
-                    power monitor) 20 times a second; a sample under 4.75 V
+                    power monitor) about 20 times a second; a sample under 4.75 V
     throttling      an over-current counter that grows, read once a second
     kernel log      USB disconnects, resets and over-current trips, NVMe and
                     PCIe errors

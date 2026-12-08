@@ -316,7 +316,7 @@ upstream's mount, data root placement and SMART rows: the Jetson boots from
 its drive, the data root is in the home folder, and the car has no nvme-cli.
 
 `shake` and `poke` run `health_watch.Watch`: four threads (the input rail
-from the INA3221 20 times a second; a 1 s loop for the over-current counters
+from the INA3221 about 20 times a second; a 1 s loop for the over-current counters
 and a data-root write; a `journalctl -k -f` follower; an rclpy node on
 `/imu/fused` stamps, `/scan` arrivals and the controller's link report on
 `/diagnostics`) append timestamped events. `run_steps` times each prompted

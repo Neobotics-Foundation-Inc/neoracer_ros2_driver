@@ -213,7 +213,12 @@ class TestMotionReport:
             def __init__(self, _dir):
                 self.t0 = 100.0
                 self.clock = lambda: 100.0
-                self.events = [watch.Event(122.5, 'ESP32 link', '110 ms without a frame')]
+                # The first event falls before the still step, while the
+                # subscriptions are starting, and is dropped.
+                self.events = [
+                    watch.Event(99.5, 'usb', 'usb 1-2.1.4: USB disconnect, device number 7'),
+                    watch.Event(122.5, 'ESP32 link', '110 ms without a frame'),
+                ]
                 self.inputs = [(101.0, 5.07, 6.7), (112.0, 5.062, 6.9), (135.0, 5.066, 6.8)]
                 self.scan_times = []
 
