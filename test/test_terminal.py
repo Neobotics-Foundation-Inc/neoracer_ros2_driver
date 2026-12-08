@@ -78,6 +78,32 @@ class TestLoginGuard:
         _fail(g, IP, 0.0)
         assert not g.locked(IP, 0.0)
 
+    @pytest.mark.parametrize('later', [60.0, 3600.0])
+    def test_a_wrong_password_a_minute_old_no_longer_counts(self, later):
+        # Four mistyped passwords from an hour ago leave the address a fresh
+        # five tries, not one.
+        g = term.LoginGuard()
+        _fail(g, IP, 0.0, 4)
+        assert g.begin(IP, later)
+        g.settle(IP, False, later)
+        assert g._clients[IP].failures == 1 and not g.locked(IP, later)
+
+    @pytest.mark.parametrize('later', [30.0, 59.9])
+    def test_five_wrong_passwords_within_a_minute_lock(self, later):
+        g = term.LoginGuard()
+        _fail(g, IP, 0.0, 4)
+        _fail(g, IP, later)
+        assert g.locked(IP, later) and not g.begin(IP, later)
+
+    def test_the_prune_drops_an_entry_whose_last_failure_is_a_minute_old(self):
+        g = term.LoginGuard()
+        _fail(g, IP, 0.0, 4)
+        assert len(g) == 1
+        assert g.begin(OTHER, 59.0)
+        assert IP in g._clients  # its failures still count
+        assert g.begin('10.42.0.7', 60.0)
+        assert IP not in g._clients
+
     def test_an_attempt_counts_before_it_settles(self):
         # Ten wrong passwords at once from one address: five reach PAM.
         g = term.LoginGuard()

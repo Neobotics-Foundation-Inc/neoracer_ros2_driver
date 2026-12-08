@@ -9,9 +9,10 @@ terminal outlives a reload or a dropped link (from SSH:
 terminal on a Unix socket in a 0700 folder; this server is the only TCP listener.
 
 - Login: the password of the account running the server, checked through
-  PAM (service `neoracer-terminal`). Five wrong passwords from one address
-  lock that address for 60 s, twenty from any addresses lock the login for
-  every address, and a wrong password is answered after at least 3 s.
+  PAM (service `neoracer-terminal`). Five wrong passwords within a minute
+  from one address lock that address for 60 s, twenty from any addresses
+  lock the login for every address, and a wrong password is answered after
+  at least 3 s.
 - Session: a random cookie (HttpOnly, SameSite=Strict) kept in memory, ended
   after 30 minutes without requests or terminal traffic.
 - Network: logins only from the car's own networks, the access point and the
@@ -138,9 +139,10 @@ class Sessions:
 
 @dataclass
 class _Client:
-    """One client address: its wrong passwords in a row, and when its lock ends."""
+    """One client address: its wrong passwords, when the last one was, and when its lock ends."""
 
     failures: int = 0
+    last: float = 0.0
     until: float = 0.0
 
 
@@ -148,13 +150,14 @@ class LoginGuard:
     """
     Locks the login after wrong passwords, per client address and for all.
 
-    An address with LOCK_FAILURES wrong passwords in a row is locked for
-    LOCK_SEC; a correct one clears its count. GLOBAL_LOCK_FAILURES wrong
-    passwords from any addresses within LOCK_SEC lock the login for every
-    address for LOCK_SEC. An attempt counts as a failure from begin(), before
-    the password is checked, until settle() reads it as a success, so attempts
-    in flight at the same time count too, and at most LOCK_FAILURES of them
-    from one address reach PAM.
+    An address with LOCK_FAILURES wrong passwords within LOCK_SEC is locked
+    for LOCK_SEC; a correct one clears its count, and a wrong one LOCK_SEC or
+    more old no longer counts, so the address starts at 0 again.
+    GLOBAL_LOCK_FAILURES wrong passwords from any addresses within LOCK_SEC
+    lock the login for every address for LOCK_SEC. An attempt counts as a
+    failure from begin(), before the password is checked, until settle()
+    reads it as a success, so attempts in flight at the same time count too,
+    and at most LOCK_FAILURES of them from one address reach PAM.
     """
 
     def __init__(
@@ -167,7 +170,8 @@ class LoginGuard:
         self._max, self._lock_sec = failures, lock_sec
         self._global_max, self._addresses = global_failures, addresses
         # Least recently seen first. An entry goes once its lock has ended
-        # with no failure counted, or when the table is full.
+        # and no failure counts, because none is counted or the last one is
+        # LOCK_SEC old, or when the table is full.
         self._clients: dict[str, _Client] = {}
         # When each failure, or attempt still in flight, began; any address.
         self._recent: deque[float] = deque()
@@ -199,6 +203,7 @@ class LoginGuard:
                 return False
             client = self._touch(ip)
             client.failures += 1
+            client.last = now
             self._recent.append(now)
             return True
 
@@ -211,6 +216,7 @@ class LoginGuard:
                 if self._recent:
                     self._recent.pop()
                 return
+            client.last = now
             if client.failures >= self._max:
                 client.failures = 0
                 client.until = now + self._lock_sec
@@ -235,7 +241,9 @@ class LoginGuard:
         while self._recent and self._recent[0] < now - self._lock_sec:
             self._recent.popleft()
         for ip, client in list(self._clients.items()):
-            if client.failures == 0 and now >= client.until:
+            if now < client.until:
+                continue
+            if client.failures == 0 or now - client.last >= self._lock_sec:
                 del self._clients[ip]
 
 
