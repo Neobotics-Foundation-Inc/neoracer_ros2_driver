@@ -11,7 +11,7 @@ terminal on a Unix socket in a 0700 folder; this server is the only TCP listener
 - Login: the password of the account running the server, checked through
   PAM (service `neoracer-terminal`). Five wrong passwords from one address
   lock that address for 60 s, twenty from any addresses lock the login for
-  every address, and a wrong password is answered after 3 s.
+  every address, and a wrong password is answered after at least 3 s.
 - Session: a random cookie (HttpOnly, SameSite=Strict) kept in memory, ended
   after 30 minutes without requests or terminal traffic.
 - Network: logins only from the car's own networks, the access point and the
@@ -69,7 +69,8 @@ GLOBAL_LOCK_FAILURES = 20
 # How many client addresses the guard remembers; past that the oldest goes.
 LOCK_ADDRESSES = 1000
 # A wrong password is answered after this long, in the handler's own thread.
-# The wait is here because python3-pampy applies no PAM fail delay.
+# The app waits this long of its own; PAM adds its own fail delay when the
+# system has one, about 2 s on the car.
 FAIL_DELAY_SEC = 3.0
 # The car's own networks: NetworkManager's shared (access point) subnet, and the
 # router link through the drive board's USB-Ethernet bridge (nr_eth0).
