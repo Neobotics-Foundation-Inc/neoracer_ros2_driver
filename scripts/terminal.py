@@ -9,7 +9,9 @@ terminal outlives a reload or a dropped link (from SSH:
 terminal on a Unix socket in a 0700 folder; this server is the only TCP listener.
 
 - Login: the password of the account running the server, checked through
-  PAM (service `neoracer-terminal`). Five failures lock the login for 60 s.
+  PAM (service `neoracer-terminal`). Five wrong passwords from one address
+  lock that address for 60 s, twenty from any addresses lock the login for
+  every address, and a wrong password is answered after 3 s.
 - Session: a random cookie (HttpOnly, SameSite=Strict) kept in memory, ended
   after 30 minutes without requests or terminal traffic.
 - Network: logins only from the car's own networks, the access point and the
@@ -25,7 +27,9 @@ scripts/terminal_login.html.
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
@@ -60,6 +64,13 @@ PAM_SERVICE = 'neoracer-terminal'
 IDLE_SEC = 30 * 60
 LOCK_FAILURES = 5
 LOCK_SEC = 60.0
+# Wrong passwords from any addresses within LOCK_SEC that lock the login for all.
+GLOBAL_LOCK_FAILURES = 20
+# How many client addresses the guard remembers; past that the oldest goes.
+LOCK_ADDRESSES = 1000
+# A wrong password is answered after this long, in the handler's own thread.
+# The wait is here because python3-pampy applies no PAM fail delay.
+FAIL_DELAY_SEC = 3.0
 # The car's own networks: NetworkManager's shared (access point) subnet, and the
 # router link through the drive board's USB-Ethernet bridge (nr_eth0).
 AP_NETWORK = ipaddress.ip_network('10.42.0.0/24')
@@ -124,28 +135,107 @@ class Sessions:
             self._last.pop(token or '', None)
 
 
-class LoginGuard:
-    """Locks the login for LOCK_SEC after LOCK_FAILURES failures in a row."""
+@dataclass
+class _Client:
+    """One client address: its wrong passwords in a row, and when its lock ends."""
 
-    def __init__(self, failures: int = LOCK_FAILURES, lock_sec: float = LOCK_SEC) -> None:
+    failures: int = 0
+    until: float = 0.0
+
+
+class LoginGuard:
+    """
+    Locks the login after wrong passwords, per client address and for all.
+
+    An address with LOCK_FAILURES wrong passwords in a row is locked for
+    LOCK_SEC; a correct one clears its count. GLOBAL_LOCK_FAILURES wrong
+    passwords from any addresses within LOCK_SEC lock the login for every
+    address for LOCK_SEC. An attempt counts as a failure from begin(), before
+    the password is checked, until settle() reads it as a success, so attempts
+    in flight at the same time count too, and at most LOCK_FAILURES of them
+    from one address reach PAM.
+    """
+
+    def __init__(
+        self,
+        failures: int = LOCK_FAILURES,
+        lock_sec: float = LOCK_SEC,
+        global_failures: int = GLOBAL_LOCK_FAILURES,
+        addresses: int = LOCK_ADDRESSES,
+    ) -> None:
         self._max, self._lock_sec = failures, lock_sec
-        self._failures = 0
-        self._until = 0.0
+        self._global_max, self._addresses = global_failures, addresses
+        # Least recently seen first. An entry goes once its lock has ended
+        # with no failure counted, or when the table is full.
+        self._clients: dict[str, _Client] = {}
+        # When each failure, or attempt still in flight, began; any address.
+        self._recent: deque[float] = deque()
+        self._global_until = 0.0
         self._mutex = threading.Lock()
 
-    def locked(self, now: float) -> bool:
+    def __len__(self) -> int:
         with self._mutex:
-            return now < self._until
+            return len(self._clients)
 
-    def record(self, ok: bool, now: float) -> None:
+    def locked(self, ip: str, now: float) -> bool:
+        """Return True while `ip`, or the login for every address, is locked."""
         with self._mutex:
+            return self._locked(ip, now)
+
+    def begin(self, ip: str, now: float) -> bool:
+        """
+        Reserve one attempt from `ip`; return False while it may not try.
+
+        The attempt counts as a failure from here, so a flood of attempts at
+        once is held to LOCK_FAILURES password checks.
+        """
+        with self._mutex:
+            self._prune(now)
+            if self._locked(ip, now) or len(self._recent) >= self._global_max:
+                return False
+            client = self._clients.get(ip)
+            if client is not None and client.failures >= self._max:
+                return False
+            client = self._touch(ip)
+            client.failures += 1
+            self._recent.append(now)
+            return True
+
+    def settle(self, ip: str, ok: bool, now: float) -> None:
+        """Read a begun attempt as a success, clearing the count, or leave the failure and lock."""
+        with self._mutex:
+            client = self._touch(ip)
             if ok:
-                self._failures = 0
+                client.failures = 0
+                if self._recent:
+                    self._recent.pop()
                 return
-            self._failures += 1
-            if self._failures >= self._max:
-                self._failures = 0
-                self._until = now + self._lock_sec
+            if client.failures >= self._max:
+                client.failures = 0
+                client.until = now + self._lock_sec
+            self._prune(now)
+            if len(self._recent) >= self._global_max:
+                self._recent.clear()
+                self._global_until = now + self._lock_sec
+
+    def _locked(self, ip: str, now: float) -> bool:
+        client = self._clients.get(ip)
+        return now < self._global_until or (client is not None and now < client.until)
+
+    def _touch(self, ip: str) -> _Client:
+        """Return the entry for `ip`, made as needed and moved to the newest end."""
+        client = self._clients.pop(ip, None) or _Client()
+        self._clients[ip] = client
+        while len(self._clients) > self._addresses:
+            del self._clients[next(iter(self._clients))]
+        return client
+
+    def _prune(self, now: float) -> None:
+        while self._recent and self._recent[0] < now - self._lock_sec:
+            self._recent.popleft()
+        for ip, client in list(self._clients.items()):
+            if client.failures == 0 and now >= client.until:
+                del self._clients[ip]
 
 
 def client_allowed(ip: str, allow_lan: bool) -> bool:
@@ -549,8 +639,10 @@ class Context:
         start: Callable[[dict[str, Any]], None] | None = None,
         capture: Callable[[str], str | None] = scrollback,
         exports: Callable[[], Path] = export_folder,
+        fail_delay: float = FAIL_DELAY_SEC,
     ) -> None:
         self.sock = sock
+        self.fail_delay = fail_delay
         self.layout = layout or LayoutStore(layout_path())
         self._close = close
         self.closed: set[str] = set()
@@ -728,20 +820,28 @@ def make_handler(ctx: Context) -> type[BaseHTTPRequestHandler]:
                 self._send(404, b'Not found.', 'text/plain')
                 return
             now = time.time()
-            if ctx.guard.locked(now):
+            ip = self.client_address[0]
+            if not ctx.guard.begin(ip, now):
                 self._redirect('/?e=locked')
                 return
             length = min(int(self.headers.get('Content-Length') or 0), 4096)
             form = parse_qs(self.rfile.read(length).decode('utf-8', 'replace'))
             password = (form.get('password') or [''])[0]
-            ok = bool(password) and ctx.authenticate(ctx.user, password)
-            ctx.guard.record(ok, now)
+            ok = False
+            try:
+                ok = bool(password) and ctx.authenticate(ctx.user, password)
+            finally:
+                ctx.guard.settle(ip, ok, time.time())
             if not ok:
-                log.warning('Failed terminal login from %s', self.client_address[0])
-                self._redirect('/?e=locked' if ctx.guard.locked(now) else '/?e=password')
+                log.warning('Failed terminal login from %s', ip)
+                # The wait runs in this handler's thread; the server goes on
+                # serving other requests meanwhile.
+                time.sleep(ctx.fail_delay)
+                locked = ctx.guard.locked(ip, time.time())
+                self._redirect('/?e=locked' if locked else '/?e=password')
                 return
             token = ctx.sessions.create(now)
-            log.info('Terminal login from %s', self.client_address[0])
+            log.info('Terminal login from %s', ip)
             cookie = f'{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/'
             self._redirect('/', {'Set-Cookie': cookie})
 

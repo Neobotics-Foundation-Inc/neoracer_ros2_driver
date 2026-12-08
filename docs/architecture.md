@@ -255,8 +255,13 @@ does for every other unit). Standard library only, plus `pam` from
   tmux is 3.2a.
 - Login: the password of the account running the unit, through PAM service
   `neoracer-terminal` (`scripts/pam.d-neoracer-terminal`, installed to
-  `/etc/pam.d/` by `setup_user_env.sh`, 3 s fail delay). Five failures lock
-  the login for 60 s. Sessions are in memory and end after 30 minutes without
+  `/etc/pam.d/` by `setup_user_env.sh`). `terminal.py` answers a wrong
+  password after 3 s, in the request's own thread; python3-pampy applies no
+  PAM fail delay. Five wrong passwords in a row from one address lock that
+  address for 60 s, and twenty from any addresses within 60 s lock the login
+  for every address for 60 s. An attempt is counted before the password
+  check, so attempts in flight at once from one address are held to five
+  checks. Sessions are in memory and end after 30 minutes without
   requests or traffic. Logins come from the access point subnet (10.42.0.0/24,
   the hotspot of `scripts/setup_networking.sh`), the router link's subnet
   (192.168.10.0/24) and the car only, unless the profile's `car.yaml` sets
