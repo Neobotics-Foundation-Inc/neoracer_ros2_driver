@@ -661,12 +661,56 @@ class TestUpdate:
         assert 'labs-backup-<date>-<time>' in out
 
     def test_restarts_at_most_one_drive_dashboard(self, tmp_path):
+        # The running dashboard is disabled, so it comes after the enabled
+        # units; the enabled one stays stopped, because the running one
+        # publishes /drive.
         car, result = self._update(
             tmp_path, RC_ENABLED='neoracer-teleop neoracer-eps', RC_ACTIVE='neoracer-webteleop'
         )
         assert result.returncode == 0, result.stderr
-        assert car.calls()[-1] == 'sudo systemctl restart neoracer-teleop.service'
+        assert car.calls()[-2:] == [
+            'sudo systemctl restart neoracer-teleop.service',
+            'sudo systemctl restart neoracer-webteleop.service',
+        ]
         assert 'leaving neoracer-eps stopped' in result.stderr
+        assert 'Restarting the running on-demand units: neoracer-webteleop\n' in result.stdout
+
+    def test_restarts_a_running_terminal_app_after_the_enabled_units(self, tmp_path):
+        # The terminal app is installed disabled and started from the 8080
+        # page; left running, it would keep the old code after the update.
+        car, result = self._update(
+            tmp_path,
+            RC_ENABLED='neoracer-teleop neoracer-mapview',
+            RC_ACTIVE='neoracer-teleop neoracer-mapview neoracer-terminal',
+        )
+        assert result.returncode == 0, result.stderr
+        assert car.calls()[-3:] == [
+            'sudo systemctl restart neoracer-teleop.service',
+            'sudo systemctl restart neoracer-mapview.service',
+            'sudo systemctl restart neoracer-terminal.service',
+        ]
+        assert 'Restarting the running on-demand units: neoracer-terminal\n' in result.stdout
+
+    def test_a_stopped_terminal_app_is_left_stopped(self, tmp_path):
+        car, result = self._update(
+            tmp_path, RC_ENABLED='neoracer-teleop', RC_ACTIVE='neoracer-teleop'
+        )
+        assert result.returncode == 0, result.stderr
+        assert car.calls()[-1] == 'sudo systemctl restart neoracer-teleop.service'
+        assert 'neoracer-terminal' not in ' '.join(car.calls())
+        assert 'on-demand' not in result.stdout
+
+    def test_a_running_unit_that_is_enabled_is_restarted_once(self, tmp_path):
+        car, result = self._update(
+            tmp_path, RC_ENABLED='neoracer-teleop', RC_ACTIVE='neoracer-teleop'
+        )
+        assert result.returncode == 0, result.stderr
+        assert car.calls().count('sudo systemctl restart neoracer-teleop.service') == 1
+
+    def test_help_says_the_update_restarts_the_running_on_demand_units(self, car):
+        out = ' '.join(car.run('help').stdout.split())
+        assert 'then the on-demand units that are running' in out
+        assert "The terminal app's restart ends the shells in it" in out
 
     def test_a_failed_setup_restarts_nothing(self, tmp_path):
         package = tmp_path / 'package'
