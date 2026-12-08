@@ -257,8 +257,9 @@ does for every other unit). Standard library only, plus `pam` from
   `/etc/pam.d/` by `setup_user_env.sh`, 3 s fail delay). Five failures lock
   the login for 60 s. Sessions are in memory and end after 30 minutes without
   requests or traffic. Logins come from the access point subnet (10.42.0.0/24,
-  the hotspot of `scripts/setup_networking.sh`) and the car only, unless the
-  profile's `car.yaml` sets `terminal.allow_lan`.
+  the hotspot of `scripts/setup_networking.sh`), the router link's subnet
+  (192.168.10.0/24) and the car only, unless the profile's `car.yaml` sets
+  `terminal.allow_lan`.
 - Layout: a tree of terminals and splits in the profile's
   `terminal/layout.json`, versioned; a save over an older version returns
   409 and the current layout. The page places every terminal absolutely

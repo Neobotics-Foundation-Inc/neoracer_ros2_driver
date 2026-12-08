@@ -67,14 +67,19 @@ class TestRules:
         'ip, allow_lan, allowed',
         [
             ('10.42.0.15', False, True),
+            ('192.168.10.153', False, True),
             ('127.0.0.1', False, True),
             ('10.0.0.5', False, False),
+            ('192.168.11.5', False, False),
             ('10.0.0.5', True, True),
             ('not an ip', False, False),
         ],
     )
     def test_client_allowed(self, ip, allow_lan, allowed):
         assert term.client_allowed(ip, allow_lan) is allowed
+
+    def test_car_networks_are_the_access_point_and_the_router_link(self):
+        assert [str(n) for n in term.CAR_NETWORKS] == ['10.42.0.0/24', '192.168.10.0/24']
 
     @pytest.mark.parametrize(
         'origin, host, ok',
