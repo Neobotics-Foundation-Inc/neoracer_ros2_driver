@@ -1292,6 +1292,15 @@ Commands:
                           nvme      the data drive: a 256 MB write and read,
                                     free space, temperature, kernel log
                                     errors
+                          shake     hold the car and shake it on each axis,
+                                    then tap the deck, one timed step at a
+                                    time (teleop running)
+                          poke      press each connector in config/health.yaml
+                                    as its prompt says, one at a time (teleop
+                                    running)
+                        Shake and poke watch the input rail, throttling, the
+                        ESP32 link, USB, the drive, data writes and the scan
+                        rate, and name the step a fault happened in.
                         --seconds N sets the power and link time.
     help                Show this message.
 
@@ -1328,7 +1337,7 @@ _racecar_complete() {
             COMPREPLY=( $(compgen -W "--quick --json --strict --section --window --help" -- "$cur") )
             ;;
         health)
-            COMPREPLY=( $(compgen -W "all power link nvme --seconds --help" -- "$cur") )
+            COMPREPLY=( $(compgen -W "all power link nvme shake poke --seconds --help" -- "$cur") )
             ;;
         profile)
             if [[ $COMP_CWORD -eq 2 ]]; then

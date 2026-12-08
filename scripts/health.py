@@ -10,11 +10,18 @@
                             failures, unknown lines, reconnects
     racecar health nvme     the data drive: a 256 MB write and read, free
                             space, temperature, kernel log errors
+    racecar health shake    the car shaken on each axis and its deck tapped,
+                            one timed step at a time, while the input rail,
+                            the ESP32 link, USB, the drive and the scan rate
+                            are watched (scripts/health_watch.py)
+    racecar health poke     the same watch while each connector in
+                            config/health.yaml is pressed as its prompt says
 
 Each run writes report.md, report.json and samples.csv to
 <data root>/health/<time>/. Exit 1 when any check fails. The battery row
 needs teleop running (the controller publishes /battery/state); without it
-the row is skipped.
+the row is skipped. shake and poke need teleop running; without it they
+write one FAIL row and run no step.
 
 Ported from upstream's health.py. The power step reads the Jetson's board
 power monitor (INA3221, hwmon) and the SoC's over-current counters in place
@@ -58,27 +65,52 @@ from diagnose import (  # noqa: E402, I100  sibling script, after the path inser
     use_color,
     WARN,
 )
+import health_watch  # noqa: E402
 import sysinfo  # noqa: E402
 
 if TYPE_CHECKING:
     from neoracer_ros2_driver.battery import BatteryConfig
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / 'config'
-STEPS = ('power', 'link', 'nvme')
+STEPS = ('power', 'link', 'nvme', 'shake', 'poke')
+# `racecar health` and `all`; shake and poke run only when named.
+DEFAULT_STEPS = ('power', 'link', 'nvme')
+TITLES = {
+    'power': 'Power',
+    'link': 'ESP32 link',
+    'nvme': 'Data drive',
+    'shake': 'Shake test',
+    'poke': 'Poke test',
+}
 # The ESP32 sends a state frame every 5 ms.
 LINK_HZ = 200.0
 LINK_RATE_TOLERANCE = 0.025
-POWER_SEC = 30.0
+# Wait this long for the first state frame before calling teleop stopped. The
+# controller publishes /imu/fused only while it has a subscriber, read once a
+# second, so the first frame can take about 2 s.
+TELEOP_WAIT_SEC = 5.0
 
-# The INA3221's VDD_IN channel is the Jetson module's input, 5 V nominal; the
-# module takes 5 percent under that, and under INPUT_WARN_VOLTS the supply
-# has little margin left. Upstream reads the Pi's 5 V input the same way.
-INPUT_RAIL = 'VDD_IN'
-INPUT_MIN_VOLTS = 4.75
-INPUT_WARN_VOLTS = 4.85
-# The power monitor is read this often over I2C; a tight loop would hold the
-# bus and a core for the whole sample.
-INPUT_SAMPLE_SEC = 0.05
+SHAKE_SETUP = (
+    'Lift the car so its wheels are off the ground.',
+    'Hold it with both hands for every step.',
+)
+SHAKE_STEPS = (
+    ('still', 'Hold the car still.', 5.0),
+    ('left and right', 'Shake the car left and right.', 10.0),
+    ('forward and back', 'Shake the car forward and back.', 10.0),
+    ('up and down', 'Shake the car up and down.', 10.0),
+    ('deck taps', 'Tap the top deck with your fingertips, about twice a second.', 10.0),
+)
+POKE_SETUP = (
+    'Set the car on a box or stand so its wheels are off the ground.',
+    'Keep the top deck off for this test.',
+)
+POKE_STILL = ('still', 'Keep your hands off the car.', 5.0)
+POKE_SEC = 5.0
+# How a connector is handled unless its entry in config/health.yaml says
+# otherwise (`how: Press` for a lead that is never wiggled or pulled).
+POKE_HOW = 'Press and wiggle'
+POWER_SEC = 30.0
 
 SPEED_TEST_MB = 256
 SPEED_CHUNK_MB = 4
@@ -125,35 +157,36 @@ def sample_input_rail(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[tuple[float, float, float]]:
-    """Read the input rail every INPUT_SAMPLE_SEC for `seconds`; return (t, volts, watts)."""
+    """Read the input rail every sysinfo.INPUT_SAMPLE_SEC for `seconds`; return (t, V, W)."""
     start = clock()
     samples: list[tuple[float, float, float]] = []
     while (t := clock() - start) < seconds:
-        rail = read().get(INPUT_RAIL)
+        rail = read().get(sysinfo.INPUT_RAIL)
         if rail is None:
             break
         samples.append((t, rail['mv'] / 1000.0, rail['mw'] / 1000.0))
-        sleep(INPUT_SAMPLE_SEC)
+        sleep(sysinfo.INPUT_SAMPLE_SEC)
     return samples
 
 
 def classify_input(volts: float) -> str:
-    """Return OK, WARN (under INPUT_WARN_VOLTS) or FAIL (under INPUT_MIN_VOLTS)."""
-    if volts < INPUT_MIN_VOLTS:
+    """Return OK, WARN (under the input rail's warn level) or FAIL (under its minimum)."""
+    if volts < sysinfo.INPUT_MIN_VOLTS:
         return FAIL
-    return OK if volts >= INPUT_WARN_VOLTS else WARN
+    return OK if volts >= sysinfo.INPUT_WARN_VOLTS else WARN
 
 
 def input_row(samples: Sequence[tuple[float, float, float]], seconds: float) -> Check:
     if not samples:
-        return Check('power', 'input', SKIP, f'no {INPUT_RAIL} reading from the power monitor')
+        rail = sysinfo.INPUT_RAIL
+        return Check('power', 'input', SKIP, f'no {rail} reading from the power monitor')
     volts = [v for _, v, _ in samples]
     watts = [w for _, _, w in samples]
     low = min(volts)
-    under = sum(1 for v in volts if v < INPUT_MIN_VOLTS)
+    under = sum(1 for v in volts if v < sysinfo.INPUT_MIN_VOLTS)
     detail = (
         f'min {low:.3f} V, mean {statistics.fmean(volts):.3f} V, '
-        f'{100 * under / len(volts):.1f}% under {INPUT_MIN_VOLTS:.2f} V; '
+        f'{100 * under / len(volts):.1f}% under {sysinfo.INPUT_MIN_VOLTS:.2f} V; '
         f'{statistics.fmean(watts):.1f} W mean, {max(watts):.1f} W peak '
         f'({len(volts)} samples in {seconds:.0f} s)'
     )
@@ -504,6 +537,84 @@ def run_nvme(
 
 
 # ---------------------------------------------------------------------------
+# Shake and poke
+# ---------------------------------------------------------------------------
+
+
+def poke_connectors(config_dir: Path = CONFIG_DIR) -> list[dict[str, str]]:
+    """Return the poke list: config/health.yaml, or the car profile's list in its place."""
+    from neoracer_ros2_driver import car_profile
+
+    own = car_profile.read_yaml(car_profile.param_path('health')).get('poke')
+    listed = own if own else car_profile.read_yaml(config_dir / 'health.yaml').get('poke')
+    connectors = []
+    for c in listed or []:
+        if not (isinstance(c, dict) and c.get('name') and c.get('where')):
+            continue
+        connector = {'name': str(c['name']), 'where': str(c['where'])}
+        if c.get('how'):
+            connector['how'] = str(c['how'])
+        connectors.append(connector)
+    return connectors
+
+
+def shake_steps() -> list[health_watch.Step]:
+    return [health_watch.Step(*spec) for spec in SHAKE_STEPS]
+
+
+def poke_steps(connectors: Sequence[dict[str, str]]) -> list[health_watch.Step]:
+    steps = [health_watch.Step(*POKE_STILL)]
+    steps += [
+        health_watch.Step(c['name'], f'{c.get("how", POKE_HOW)} {c["where"]}.', POKE_SEC)
+        for c in connectors
+    ]
+    return steps
+
+
+def run_motion(
+    group: str,
+    setup: Sequence[str],
+    steps: list[health_watch.Step],
+    data_dir: Path,
+    out: Callable[[str], None] = print,
+    ask: Callable[[str], str] = input,
+) -> tuple[list[Check], dict[str, Any]]:
+    """Run the watch through `steps`; the first step is the still baseline."""
+    watch = health_watch.Watch(data_dir)
+    watch.start()
+    waited = 0.0
+    while watch.link_count == 0 and waited < TELEOP_WAIT_SEC:
+        time.sleep(0.2)
+        waited += 0.2
+    if watch.link_count == 0:
+        watch.stop()
+        detail = f'no {health_watch.LINK_TOPIC}; start teleop: racecar service start teleop'
+        return [Check(group, 'teleop', FAIL, detail)], {}
+    for line in setup:
+        out(line)
+    try:
+        health_watch.run_steps(steps, watch.clock, ask, out)
+    finally:
+        watch.stop()
+    # Before the still step the subscriptions are still starting; a gap
+    # there is theirs, not the car's.
+    found = watch.events + health_watch.rate_drops(steps, watch.scan_times)
+    events = sorted((e for e in found if e.t >= steps[0].start), key=lambda e: e.t)
+    checks = health_watch.step_checks(group, steps, events, watch.inputs)
+    record = [
+        {
+            't': round(e.t - watch.t0, 3),
+            'step': getattr(health_watch.step_of(e.t, steps), 'name', 'between steps'),
+            'kind': e.kind,
+            'detail': e.detail,
+        }
+        for e in events
+    ]
+    samples = [(t - watch.t0, v, w) for t, v, w in watch.inputs]
+    return checks, {'events': record, 'input_samples': samples}
+
+
+# ---------------------------------------------------------------------------
 # Report
 # ---------------------------------------------------------------------------
 
@@ -534,15 +645,26 @@ def render_lines(checks: Sequence[Check], color: bool = False) -> list[str]:
     return lines
 
 
-def report_markdown(stamp: str, car: str, checks: Sequence[Check], result: str) -> str:
+def report_markdown(
+    stamp: str,
+    car: str,
+    checks: Sequence[Check],
+    result: str,
+    events: Sequence[dict[str, Any]] = (),
+) -> str:
     lines = [f'# Health report {stamp}', '', f'Car: {car}', f'Result: {result}', '']
-    titles = {'power': 'Power', 'link': 'ESP32 link', 'nvme': 'Data drive'}
     for step in STEPS:
         rows = [c for c in checks if c.group == step]
         if not rows:
             continue
-        lines += [f'## {titles[step]}', '', '| Check | Result | Detail |', '| --- | --- | --- |']
+        lines += [f'## {TITLES[step]}', '', '| Check | Result | Detail |', '| --- | --- | --- |']
         lines += [f'| {c.name} | {c.status} | {c.detail} |' for c in rows]
+        lines.append('')
+    if events:
+        lines += ['## Events', '', '| Time (s) | Step | Kind | Detail |']
+        lines.append('| --- | --- | --- | --- |')
+        for e in events:
+            lines.append(f'| {e["t"]:.2f} | {e["step"]} | {e["kind"]} | {e["detail"]} |')
         lines.append('')
     return '\n'.join(lines)
 
@@ -565,7 +687,9 @@ def write_report(
         **extra,
     }
     (folder / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
-    (folder / 'report.md').write_text(report_markdown(stamp, car, checks, result))
+    (folder / 'report.md').write_text(
+        report_markdown(stamp, car, checks, result, extra.get('events', ()))
+    )
     with open(folder / 'samples.csv', 'w') as f:
         f.write('time_s,input_v,input_w\n')
         f.writelines(f'{t:.4f},{v:.3f},{w:.3f}\n' for t, v, w in samples)
@@ -583,7 +707,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from neoracer_ros2_driver import car_profile, data_root
 
-    steps = STEPS if args.step == 'all' else (args.step,)
+    steps = DEFAULT_STEPS if args.step == 'all' else (args.step,)
     health_dir = data_root.data_dir('health')
     now = datetime.now()
     stamp = now.strftime('%Y-%m-%d %H:%M:%S')
@@ -600,6 +724,14 @@ def main(argv: list[str] | None = None) -> int:
     if 'nvme' in steps:
         print('Checking the data drive.')
         rows, data = run_nvme()
+        checks += rows
+        extra.update(data)
+    if 'shake' in steps:
+        rows, data = run_motion('shake', SHAKE_SETUP, shake_steps(), health_dir)
+        checks += rows
+        extra.update(data)
+    if 'poke' in steps:
+        rows, data = run_motion('poke', POKE_SETUP, poke_steps(poke_connectors()), health_dir)
         checks += rows
         extra.update(data)
 

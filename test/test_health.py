@@ -45,7 +45,7 @@ class TestPower:
             1.0, read=_rails, clock=_clock(0.25), sleep=waits.append
         )
         assert samples == [(0.25, 5.072, 6.695), (0.5, 5.072, 6.695), (0.75, 5.072, 6.695)]
-        assert waits == [health.INPUT_SAMPLE_SEC] * 3
+        assert waits == [health.sysinfo.INPUT_SAMPLE_SEC] * 3
 
     def test_stops_without_a_power_monitor(self):
         samples = health.sample_input_rail(1.0, read=dict, clock=_clock(0.1), sleep=lambda s: None)
@@ -255,6 +255,23 @@ class TestReport:
         checks = [health.Check('link', 'frame rate', 'OK', '')]
         assert '## ESP32 link' in health.report_markdown('t', 'car1', checks, 'OK')
 
+    def test_titles_cover_every_step(self):
+        assert tuple(health.TITLES) == health.STEPS
+
+    def test_no_events_table_without_events(self):
+        md = health.report_markdown('t', 'car1', self._checks(), 'FAIL')
+        assert '## Events' not in md
+
+    def test_shake_and_poke_rows_render_last(self):
+        checks = self._checks() + [
+            health.Check('poke', 'battery', 'OK', 'min 5.070 V, no events'),
+            health.Check('shake', 'deck taps', 'OK', 'min 5.070 V, no events'),
+        ]
+        lines = health.render_lines(checks)
+        assert [ln for ln in lines if ln.isupper()] == ['POWER', 'NVME', 'SHAKE', 'POKE']
+        md = health.report_markdown('t', 'car1', checks, 'FAIL')
+        assert md.index('## Shake test') < md.index('## Poke test')
+
 
 class TestLink:
     def _report(self, **kw):
@@ -307,4 +324,8 @@ class TestLink:
         assert [(c.name, c.status) for c in rows] == [('esp32 link', 'FAIL')]
 
     def test_all_runs_link(self):
-        assert health.STEPS == ('power', 'link', 'nvme')
+        assert health.DEFAULT_STEPS == ('power', 'link', 'nvme')
+
+    def test_shake_and_poke_run_only_when_named(self):
+        assert health.STEPS == ('power', 'link', 'nvme', 'shake', 'poke')
+        assert health.DEFAULT_STEPS == health.STEPS[:3]
