@@ -6,7 +6,8 @@ throttle_node:
     # (the v1 +/-2500 offset): past that the servo is commanded beyond full
     # lock and stalls against the linkage. A value that is not a finite number
     # above 0 is logged and replaced by the fallback (0.17, 0.24, 0.625); an
-    # integer value is read as a number.
+    # integer value is read as a number, and a value that is not a number,
+    # such as `true` or a quoted number, is logged and replaced.
     max_speed_forward: 1.0
     max_speed_backward: 1.0
     max_steering: 0.625
@@ -36,7 +37,8 @@ throttle_node:
     # params/throttle.yaml of the car profile (~/.config/racecar). The lowest
     # active cap wins (mapping_speed_cap while mapping). A value that is not a
     # finite number above 0 is logged and replaced by 1.0. An integer value,
-    # such as speed_cap: 1, is read as a number.
+    # such as speed_cap: 1, is read as a number; a value that is not a number,
+    # such as `true` or a quoted number, is logged and replaced.
     speed_cap: 1.0
     # No steering trim here. The trim is set in the ESP32 firmware with
     # `trim set`, so it also applies to manual driving, and steering_trim_deg

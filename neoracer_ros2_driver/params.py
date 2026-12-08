@@ -6,8 +6,9 @@ hand-edited ``speed_cap: 1`` arrives from the YAML as an int, and the node
 stops at start over the missing ``.0``, before any check runs. The guards
 here declare the parameter dynamically typed, cast the value, and replace a
 value that fails the rule with the default, with an error line in the node's
-log, so the node runs on. The controller, the throttle node and the display
-node use them.
+log, so the node runs on. An int or a float is a number; a bool or a string,
+a quoted number included, is not, and falls back to the default. The
+controller, the throttle node and the display node use them.
 """
 
 import math
@@ -23,16 +24,18 @@ def declare_float_param(node: Node, name: str, default: float) -> float:
     A hand-edited ``steering_trim_deg: -5`` arrives from the YAML as an int,
     and a strictly-typed double parameter stops the node at start over the
     missing ``.0``. Declare dynamically typed and cast instead; fall back to
-    the default, with an error line, if the value is not a number at all.
+    the default, with an error line, if the value is not an int or a float.
+    A bool is an int in Python and ``float(True)`` is 1.0, so a YAML
+    ``max_speed_forward: true`` would read as full scale; a bool and a
+    string, a quoted number included, fall back as well.
     """
     value = node.declare_parameter(name, default, ParameterDescriptor(dynamic_typing=True)).value
-    try:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
-    except (TypeError, ValueError):
-        node.get_logger().error(
-            f"parameter '{name}' must be a number, got {value!r}; " f"using the default {default}"
-        )
-        return float(default)
+    node.get_logger().error(
+        f"parameter '{name}' must be a number, got {value!r}; using the default {default}"
+    )
+    return float(default)
 
 
 def declare_finite_param(node: Node, name: str, default: float) -> float:
