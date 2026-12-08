@@ -70,10 +70,9 @@ changed=0
 # could be enabled at boot. A boot link left from that unit would also start
 # the new unit at boot, although the new unit has no [Install] section. Setup
 # stops the old unit and removes the link. `-L` also finds a link whose unit
-# file is gone. The same loop keeps the terminal app off at boot: it starts
-# from its tile, and `racecar service enable terminal` lasts until the next
-# setup run.
-for svc in "${INSTALL_ONLY[@]}"; do
+# file is gone. The terminal app is left out: it has no older unit, and
+# `racecar service enable terminal` keeps it at boot, as upstream does.
+for svc in neoracer-autonomy.service; do
     link="$SYSTEMD_DIR/multi-user.target.wants/$svc"
     if [[ -L "$link" ]]; then
         sudo systemctl stop "$svc" 2>/dev/null || true
