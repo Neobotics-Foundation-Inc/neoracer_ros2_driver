@@ -173,6 +173,7 @@ _latest_status: dict[str, Any] = {
     'log_dir': str(Path.home() / 'logs' / 'latest'),
     'autonomy': {},
     'apps': [],
+    'network': [],
 }
 _monitor_running = True
 
@@ -1129,6 +1130,12 @@ def _refresh_apps() -> None:
         _latest_status['apps'] = apps
 
 
+def _refresh_network() -> None:
+    network = network_view()
+    with _status_lock:
+        _latest_status['network'] = network
+
+
 _last_view = 0.0
 _wake = threading.Event()
 
@@ -1334,8 +1341,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send(_read_page(_LAUNCH_PATH).encode(), 'text/html; charset=utf-8', 'no-store')
         elif route == '/api/status':
             if note_view():
-                # The cached snapshot may be minutes old; refresh what is cheap.
+                # The cached snapshot may be minutes old; refresh what is cheap,
+                # so the first page after a quiet spell has its apps and its
+                # network pill at once.
                 _refresh_apps()
+                _refresh_network()
             if query.get('refresh') == ['1']:
                 _refresh_apps()
             self._send_json(
