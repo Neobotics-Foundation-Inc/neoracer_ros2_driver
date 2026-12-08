@@ -56,6 +56,18 @@ NVME_SYS = Path('/sys/class/nvme/nvme0')
 NVME_TEMP_WARN_C = 70.0
 NVME_TEMP_FAIL_C = 80.0
 
+# The INA3221's VDD_IN channel is the Jetson module's input. NVIDIA's Jetson
+# Orin Nano Series data sheet, Recommended Operating Conditions, gives VDD_IN
+# as 4.75 V minimum, 5 V nominal and 5.25 V maximum for the 5 V module, so
+# `racecar health` fails the row under the data sheet's minimum and warns with
+# 0.1 V of margin left above it. Upstream reads the Pi's 5 V input the same way.
+# `racecar health` reads the rail every INPUT_SAMPLE_SEC over I2C; a tight
+# loop would hold the bus and a core for the whole sample.
+INPUT_RAIL = 'VDD_IN'
+INPUT_MIN_VOLTS = 4.75
+INPUT_WARN_VOLTS = 4.85
+INPUT_SAMPLE_SEC = 0.05
+
 # Rates published on /diagnostics, by status name, and the topics each one
 # stands for. The controller's ESP32 link report carries the state frame
 # rate, which is the rate of the three 200 Hz board topics

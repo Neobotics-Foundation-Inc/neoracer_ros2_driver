@@ -342,7 +342,13 @@ def test_health_dispatches_to_its_script(car, tmp_path):
 
 def test_health_in_help_and_completion():
     assert 'health [step]' in TEXT
-    assert 'COMPREPLY=( $(compgen -W "all power link nvme --seconds --help"' in TEXT
+    assert 'COMPREPLY=( $(compgen -W "all power link nvme shake poke --seconds --help"' in TEXT
+
+
+def test_health_help_names_shake_and_poke(car):
+    text = car.run('help').stdout
+    assert 'shake     hold the car and shake it on each axis' in text
+    assert 'poke      press each connector in config/health.yaml' in text
 
 
 class TestService:

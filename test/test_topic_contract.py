@@ -122,6 +122,11 @@ SCAN_READERS = (
     _dash('webteleop', 'teleop', 324),
     _dash('wallfollow', 'wallfollow', 173),
     _overview(61),
+    End(
+        'racecar health shake and poke',
+        'scripts/health_watch.py:244 (qos_profile_sensor_data)',
+        BE,
+    ),
     End('autonomy_node', f'{AUTONOMY_NODE}:188 (raw)', BE),
     End('slam_toolbox', 'launch/autonomy.launch.py (sensor data QoS)', BE),
     End('AMCL', 'launch/autonomy.launch.py localizer:=amcl (sensor data QoS)', BE),
@@ -204,6 +209,8 @@ TABLE = (
                 'launch/lidar.launch.py',
                 "DeclareLaunchArgument('output_topic', default_value='scan')",
             ),
+            ('scripts/health_watch.py', "SCAN_TOPIC = '/scan'"),
+            ('scripts/health_watch.py', 'create_subscription(LaserScan, SCAN_TOPIC,'),
         ),
     ),
     Row(
@@ -214,8 +221,21 @@ TABLE = (
             End(LIB, PHYSICS, BE),
             _overview(62),
             _dash('webteleop', 'teleop', 327, 'qos_profile_sensor_data, raw'),
+            End(
+                'racecar health shake and poke',
+                'scripts/health_watch.py:243 (qos_profile_sensor_data)',
+                BE,
+            ),
         ),
-        evidence=((CONTROLLER, "create_publisher(Imu, '/imu/fused', 10)"),),
+        evidence=(
+            (CONTROLLER, "create_publisher(Imu, '/imu/fused', 10)"),
+            ('scripts/health_watch.py', "LINK_TOPIC = '/imu/fused'"),
+            (
+                'scripts/health_watch.py',
+                'create_subscription(Imu, LINK_TOPIC, on_imu, qos_profile_sensor_data)',
+            ),
+        ),
+        note='racecar health shake and poke read the gaps between frames (0.9.1 F11)',
     ),
     Row(
         '/mag',
@@ -248,7 +268,7 @@ TABLE = (
             _dash('webteleop', 'teleop', 331, 'depth 10', REL),
             End('8080 dashboard', 'scripts/dashboard.py:233 (depth 10)', REL),
             End('battery guard', 'scripts/battery_guard.py:342 (depth 10)', REL),
-            End('racecar health', 'scripts/health.py:260 (depth 10)', REL),
+            End('racecar health', 'scripts/health.py:288 (depth 10)', REL),
         ),
         evidence=(
             (CONTROLLER, "create_publisher(BatteryState, '/battery/state', 10)"),
@@ -326,7 +346,8 @@ TABLE = (
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
             End('racecar status', 'scripts/diagnose.py:915 (best effort)', BE),
             End('8080 dashboard', 'scripts/dashboard.py:211 (depth 10)', REL),
-            End('racecar health', 'scripts/health.py:314 (depth 10)', REL),
+            End('racecar health', 'scripts/health.py:342 (depth 10)', REL),
+            End('racecar health shake and poke', 'scripts/health_watch.py:250 (depth 10)', REL),
         ),
         evidence=(
             (
@@ -337,6 +358,10 @@ TABLE = (
             (
                 'scripts/health.py',
                 "create_subscription(DiagnosticArray, '/diagnostics', record, 10)",
+            ),
+            (
+                'scripts/health_watch.py',
+                "create_subscription(DiagnosticArray, '/diagnostics', on_diagnostics, 10)",
             ),
         ),
         note=(
