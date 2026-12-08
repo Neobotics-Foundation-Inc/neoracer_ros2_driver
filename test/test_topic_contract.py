@@ -248,7 +248,7 @@ TABLE = (
             _dash('webteleop', 'teleop', 331, 'depth 10', REL),
             End('8080 dashboard', 'scripts/dashboard.py:233 (depth 10)', REL),
             End('battery guard', 'scripts/battery_guard.py:342 (depth 10)', REL),
-            End('racecar health', 'scripts/health.py:255 (depth 10)', REL),
+            End('racecar health', 'scripts/health.py:257 (depth 10)', REL),
         ),
         evidence=(
             (CONTROLLER, "create_publisher(BatteryState, '/battery/state', 10)"),
@@ -326,7 +326,7 @@ TABLE = (
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
             End('racecar status', 'scripts/diagnose.py:915 (best effort)', BE),
             End('8080 dashboard', 'scripts/dashboard.py:211 (depth 10)', REL),
-            End('racecar health', 'scripts/health.py:309 (depth 10)', REL),
+            End('racecar health', 'scripts/health.py:311 (depth 10)', REL),
         ),
         evidence=(
             (
