@@ -162,8 +162,16 @@ class TestNvme:
             'nvme nvme0: 8/0/0 default/read/poll queues\n'
             'usb 1-2.2: new high-speed USB device number 5 using tegra-xusb\n'
             'tegra tachometer overflow\n'
+            'nvme nvme0: Shutdown timeout set to 8 seconds\n'
         )
         assert health.kernel_row(log).status == 'OK'
+
+    def test_kernel_log_drops_the_boot_notice_before_counting(self):
+        log = 'nvme nvme0: Shutdown timeout set to 8 seconds\n'
+        log += 'nvme nvme0: resetting controller\n'
+        row = health.kernel_row(log)
+        assert row.status == 'FAIL' and row.detail.startswith('1 NVMe, 0 PCIe, 0 USB')
+        assert 'resetting controller' in row.detail
 
     @pytest.mark.parametrize(
         'line',

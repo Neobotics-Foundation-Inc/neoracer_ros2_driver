@@ -135,6 +135,9 @@ USB_ERROR = re.compile(
     r'|xhci\S*.*(transfer error|timeout)',
     re.IGNORECASE,
 )
+# Lines the Jetson's kernel prints at every boot that match a pattern above
+# but report nothing wrong. The kernel log row drops them before it counts.
+KERNEL_NOTICES = (re.compile(r'nvme\S*: Shutdown timeout set to \d+ seconds'),)
 
 Run = Callable[..., Any]
 
@@ -492,7 +495,7 @@ def kernel_row(text: str | None) -> Check:
     """Check this boot's kernel log for NVMe, PCIe and USB errors."""
     if text is None:
         return Check('nvme', 'kernel log', SKIP, 'journalctl unavailable')
-    lines = text.splitlines()
+    lines = [ln for ln in text.splitlines() if not any(p.search(ln) for p in KERNEL_NOTICES)]
     nvme = [ln for ln in lines if NVME_ERROR.search(ln)]
     pcie = [ln for ln in lines if PCIE_ERROR.search(ln)]
     usb = [ln for ln in lines if USB_ERROR.search(ln)]
