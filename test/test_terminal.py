@@ -535,7 +535,7 @@ class TestDroppedConnections:
 
     def test_main_serves_through_this_server(self):
         source = Path(term.__file__).read_text()
-        assert "Server(('', PORT), make_handler(Context(sock)))" in source
+        assert "server = Server(('', PORT), make_handler(Context(sock)))" in source
 
 
 class TestLayout:
