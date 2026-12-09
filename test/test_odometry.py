@@ -161,6 +161,7 @@ def _odom_controller(controller, source='integrated'):
         _firmware_odometry = node._firmware_odometry
         _odometry_due = node._odometry_due
         _publish_odometry = node._publish_odometry
+        _wanted = node._wanted
 
         def __init__(self):
             self._odometry = OdomIntegrator() if source == 'integrated' else None
@@ -169,6 +170,7 @@ def _odom_controller(controller, source='integrated'):
             self.odom_frame, self.base_frame = 'odom', 'base_link'
             self.sent = []
             self.transforms = []
+            self.imu_sent = []
             self._odom_tf = None
             self._pub_odom_integrated = SimpleNamespace(publish=self.sent.append)
             self._yaw_axis = 2
@@ -181,7 +183,8 @@ def _odom_controller(controller, source='integrated'):
             self._orientation_valid = True
             self._ag_order = list(controller_lib.IDENTITY_AXIS_ORDER)
             self._ag_sign = list(controller_lib.IDENTITY_AXIS_SIGN)
-            self.imu_pub = SimpleNamespace(publish=lambda msg: None)
+            self.imu_pub = SimpleNamespace(publish=self.imu_sent.append)
+            self._listened = {}
             self.now_ns = 1_000_000_000
 
         def get_logger(self):
@@ -214,6 +217,21 @@ def _feed(node, data):
 
 
 class TestControllerOdometry:
+    def test_odometry_runs_with_no_subscriber_on_the_gated_topics(self, controller):
+        # Upstream's pit_node builds nothing here without a subscriber. The
+        # controller gates /imu/fused, /odom and /encoder/speed only: racecar
+        # status counts /odom/integrated over its window, so it and the
+        # transform go out on every due frame, fed by an Imu message that is
+        # built whether or not /imu/fused is published.
+        node = _odom_controller(controller)
+        node.tf_on()
+        node._listened = {id(node.imu_pub): False, id(node._pub_odom_integrated): False}
+        _feed(node, _s_frame(vx=0.5, gz=0.9))
+        _feed(node, _s_frame(vx=0.5, gz=0.9))
+        assert node.imu_sent == []
+        assert len(node.sent) == len(node.transforms) == 1
+        assert node._odometry.state.omega == pytest.approx(0.9)
+
     def test_yaw_is_body_z(self, controller):
         node = _odom_controller(controller)
         node._integrate_odometry(1_000_000_000, 0.5, [0.0, 0.0, 0.0])

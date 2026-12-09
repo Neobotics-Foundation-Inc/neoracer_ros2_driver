@@ -1,0 +1,24 @@
+# Connectors for `racecar health poke` (scripts/health.py), in prompt order.
+# `where` finishes the prompt "Press and wiggle ...". A connector with
+# `how: Press` is pressed home and never wiggled or pulled; its prompt reads
+# "Press ...". The lead between the Jetson and the drive board carries the
+# board's USB hub (the ESP32 serial port, the LED matrix and the router link),
+# and a replug under power has damaged a board, so it is pressed only. The
+# battery plug is pressed only because a lost pack lead powers the Jetson
+# off with no clean shutdown. A car's own list in the car profile,
+# params/health.yaml with the same `poke:` key, replaces this one.
+poke:
+  - name: board USB
+    where: the drive board's USB lead where it enters the Jetson, without loosening it
+    how: Press
+  - name: lidar cable
+    where: the lidar's Ethernet cable, at the lidar and at the drive board
+  - name: camera USB
+    where: the camera's USB lead, at the camera and at the Jetson
+  - name: display lead
+    where: the LED matrix's lead, at the matrix and at the drive board
+  - name: receiver lead
+    where: the handset receiver's lead, at the receiver and at the drive board
+  - name: battery
+    where: the battery plug and its lead to the power module, without pulling it
+    how: Press

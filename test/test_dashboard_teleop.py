@@ -124,6 +124,21 @@ def test_update_clamps(params):
     assert tp.update_params({'speed': 0.2}) == ['speed 0.2']
 
 
+def test_update_skips_a_value_that_is_not_a_finite_number(params):
+    # The clamp alone would turn a NaN speed or angle into 1.0.
+    before = dict(params)
+    assert tp.update_params({'speed': math.nan, 'angle': math.inf}) == []
+    assert params == before
+
+
+def test_the_profile_skips_a_value_that_is_not_a_finite_number(params):
+    tp.YAML_PATH.parent.mkdir(parents=True)
+    tp.YAML_PATH.write_text('speed: .nan\nangle: 0.6\n')
+    tp.load_params()
+    assert tp._params['speed'] == 0.0  # the shipped value, which cannot drive
+    assert tp._params['angle'] == 0.6
+
+
 # ---- command mapping ----
 
 

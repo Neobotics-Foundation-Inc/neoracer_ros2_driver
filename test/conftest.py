@@ -1,9 +1,13 @@
 """Shared test helpers: load scripts/*.py by path (scripts/ is not a package)."""
 
+from http.server import ThreadingHTTPServer
 import importlib.util
+import json
 from pathlib import Path
 import sys
+import threading
 from types import ModuleType
+import urllib.request
 
 import pytest
 
@@ -40,6 +44,49 @@ def load_script(name: str) -> ModuleType:
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def load_controller() -> ModuleType:
+    """
+    Import controller.py; off the car, with a stand-in serial module for the caller only.
+
+    The stand-in and the module loaded with it leave sys.modules again, so the
+    other test files still skip what needs pyserial.
+    """
+    try:
+        import serial  # noqa: F401
+    except ImportError:
+        pass
+    else:
+        return pytest.importorskip('neoracer_ros2_driver.controller')
+    fake = ModuleType('serial')
+    fake.SerialException = OSError  # type: ignore[attr-defined]
+    sys.modules['serial'] = fake
+    try:
+        return pytest.importorskip('neoracer_ros2_driver.controller')
+    finally:
+        sys.modules.pop('serial', None)
+        sys.modules.pop('neoracer_ros2_driver.controller', None)
+
+
+def post_json(handler: type, path: str, body: dict) -> bytes:
+    """
+    Serve a dashboard's Handler on a free local port, POST `body` as JSON and return the reply.
+
+    json.dumps writes a float NaN as NaN and infinity as Infinity, and
+    json.loads reads them back, so a test posts what a request made by hand
+    can carry.
+    """
+    server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f'http://127.0.0.1:{server.server_address[1]}{path}'
+        request = urllib.request.Request(url, data=json.dumps(body).encode(), method='POST')
+        with urllib.request.urlopen(request, timeout=5) as reply:
+            return reply.read()
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 @pytest.fixture(scope='session', autouse=True)

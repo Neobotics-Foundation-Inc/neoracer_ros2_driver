@@ -7,6 +7,7 @@ field, and frames are synthetic BGR images carrying a painted stripe, sent
 as JPEG the way the NeoRacer's camera node sends them.
 """
 
+import math
 from pathlib import Path
 
 from conftest import load_script
@@ -149,6 +150,14 @@ def test_update_marks_only_real_changes(params):
     assert lf.update_params({'speed': 0.0}) == []
     assert lf.update_params({'speed': 0.2}) == ['speed 0.2']
     assert lf._marks[-1][1] == 'speed 0.2'
+
+
+def test_update_skips_a_value_that_is_not_a_finite_number(params):
+    # The clamp alone would turn a NaN speed into MAX_SPEED.
+    lf.update_params({'speed': 0.2})
+    before = dict(params)
+    assert lf.update_params({'speed': math.nan, 'angle_kp': math.inf, 'h_low': math.nan}) == []
+    assert params == before
 
 
 # ---- threshold and contour ----
@@ -294,6 +303,15 @@ def test_the_profile_loads_over_the_defaults(params):
     assert lf._params['h_high'] == 179  # from the defaults
 
 
+def test_the_profile_skips_a_value_that_is_not_a_finite_number(params):
+    lf.YAML_PATH.parent.mkdir(parents=True)
+    lf.YAML_PATH.write_text('speed: .nan\nh_low: .inf\nangle_kp: 2.0\n')
+    lf.load_params()
+    assert lf._params['speed'] == 0.0  # the shipped value, which cannot drive
+    assert lf._params['h_low'] == yaml_value('h_low')
+    assert lf._params['angle_kp'] == 2.0
+
+
 def test_logs_go_to_the_data_root(data_root_dir, monkeypatch):
     monkeypatch.undo()  # the module's own value, not the per-test folder
     assert lf.LOG_DIR == data_root_dir / 'dashboards' / 'linefollow'
@@ -313,7 +331,11 @@ def test_stop_stops_a_car_that_has_lost_the_line(node):
     feed(node, frame())  # the line is lost; the last command is held
     lf.update_params({'speed': 0})  # the page's Stop
     node._actuate()
-    assert node._pub.msgs[-1].drive.speed == 0.0
+    msg = node._pub.msgs[-1]
+    # The steering is 0 too, so the servo holds still; the page keeps the
+    # controller's own command.
+    assert msg.drive.speed == 0.0 and msg.drive.steering_angle == 0.0
+    assert node._steer_cmd != 0.0 and lf._state['steer'] == round(node._steer_cmd, 3)
 
 
 def test_a_slider_raised_after_stop_keeps_zero_while_the_line_is_lost(node):
@@ -324,7 +346,9 @@ def test_a_slider_raised_after_stop_keeps_zero_while_the_line_is_lost(node):
     node._actuate()
     lf.update_params({'speed': 0.4})  # the slider raised with the line still lost
     node._actuate()
-    assert node._pub.msgs[-1].drive.speed == 0.0
+    msg = node._pub.msgs[-1]
+    assert msg.drive.speed == 0.0
+    assert msg.drive.steering_angle == pytest.approx(-node._steer_cmd)  # steering is back
 
 
 def test_a_lowered_slider_caps_a_held_command(node):

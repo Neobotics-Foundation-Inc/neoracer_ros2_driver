@@ -39,8 +39,10 @@ with the whole browser side in one HTML file.
 
 Every page loads the shared NeoRacer styles, fonts, logos, charts and theme
 from `/ui/`, which each server answers through `scripts/webui.py`. Each page
-has the Dark and Light themes, and `lost.js` covers a page whose server has
-stopped with a link back to the apps page on 8080.
+has the Dark and Light themes, `lost.js` covers a page whose server has
+stopped with a link back to the apps page on 8080, and `battery.js` asks that
+page for the battery guard's level and shows its banner while the battery is
+low.
 
 `/drive` comes from a timer, never from a browser post. In webteleop a
 command older than `cmd_timeout` reads as released, so a closed tab, a
@@ -50,7 +52,11 @@ instead of driving the last command forever.
 Steering is negated on publish: the pages and controllers use the student
 convention, positive right, and positive on `/drive` turns the NeoRacer left
 (REP-103, verified on the car). Speed on `/drive` is capped at 1.0 in every
-dashboard. The NeoRacer mux forwards `/drive` with no software deadman; the
+dashboard. In wallfollow, smartfollow, linefollow and pursuit the steering on
+`/drive` is 0 while the speed slider that governs the published speed is at
+0, so the servo holds still until the car is asked to move; the page's
+overlay, chart and log keep the controller's own command, so a car on a
+stand still shows its numbers. The NeoRacer mux forwards `/drive` with no software deadman; the
 handset's mode switch is the physical gate, and every shipped yaml has its
 speed at 0.0. With the handset off or out of range the ESP32 follows `/drive`
 too, so the handset stays on while a dashboard drives.
@@ -69,7 +75,10 @@ top when it exists. Save writes only the profile file (seeded from the
 defaults on the first save) and rewrites its numbers in place so the comments
 survive. The file it replaces goes to the profile's `history/`. The shipped
 file stays unchanged, so a driver update keeps a car's tuning. smartfollow's
-`wall` and `car` blocks and eps's `nominal` block merge key by key.
+`wall` and `car` blocks and eps's `nominal` block merge key by key. A value
+that reads as NaN or infinity, in the profile file or in a posted form, is
+skipped (`limits.drop_non_finite`), so the shipped or the old value stays
+where the dashboard's clamp would have turned it into its top.
 
 The names are the scripts' own: webteleop's file is `dashboards/teleop.yaml`.
 camlabel has no Save; its preview settings take the profile's
@@ -202,8 +211,9 @@ browser buttons/keys ─▶ POST /cmd ─▶ _cmd ─┐                       �
   publishes current as NaN; `battery_reading` turns it into None, because
   JSON cannot carry NaN and the page would stop updating.
 - POST /text records text for the 8x8 dot matrix, and `_actuate` sends it on
-  `/dotmatrix/text` once. The panel holds and scrolls the last text, so
-  sending it again would restart the scroll. The NeoRacer's matrix takes no
+  `/dotmatrix/text` once. The panel holds and scrolls the last text and
+  restarts the scroll on every write, so `led_matrix_node` writes a text only
+  when it differs from the last one written. The NeoRacer's matrix takes no
   pixels and the car has no LED strip, so upstream's pixel and LED editors
   are not here.
 - Charts are drawn by the shared `/ui/charts.js`.
@@ -310,6 +320,6 @@ Their READMEs have the details.
 `test_dashboard_camlabel.py`, `test_dashboard_pursuit.py`,
 `test_dashboard_eps.py` and `test_dashboard_smartfollow.py` load each module
 by name through `load_script` and need no ROS graph, camera, or browser.
-`test/test_setup_dashboards.py` runs `setup_dashboards.sh` against a
-temporary unit folder and `checkouts.py` against old checkouts built in a
-temporary folder.
+The dashboard install tests in `test/test_setup_scripts.py` run
+`setup_dashboards.sh` against a temporary unit folder and `checkouts.py`
+against old checkouts built in a temporary folder.

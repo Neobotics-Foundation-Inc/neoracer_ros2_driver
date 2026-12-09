@@ -21,7 +21,7 @@ from types import FrameType
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from diagnostic_msgs.msg import DiagnosticStatus
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
@@ -42,13 +42,16 @@ import webui  # noqa: E402
 
 PORT = 8080
 
-# Home page apps. Core apps start at boot. The lab dashboards start when
-# opened and stop with Clear apps, through `sudo -n systemctl` and the
-# sudoers drop-in /etc/sudoers.d/neoracer. `exclusive` apps publish /drive,
-# so one runs at a time. `needs` names what an app reads: the camera, or
-# inference, which turns the camera on too.
+# Home page apps. Core apps start at boot, except Terminal, which starts when
+# opened. The lab dashboards start when opened and stop with Clear apps, through
+# `sudo -n systemctl` and the sudoers drop-in /etc/sudoers.d/neoracer.
+# `exclusive` apps publish /drive, so one runs at a time. `needs` names what an
+# app reads: the camera, or inference, which turns the camera on too.
 # fmt: off
 APPS: list[dict[str, Any]] = [
+    {'id': 'terminal', 'name': 'Terminal', 'icon': 'terminal', 'port': 8091,
+     'group': 'core', 'unit': 'neoracer-terminal', 'exclusive': False, 'startable': True,
+     'desc': 'Open a terminal'},
     {'id': 'jupyter', 'name': 'JupyterLab', 'icon': 'notebook', 'port': 8888,
      'group': 'core', 'unit': 'neoracer-jupyter', 'exclusive': False, 'startable': False,
      'desc': 'Notebooks and code'},
@@ -57,25 +60,25 @@ APPS: list[dict[str, Any]] = [
      'desc': 'Build and load maps'},
     {'id': 'wallfollow', 'name': 'Wall Follow', 'icon': 'wall', 'port': 8081,
      'group': 'apps', 'unit': 'neoracer-wallfollow', 'exclusive': True, 'startable': True,
-     'desc': 'Follow walls with the lidar.'},
+     'desc': 'Follow walls with the lidar'},
     {'id': 'camlabel', 'name': 'Camera Label', 'icon': 'tag', 'port': 8082,
      'group': 'apps', 'unit': 'neoracer-camlabel', 'exclusive': False, 'startable': True,
-     'desc': 'Capture camera frames and label them for training.', 'needs': 'camera'},
+     'desc': 'Capture camera frames and label them for training', 'needs': 'camera'},
     {'id': 'pursuit', 'name': 'Pure Pursuit', 'icon': 'target', 'port': 8083,
      'group': 'apps', 'unit': 'neoracer-pursuit', 'exclusive': True, 'startable': True,
-     'desc': 'Follow a detected target with the camera.', 'needs': 'inference'},
+     'desc': 'Follow a detected target with the camera', 'needs': 'inference'},
     {'id': 'eps', 'name': 'Policy Search', 'icon': 'refresh', 'port': 8084,
      'group': 'apps', 'unit': 'neoracer-eps', 'exclusive': True, 'startable': True,
-     'desc': 'Tune a gap follower from the result of each run.'},
+     'desc': 'Tune a gap follower from the result of each run'},
     {'id': 'smartfollow', 'name': 'Smart Follow', 'icon': 'merge', 'port': 8085,
      'group': 'apps', 'unit': 'neoracer-smartfollow', 'exclusive': True, 'startable': True,
-     'desc': 'Follow a detected car, or the walls when none is in view.', 'needs': 'inference'},
+     'desc': 'Follow a detected car, or the walls when none is in view', 'needs': 'inference'},
     {'id': 'linefollow', 'name': 'Line Follow', 'icon': 'line', 'port': 8086,
      'group': 'apps', 'unit': 'neoracer-linefollow', 'exclusive': True, 'startable': True,
-     'desc': 'Follow a colored line with the camera.', 'needs': 'camera'},
+     'desc': 'Follow a colored line with the camera', 'needs': 'camera'},
     {'id': 'webteleop', 'name': 'Web Teleop', 'icon': 'gamepad', 'port': 8087,
      'group': 'apps', 'unit': 'neoracer-webteleop', 'exclusive': True, 'startable': True,
-     'desc': 'Drive from the browser with camera and lidar.'},
+     'desc': 'Drive from the browser with camera and lidar'},
 ]
 
 # Features: parts of the car that cost CPU and can be turned off. The camera
@@ -83,11 +86,11 @@ APPS: list[dict[str, Any]] = [
 # restarts teleop. Autonomy is its own unit, started from the map viewer.
 FEATURES: list[dict[str, Any]] = [
     {'id': 'camera', 'name': 'Camera', 'icon': 'camera',
-     'desc': 'Turn the USB camera on or off.'},
+     'desc': 'Turn the USB camera on or off'},
     {'id': 'detections', 'name': 'Detections', 'icon': 'target',
-     'desc': 'Turn the YOLO detection node on or off.'},
+     'desc': 'Turn the YOLO detection node on or off'},
     {'id': 'autonomy', 'name': 'Autonomy', 'icon': 'radar',
-     'desc': 'Mapping or localization.'},
+     'desc': 'Mapping or localization'},
 ]
 # fmt: on
 TELEOP_UNIT = 'neoracer-teleop.service'
@@ -103,7 +106,10 @@ RATE_WINDOW_SEC = 3.0
 MAPVIEW_PORT = 8088
 # /autonomy/status arrives at 1 Hz; older than this, the node has stopped.
 AUTONOMY_STALE_SEC = 5.0
-SYSTEM_HEALTH_REFRESH_SEC = 60.0
+# The Data, Junction and Throttling chips.
+SYSTEM_HEALTH_REFRESH_SEC = 15.0
+# The network pill: NetworkManager and `ip` are read this often while a page polls.
+NETWORK_REFRESH_SEC = 15.0
 # Rates, nodes, and app states are measured only while a page polls: the rate
 # subscriptions wake the process for every message, a large share of a core.
 # They stop VIEW_IDLE_SEC after the last request.
@@ -132,13 +138,22 @@ MONITORED: dict[str, dict[str, Any]] = {
 RATE_TOPICS = [
     '/motor',
     '/mux_out',
-    '/imu/fused',
-    '/odom',
     '/joy',
     '/scan',
     '/camera/color',
     '/edgetpu/inference',
 ]
+# Every topic in the rates table; the 200 Hz board topics take the state
+# frame rate from the controller's link report on /diagnostics
+# (sysinfo.DIAGNOSTIC_RATE_TOPICS), so the page holds no subscription on them.
+DISPLAY_RATE_TOPICS = [
+    *RATE_TOPICS,
+    '/imu/fused',
+    '/odom',
+]
+# A parse failure or a reconnect keeps the Link chip yellow this long.
+LINK_PROBLEM_HOLD_SEC = 60.0
+LINK_STALE_SEC = 5.0
 
 log = logging.getLogger('dashboard')
 
@@ -158,6 +173,7 @@ _latest_status: dict[str, Any] = {
     'log_dir': str(Path.home() / 'logs' / 'latest'),
     'autonomy': {},
     'apps': [],
+    'network': [],
 }
 _monitor_running = True
 
@@ -186,6 +202,16 @@ class _RateSampler(Node):
         self._topics = list(topics)
         self._subs: dict[str, Any] = {}
         self.attached_at: float | None = None
+        # The rates a publisher reports on /diagnostics, by topic, with when
+        # each last arrived, and the controller's link report: one small
+        # message a second, so the subscription stays while no page is open.
+        self._diagnostic_rates: dict[str, float] = {}
+        self._diagnostic_last_update: dict[str, float] = {}
+        self._link: tuple[dict[str, float], float] | None = None
+        self._link_problem_at: float | None = None
+        self._diagnostics_sub = self.create_subscription(
+            DiagnosticArray, '/diagnostics', self._record_diagnostics, 10
+        )
         # 1 Hz and latched: the autonomy card costs one small message a second.
         self._autonomy: tuple[dict[str, str], float] | None = None
         latched = QoSProfile(
@@ -196,12 +222,17 @@ class _RateSampler(Node):
         self._autonomy_sub = self.create_subscription(
             DiagnosticStatus, '/autonomy/status', self._record_autonomy, latched
         )
+        # 1 Hz and latched too: the battery guard's level.
+        self._estimate: tuple[dict[str, str], float] | None = None
+        self._estimate_sub = self.create_subscription(
+            DiagnosticStatus, '/battery/estimate', self._record_estimate, latched
+        )
         # The pack voltage as (volts, monotonic stamp), kept while no page is
-        # open so the history has no gaps. None until the first /battery
+        # open so the history has no gaps. None until the first /battery/state
         # message; pre-V1.1 firmware never sends one.
         self._battery: tuple[float, float] | None = None
         self._battery_sub = self.create_subscription(
-            BatteryState, '/battery', self._record_battery, self._qos
+            BatteryState, '/battery/state', self._record_battery, 10
         )
 
     def _record(self, topic: str) -> None:
@@ -212,6 +243,22 @@ class _RateSampler(Node):
             cutoff = now - self._window
             while dq and dq[0] < cutoff:
                 dq.popleft()
+
+    def _record_diagnostics(self, msg: DiagnosticArray) -> None:
+        updates: dict[str, float] = {}
+        sysinfo.read_diagnostic_rates(msg, updates)
+        if not updates:
+            return
+        now = time.monotonic()
+        link = sysinfo.read_link_status(msg)
+        with self._lock:
+            if link is not None:
+                self._link = (link, now)
+                if link.get('level', 0) >= 1:
+                    self._link_problem_at = now
+            self._diagnostic_rates.update(updates)
+            for topic in updates:
+                self._diagnostic_last_update[topic] = now
 
     def _record_battery(self, msg: BatteryState) -> None:
         self._battery = (float(msg.voltage), time.monotonic())
@@ -228,6 +275,29 @@ class _RateSampler(Node):
         values = {kv.key: kv.value for kv in msg.values}
         with self._lock:
             self._autonomy = (values, time.monotonic())
+
+    def _record_estimate(self, msg: DiagnosticStatus) -> None:
+        values = {kv.key: kv.value for kv in msg.values}
+        with self._lock:
+            self._estimate = (values, time.monotonic())
+
+    def estimate(self) -> tuple[dict[str, str] | None, float | None]:
+        """Return the last /battery/estimate values and their age in seconds."""
+        with self._lock:
+            if self._estimate is None:
+                return None, None
+            values, at = self._estimate
+            return dict(values), time.monotonic() - at
+
+    def link(self) -> tuple[dict[str, float] | None, float | None, float | None]:
+        """Return the last ESP32 link report, its age, and the age of its last problem."""
+        with self._lock:
+            now = time.monotonic()
+            problem = None if self._link_problem_at is None else now - self._link_problem_at
+            if self._link is None:
+                return None, None, problem
+            report, at = self._link
+            return dict(report), now - at, problem
 
     def autonomy(self) -> tuple[dict[str, str] | None, float | None]:
         """Return the last /autonomy/status values and their age in seconds."""
@@ -278,8 +348,20 @@ class _RateSampler(Node):
         return lambda _msg: self._record(topic)
 
     def measure_hz(self, topic: str) -> float | None:
-        """Return the arrival rate (Hz) over the window, or None when no data."""
+        """
+        Return the rate (Hz) for a topic, or None when no data.
+
+        The board's 200 Hz topics are read from the controller's link report
+        on /diagnostics; the rest are measured from arrival timestamps over
+        the window.
+        """
         with self._lock:
+            if topic in sysinfo.DIAGNOSTIC_RATE_TOPICS:
+                now = time.monotonic()
+                last_update = self._diagnostic_last_update.get(topic)
+                if last_update is None or now - last_update > self._window:
+                    return None
+                return self._diagnostic_rates[topic]
             dq = self._stamps.get(topic)
             if dq is None:
                 return None
@@ -300,7 +382,7 @@ class _RateSampler(Node):
 
 _sampler: _RateSampler | None = None
 # The System Health page's sensor panels (overview.Overview once main() runs),
-# and its history charts: the battery voltage from /battery, the junction
+# and its history charts: the battery voltage from /battery/state, the junction
 # temperature and memory in use from the monitor loop.
 _overview: Any = None
 _battery_history = overview.History()
@@ -409,8 +491,13 @@ def temperature_health(celsius: float | None) -> dict[str, str]:
     return health(label, 'dead', f'{celsius:.1f} C', 'HOT')
 
 
-def data_root_health() -> dict[str, str]:
-    """Report where the car's data goes and its free space; missing or read-only is a fault."""
+def data_root_health(temp: float | None = None) -> dict[str, str]:
+    """
+    Report where the car's data goes, its free space and the drive's temperature.
+
+    Missing or read-only is a fault. `temp` is the drive's hwmon reading,
+    None on the car's kernel, which exposes none.
+    """
     from neoracer_ros2_driver import data_root
 
     label = 'Data root'
@@ -424,8 +511,43 @@ def data_root_health() -> dict[str, str]:
     detail = f'{root}, {free:.0f} GB free'
     if data_root.session_problem():
         return health(label, 'dead', f'{detail}, not writable', 'Not writable')
+    if temp is not None:
+        detail += f', {temp:.0f} C'
+        if temp >= sysinfo.NVME_TEMP_FAIL_C:
+            return health(label, 'dead', detail, 'Drive too hot')
     if free < DATA_WARN_FREE_GB:
         return health(label, 'stale', detail, 'Low space')
+    if temp is not None and temp >= sysinfo.NVME_TEMP_WARN_C:
+        return health(label, 'stale', detail, 'Drive hot')
+    return health(label, 'healthy', detail)
+
+
+def link_view(
+    report: dict[str, float] | None, age: float | None, problem_age: float | None
+) -> dict[str, str]:
+    """
+    Return the Link chip: the controller's ESP32 link report.
+
+    Yellow for a minute after a parse failure, a reconnect or a gap over the
+    stall mark; red with no report or no frames.
+    """
+    label = 'ESP32 link'
+    if report is None or age is None or age > LINK_STALE_SEC:
+        return health(label, 'dead', 'No report', 'No report')
+    rate = report.get('rate_hz', 0.0)
+    totals = [
+        (int(report.get('parse_failures', 0)), 'parse failures'),
+        (int(report.get('unknown_lines', 0)), 'unknown lines'),
+        (int(report.get('reconnects', 0)), 'reconnects'),
+    ]
+    seen = [f'{n} {what}' for n, what in totals if n]
+    detail = f'{rate:.0f} Hz. ' + (
+        f'Since teleop started: {", ".join(seen)}' if seen else 'No parse failures'
+    )
+    if report.get('level', 0) >= 2 or rate < 1:
+        return health(label, 'dead', detail, 'No frames')
+    if problem_age is not None and problem_age < LINK_PROBLEM_HOLD_SEC:
+        return health(label, 'stale', detail, 'Frames lost')
     return health(label, 'healthy', detail)
 
 
@@ -447,7 +569,7 @@ def throttle_health(flags: int | None, active: list[str]) -> dict[str, str]:
 def _collect_system_health() -> dict[str, dict[str, str]]:
     """Slow-refresh diagnostics: the data root, the junction temperature, throttling."""
     return {
-        'data': data_root_health(),
+        'data': data_root_health(sysinfo.read_nvme_temp()),
         'temperature': temperature_health(sysinfo.read_soc_temp()),
         'throttling': throttle_health(*sysinfo.read_throttled()),
     }
@@ -458,10 +580,37 @@ BATTERY_V_LOW = 11.1
 BATTERY_V_MIN = 10.8
 BATTERY_V_MAX = 12.6
 BATTERY_STALE_SEC = 15.0
+# neoracer-battery-guard publishes /battery/estimate at 1 Hz; older than this
+# it has stopped, and the page shows no estimate.
+ESTIMATE_STALE_SEC = 5.0
 
 
-def _battery_host() -> dict[str, Any] | None:
-    """Battery reading for /api/host and the apps page: volts, percent, age and state, or None."""
+def estimate_view(values: dict[str, str] | None, age: float | None) -> dict[str, Any] | None:
+    """Return the battery guard's /battery/estimate for the page, or None when it is stale."""
+    if values is None or age is None or age > ESTIMATE_STALE_SEC:
+        return None
+
+    def num(key: str) -> float | None:
+        try:
+            return float(values.get(key, ''))
+        except ValueError:
+            return None
+
+    return {
+        'level': values.get('level', 'ok'),
+        'minutes_left': num('minutes_left'),
+        'power_w': num('power_w'),
+        'soc': num('soc'),
+    }
+
+
+def _battery_host(estimate: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """
+    Battery reading for /api/host and the apps page, or None before the first reading.
+
+    volts, percent, age and state from the pack voltage, and the battery
+    guard's estimate when the caller passes one.
+    """
     sampler = _sampler
     reading = sampler.battery() if sampler is not None else None
     if reading is None:
@@ -481,14 +630,98 @@ def _battery_host() -> dict[str, Any] | None:
         'pct': round(pct * 100),
         'age_s': round(age, 1),
         'state': state,
+        'estimate': estimate,
     }
 
 
-# Battery state -> (card status, problem word).
+def current_battery() -> dict[str, Any] | None:
+    """Return the battery reading with the guard's estimate, for /api/status and /api/battery."""
+    estimate = estimate_view(*(_sampler.estimate() if _sampler else (None, None)))
+    return _battery_host(estimate)
+
+
+NETWORK_KINDS = {'ethernet': 'Ethernet', 'wifi': 'Wi-Fi'}
+
+
+def _cmd(argv: list[str], run: Callable[..., Any]) -> str:
+    try:
+        r = run(argv, capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+    return r.stdout if r.returncode == 0 else ''
+
+
+def network_view(run: Callable[..., Any] = subprocess.run) -> list[dict[str, str]]:
+    """
+    Return one row per Ethernet and Wi-Fi interface for the 8080 network pill.
+
+    Each row: device, kind (Ethernet, Wi-Fi, Access point), state
+    (connected or NetworkManager's state), network (SSID or connection
+    name), and address (IPv4 with prefix, or '').
+    """
+    addresses: dict[str, str] = {}
+    for line in _cmd(['ip', '-4', '-o', 'addr'], run).splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[1] not in addresses:
+            addresses[parts[1]] = parts[3]
+    rows = []
+    devices = _cmd(['nmcli', '-t', '-f', 'DEVICE,TYPE,STATE,CONNECTION', 'device'], run)
+    for line in devices.splitlines():
+        device, kind, state, connection = (line.split(':', 3) + ['', '', ''])[:4]
+        if kind not in NETWORK_KINDS:
+            continue
+        label, network = NETWORK_KINDS[kind], connection
+        if kind == 'wifi' and connection:
+            mode, _, ssid = _cmd(
+                [
+                    'nmcli',
+                    '-g',
+                    '802-11-wireless.mode,802-11-wireless.ssid',
+                    'con',
+                    'show',
+                    connection,
+                ],
+                run,
+            ).partition('\n')
+            network = ssid.strip() or connection
+            if mode.strip() == 'ap':
+                label = 'Access point'
+        rows.append(
+            {
+                'device': device,
+                'kind': label,
+                'state': 'connected' if state.startswith('connected') else state,
+                'network': network,
+                'address': addresses.get(device, ''),
+            }
+        )
+    return rows
+
+
+def clock_view(now: float) -> dict[str, Any]:
+    """Return the car's time, UTC offset, and zone name, so the page shows the car's clock."""
+    local = time.localtime(now)
+    return {'epoch': now, 'utc_offset': float(local.tm_gmtoff), 'zone': local.tm_zone}
+
+
+def lab_origin(origin: str | None, host: str | None) -> str | None:
+    """Return `origin` when an app page on this car (its own port) may read /api/battery."""
+    if not origin or not host:
+        return None
+    o, h = urlparse(origin), urlparse(f'//{host}')
+    ports = {a['port'] for a in APPS if a['port']}
+    if o.scheme == 'http' and o.hostname == h.hostname and o.port in ports:
+        return origin
+    return None
+
+
+# Battery state -> (card status, problem word). Below 10.8 V the board has
+# stopped the motor; the guard's own words, Low battery and Charge now, are
+# on the page's badge and banner.
 BATTERY_VIEW = {
     'ok': ('healthy', ''),
     'low': ('stale', 'Low'),
-    'charge': ('dead', 'CHARGE NOW'),
+    'charge': ('dead', 'Empty'),
     'stale': ('stale', 'No reading'),
 }
 
@@ -677,7 +910,10 @@ def app_ready(port: int, timeout: float = READY_TIMEOUT_SEC) -> bool:
     conn = http.client.HTTPConnection('127.0.0.1', port, timeout=timeout)
     try:
         conn.request('GET', '/')
-        conn.getresponse().read(0)
+        # The whole answer, so the app finishes its write. A connection closed
+        # with the page unread cuts the app off mid-write, and Python's
+        # http.server prints a traceback in the app's journal for it.
+        conn.getresponse().read()
         return True
     except (OSError, http.client.HTTPException):
         return False
@@ -897,6 +1133,12 @@ def _refresh_apps() -> None:
         _latest_status['apps'] = apps
 
 
+def _refresh_network() -> None:
+    network = network_view()
+    with _status_lock:
+        _latest_status['network'] = network
+
+
 _last_view = 0.0
 _wake = threading.Event()
 
@@ -942,6 +1184,8 @@ def _monitor_loop() -> None:
     # block; an unguarded call here once killed the whole thread on boot.
     last_system_health = 0.0
     system_health: dict[str, dict[str, str]] = {}
+    last_network = 0.0
+    network: list[dict[str, str]] = []
     while _monitor_running:
         try:
             overview.sample_system(
@@ -990,25 +1234,31 @@ def _monitor_loop() -> None:
             warming = _sampler is not None and _sampler.warming()
             # A topic whose node was launched off reads Off, as its card does.
             off = {c['topic'] for c in node_cards.values() if c['status'] == 'off'}
-            for topic in RATE_TOPICS:
+            for topic in DISPLAY_RATE_TOPICS:
                 hz = _measure_hz(topic)
                 if topic in off and hz is None:
                     rates[topic] = {'hz': None, 'stale': False, 'off': True}
-                elif warming and hz is None:
+                elif warming and hz is None and topic not in sysinfo.DIAGNOSTIC_RATE_TOPICS:
                     rates[topic] = {'hz': None, 'stale': False, 'warming': True}
                 else:
                     rates[topic] = {'hz': hz, 'stale': hz is None or hz < 0.5}
 
             now = time.monotonic()
+            if now - last_network >= NETWORK_REFRESH_SEC:
+                network = network_view()
+                last_network = now
             if now - last_system_health >= SYSTEM_HEALTH_REFRESH_SEC:
                 system_health = _collect_system_health()
                 last_system_health = now
-            # The battery changes faster than the 60 s health refresh; merge it
+            # The battery changes faster than the 15 s health refresh; merge it
             # in every tick.
             health_now = dict(system_health)
             battery = _battery_card()
             if battery is not None:
                 health_now['battery'] = battery
+            health_now['link'] = link_view(
+                *(_sampler.link() if _sampler is not None else (None, None, None))
+            )
 
             snapshot = {
                 'timestamp': time.strftime('%Y-%m-%d %H:%M:%S'),
@@ -1021,7 +1271,8 @@ def _monitor_loop() -> None:
                 'log_dir': str(Path.home() / 'logs' / 'latest'),
                 'autonomy': autonomy_view(*(_sampler.autonomy() if _sampler else (None, None))),
                 'apps': app_list(unit_states(_app_units())),
-                'battery': _battery_host(),
+                'battery': current_battery(),
+                'network': network,
                 'host': socket.gethostname(),
             }
 
@@ -1075,8 +1326,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
     Serve the pages, their JSON, the camera's latest frame, and /ui/ (shared files).
 
     GET: /, /launch and /health are HTML; /api/status, /api/ready, /api/host,
-    /api/overview and /api/history are JSON; /api/overview/color.jpg is the
-    camera frame. POST: /api/open, /api/feature, /api/clear-apps and
+    /api/battery, /api/overview and /api/history are JSON; /api/overview/color.jpg
+    is the camera frame. POST: /api/open, /api/feature, /api/clear-apps and
     /api/clear-log.
     """
 
@@ -1093,11 +1344,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send(_read_page(_LAUNCH_PATH).encode(), 'text/html; charset=utf-8', 'no-store')
         elif route == '/api/status':
             if note_view():
-                # The cached snapshot may be minutes old; refresh what is cheap.
+                # The cached snapshot may be minutes old; refresh what is cheap,
+                # so the first page after a quiet spell has its apps and its
+                # network pill at once.
                 _refresh_apps()
+                _refresh_network()
             if query.get('refresh') == ['1']:
                 _refresh_apps()
-            self._send_json(200, {**get_status(), 'features': features_view()})
+            self._send_json(
+                200,
+                {
+                    **get_status(),
+                    'battery': current_battery(),
+                    'clock': clock_view(time.time()),
+                    'features': features_view(),
+                },
+            )
         elif route == '/api/ready':
             app = next((a for a in APPS if a['id'] == query.get('app', [''])[0]), None)
             if app is None:
@@ -1108,6 +1370,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._serve_health()
         elif route == '/api/host':
             self._serve_host()
+        elif route == '/api/battery':
+            origin = lab_origin(self.headers.get('Origin'), self.headers.get('Host'))
+            cors = {'Access-Control-Allow-Origin': origin, 'Vary': 'Origin'} if origin else {}
+            self._send_json(200, {'battery': current_battery()}, cors)
         elif route == '/api/overview':
             self._serve_overview()
         elif route == '/api/overview/color.jpg':
@@ -1127,12 +1393,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_json(self, code: int, data: Any) -> None:
+    def _send_json(self, code: int, data: Any, headers: dict[str, str] | None = None) -> None:
         body = json.dumps(data).encode()
         self.send_response(code)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 

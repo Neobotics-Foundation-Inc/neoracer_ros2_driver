@@ -9,7 +9,7 @@ angle mapping is exercised on both.
 
 import math
 
-from conftest import load_script
+from conftest import load_script, post_json
 import pytest
 from sensor_msgs.msg import LaserScan
 import yaml
@@ -215,6 +215,22 @@ class TestTuning:
         assert wf.set_max_speed(4.0) == wf.MAX_SPEED
         assert wf.set_max_speed(-1.0) == 0.0
 
+    def test_the_profile_skips_a_value_that_is_not_a_finite_number(self, wf, params):
+        wf.YAML_PATH.parent.mkdir(parents=True)
+        wf.YAML_PATH.write_text('speed: .nan\nkp: .inf\nlook_angle: 60.0\n')
+        wf.load_params()
+        assert wf._params['speed'] == 0.0  # the shipped value, which cannot drive
+        assert wf._params['kp'] == yaml.safe_load(wf.DEFAULTS_PATH.read_text())['kp']
+        assert wf._params['look_angle'] == 60.0
+
+    def test_a_posted_value_that_is_not_a_finite_number_is_skipped(self, wf, params):
+        # The clamp alone would turn a NaN speed into MAX_SPEED and a NaN kp
+        # into a full lock.
+        before = dict(params)
+        body = {'speed': math.nan, 'kp': math.inf, 'kd': 0.5}
+        assert post_json(wf.Handler, '/params', body) == b'ok'
+        assert params == {**before, 'kd': 0.5}
+
 
 class Recorder:
     """Stands in for the /drive publisher and keeps what was published."""
@@ -226,22 +242,32 @@ class Recorder:
         self.msgs.append(msg)
 
 
-class TestLiveSpan:
-    @pytest.fixture
-    def node(self, wf, monkeypatch, tmp_path):
-        monkeypatch.setattr(wf, 'YAML_PATH', tmp_path / 'wallfollow.yaml')
-        monkeypatch.setattr(wf, 'LIDAR_MOUNT_YAW_DEG', 0.0)
-        wf._params.clear()
-        wf.load_params()
-        monkeypatch.setattr(wf.Node, '__init__', lambda self, name: None)
-        monkeypatch.setattr(
-            wf.WallFollowNode, 'create_publisher', lambda *a, **k: Recorder(), raising=False
-        )
-        monkeypatch.setattr(
-            wf.WallFollowNode, 'create_subscription', lambda *a, **k: None, raising=False
-        )
-        return wf.WallFollowNode()
+@pytest.fixture
+def node(wf, monkeypatch, tmp_path):
+    monkeypatch.setattr(wf, 'YAML_PATH', tmp_path / 'wallfollow.yaml')
+    monkeypatch.setattr(wf, 'LIDAR_MOUNT_YAW_DEG', 0.0)
+    wf._params.clear()
+    wf.load_params()
+    monkeypatch.setattr(wf.Node, '__init__', lambda self, name: None)
+    monkeypatch.setattr(
+        wf.WallFollowNode, 'create_publisher', lambda *a, **k: Recorder(), raising=False
+    )
+    monkeypatch.setattr(
+        wf.WallFollowNode, 'create_subscription', lambda *a, **k: None, raising=False
+    )
+    return wf.WallFollowNode()
 
+
+def lopsided_scan():
+    # The left wall is 0.6 m away and the right one 1.2 m; the rear is blank.
+    msg = make_scan()
+    for i in range(len(msg.ranges)):
+        raw = math.degrees(msg.angle_min + i * msg.angle_increment)
+        msg.ranges[i] = float('inf') if abs(raw) > 135 else (0.6 if raw > 0 else 1.2)
+    return msg
+
+
+class TestLiveSpan:
     def blind_rear_scan(self):
         # Walls 0.6 m away all round the live span; the rear 90 degrees blank.
         msg = make_scan(fill=0.6)
@@ -261,22 +287,33 @@ class TestLiveSpan:
         node._scan_cb(self.blind_rear_scan())
         assert node._pub.msgs
 
-    def lopsided_scan(self):
-        # The left wall is 0.6 m away and the right one 1.2 m; the rear is blank.
-        msg = make_scan()
-        for i in range(len(msg.ranges)):
-            raw = math.degrees(msg.angle_min + i * msg.angle_increment)
-            msg.ranges[i] = float('inf') if abs(raw) > 135 else (0.6 if raw > 0 else 1.2)
-        return msg
-
     def test_a_static_look_angle_past_the_live_span_still_sees_the_walls(self, wf, node):
         wf._params.update(mode=0, look_angle=150.0, speed=0.2)
-        node._scan_cb(self.lopsided_scan())
+        node._scan_cb(lopsided_scan())
         overlay = wf._state['overlay']
         assert overlay['look_angle'] == wf.LIVE_HALF_DEG
         assert overlay['error'] > 0  # more room on the right steers right
 
     def test_a_negative_static_look_angle_never_steers_at_the_near_wall(self, wf, node):
         wf._params.update(mode=0, look_angle=-55.0, speed=0.2)
-        node._scan_cb(self.lopsided_scan())
+        node._scan_cb(lopsided_scan())
         assert wf._state['overlay']['error'] >= 0
+
+
+class TestSteeringAtStop:
+    def test_a_slider_at_zero_publishes_steering_zero(self, wf, node):
+        # The servo holds still until the car is asked to move; the overlay
+        # keeps the controller's own command, so a car on a stand shows it.
+        wf._params.update(mode=0, look_angle=45.0, speed=0.0)
+        node._scan_cb(lopsided_scan())
+        msg = node._pub.msgs[-1]
+        assert msg.drive.speed == 0.0 and msg.drive.steering_angle == 0.0
+        assert wf._state['overlay']['steer'] != 0.0
+
+    def test_a_raised_slider_publishes_the_command(self, wf, node):
+        wf._params.update(mode=0, look_angle=45.0, speed=0.2)
+        node._scan_cb(lopsided_scan())
+        msg = node._pub.msgs[-1]
+        assert msg.drive.speed == pytest.approx(0.2)
+        assert msg.drive.steering_angle == pytest.approx(-wf._state['overlay']['steer'], abs=1e-3)
+        assert msg.drive.steering_angle != 0.0

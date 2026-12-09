@@ -86,10 +86,11 @@ class TestTopicSpecs:
         spec = next(s for s in diag.SENSOR_TOPICS if s.topic == '/edgetpu/inference')
         assert spec.nominal == cap
 
-    def test_no_stream_is_diagnostic_sourced(self, diag):
-        # The USB camera node reports no rates on /diagnostics, so every
-        # stream is counted.
-        assert diag.DIAGNOSTIC_SOURCED == set()
+    def test_reported_rates_come_from_diagnostics(self, diag):
+        # The controller reports the state frame rate itself, so the three
+        # 200 Hz board topics are not counted. The USB camera node reports
+        # no rate, so the camera is.
+        assert diag.DIAGNOSTIC_SOURCED == {'/imu/fused', '/odom', '/encoder/speed'}
 
     def test_every_nominal_sits_well_above_the_stall_line(self, diag):
         # A nominal near STALL_HZ would turn an ordinary dip into a FAIL. The
@@ -189,8 +190,10 @@ class TestRateChecks:
             assert ';' not in detail and detail.endswith(' Hz'), spec.topic
 
     def test_sample_is_carried_in_the_data_column(self, diag):
+        # /encoder/speed takes its rate from the link report (DIAGNOSTIC_SOURCED).
         spec = diag.TopicSpec('/encoder/speed', 'Encoder', 100.0)
         ros = self._ros(diag, {'/encoder/speed': 200})
+        ros.reported = {'/encoder/speed': 100.0}
         ros.values = {'/encoder/speed': SimpleNamespace(data=1.5)}
         check = diag.rate_checks('sensors', [spec], ros)[0]
         assert (check.status, check.data) == (diag.OK, '+1.50 m/s')
@@ -203,7 +206,9 @@ class TestRateChecks:
 
     def test_missing_sample_does_not_change_the_status(self, diag):
         spec = diag.TopicSpec('/encoder/speed', 'Encoder', 100.0)
-        check = diag.rate_checks('sensors', [spec], self._ros(diag, {'/encoder/speed': 200}))[0]
+        ros = self._ros(diag, {'/encoder/speed': 200})
+        ros.reported = {'/encoder/speed': 100.0}
+        check = diag.rate_checks('sensors', [spec], ros)[0]
         assert (check.status, check.data) == (diag.OK, 'no sample captured')
 
     def test_stopped_stack_fails_every_row(self, diag):
@@ -270,6 +275,9 @@ class TestSampleWindow:
         # Shorter windows measure the ESP32 stream too noisily to judge and
         # hold too few battery frames.
         assert diag.DEFAULT_WINDOW >= 5.0
+
+    def test_diagnostic_names_cover_every_diagnostic_sourced_topic(self, diag):
+        assert set().union(*diag.DIAGNOSTIC_RATE_NAMES.values()) == diag.DIAGNOSTIC_SOURCED
 
 
 def _vec(x, y, z):
@@ -554,9 +562,12 @@ def network(diag, monkeypatch, tmp_path):
     for key in NETWORK_ENV:
         monkeypatch.delenv(key, raising=False)
 
-    def run(eth='', nmcli='', target='', iface='nr_eth0'):
+    def run(eth='', nmcli='', target='', iface='nr_eth0', ssid=''):
+        # The fake matches command prefixes in table order, so the hotspot
+        # profile's name comes before the generic nmcli entry.
         table = {
             f'ip -4 -o addr show {iface} ': eth,
+            f'nmcli -g 802-11-wireless.ssid con show {diag.AP_CONNECTION}': ssid,
             'nmcli': nmcli,
             'systemctl get-default': target,
         }
@@ -618,7 +629,13 @@ class TestCheckNetwork:
         rows = network(nmcli='HomeNet:wlP1p1s0\n')
         assert rows['nr_eth0 router'].status == rows['hotspot'].status == diag.WARN
 
-    def test_hotspot_reports_the_configured_ssid(self, network, diag, tmp_path):
+    def test_hotspot_names_the_network_the_radio_broadcasts(self, network, diag):
+        # The profile's name, read from NetworkManager, wins over the setting:
+        # one car broadcast another name than the one in networking.env.
+        up = network(nmcli='neoracer-ap:wlP1p1s0\n', ssid='neoracer-0\n')['hotspot']
+        assert (up.status, up.detail) == (diag.OK, 'neoracer-0 up on wlP1p1s0')
+
+    def test_hotspot_falls_back_to_the_configured_ssid(self, network, diag, tmp_path):
         _networking_env(tmp_path, 'RACECAR_AP_SSID="neoracer-7"\nRACECAR_WIFI_IFACE=wlan0\n')
         detail = network(nmcli='neoracer-ap:wlan0\n')['hotspot'].detail
         assert detail == 'neoracer-7 up on wlan0'
@@ -753,6 +770,21 @@ class TestJetsonSystem:
             '306 MHz'
         )
         assert diag.gpu_check(None).status == diag.SKIP
+
+
+class TestNvmeRow:
+    def test_row_only_with_the_drives_hwmon_entry(self, diag, monkeypatch):
+        # The car's kernel exposes no hwmon entry for the drive, so no row.
+        assert 'nvme' not in _system(diag, monkeypatch, read_nvme_temp=None)
+        row = _system(diag, monkeypatch, read_nvme_temp=57.4)['nvme']
+        assert (row.status, row.detail) == (diag.OK, '57 C')
+
+    @pytest.mark.parametrize(
+        'temp, status',
+        [(57.0, 'OK'), (69.9, 'OK'), (70.0, 'WARN'), (79.9, 'WARN'), (80.0, 'FAIL')],
+    )
+    def test_temperature_bands(self, diag, temp, status):
+        assert diag.nvme_check(temp).status == status
 
 
 class TestDataRoot:
@@ -890,6 +922,9 @@ class TestDevices:
 
     def test_the_data_unit_is_a_service_row(self, diag):
         assert 'neoracer-data' in diag.SERVICE_UNITS
+
+    def test_battery_guard_is_a_service_row(self, diag):
+        assert 'neoracer-battery-guard' in diag.SERVICE_UNITS
 
     def test_lidar_link_up(self, diag, devices, monkeypatch):
         _usb0(devices.net)
@@ -1075,3 +1110,127 @@ class TestTurnedOff:
         running = diag.features.running(tmp_path)
         row = diag.Check('sensors', 'YOLO inference', diag.FAIL, 'not published')
         assert diag.note_turned_off([row], running)[0].status == diag.SKIP
+
+
+class TestLinkCheck:
+    def _ros(self, diag, reports):
+        return diag.RosResult(available=True, link=reports)
+
+    def _report(self, **kw):
+        base = {'rate_hz': 200.0, 'gap_ms': 5.0, 'parse_failures': 0, 'unknown_lines': 0}
+        return {**base, 'reconnects': 0, **kw}
+
+    def test_clean_link(self, diag):
+        c = diag.link_check(self._ros(diag, [self._report(), self._report()]))
+        assert c.status == 'OK' and c.detail.startswith('200 Hz, longest gap 5 ms')
+        assert c.group == 'sensors' and c.name == 'esp32 link'
+
+    def test_old_losses_only_listed(self, diag):
+        old = self._report(parse_failures=4, unknown_lines=1)
+        c = diag.link_check(self._ros(diag, [old, old]))
+        assert c.status == 'OK' and '4 parse failures, 1 unknown lines' in c.detail
+
+    def test_new_parse_failure_warns(self, diag):
+        reports = [self._report(), self._report(parse_failures=2)]
+        assert diag.link_check(self._ros(diag, reports)).status == 'WARN'
+
+    def test_gap_over_the_stall_mark_warns(self, diag):
+        reports = [self._report(), self._report(gap_ms=60.0)]
+        c = diag.link_check(self._ros(diag, reports))
+        assert c.status == 'WARN' and 'longest gap 60 ms' in c.detail
+
+    def test_reconnect_in_the_window_fails(self, diag):
+        reports = [self._report(), self._report(reconnects=1)]
+        assert diag.link_check(self._ros(diag, reports)).status == 'FAIL'
+
+    def test_a_stalled_link_fails(self, diag):
+        reports = [self._report(rate_hz=0.0, gap_ms=0.0)]
+        assert diag.link_check(self._ros(diag, reports)).status == 'FAIL'
+
+    def test_no_report_fails(self, diag):
+        c = diag.link_check(self._ros(diag, []))
+        assert c.status == 'FAIL' and 'controller' in c.detail
+
+    def test_no_graph_skips(self, diag):
+        assert diag.link_check(diag.RosResult()).status == 'SKIP'
+
+    def test_the_row_is_in_the_sensors_section(self, diag):
+        source = SCRIPT.read_text()
+        assert "if 'sensors' in requested:" in source
+        assert 'checks.append(link_check(ros))' in source
+
+
+class TestTerminalCheck:
+    def test_not_installed(self, diag):
+        assert diag.terminal_check('', '').status == diag.SKIP
+
+    def test_stopped_is_fine(self, diag):
+        check = diag.terminal_check('inactive', '')
+        assert check.status == diag.OK and check.detail.startswith('inactive')
+
+    def test_running_counts_panes(self, diag):
+        check = diag.terminal_check('active', 'rcn-main\nrcn-t1\nother\n')
+        assert check.status == diag.OK and check.detail == 'active, 2 terminal(s)'
+
+    def test_installed_but_stopped_terminal_reads_inactive(self, diag, monkeypatch):
+        states = {
+            'neoracer-terminal': {'load': 'loaded', 'active': 'inactive', 'enabled': 'disabled'},
+        }
+        monkeypatch.setattr(diag.sysinfo, 'unit_state', lambda u: states.get(u))
+        monkeypatch.setattr(diag, '_run', lambda argv, *a, **k: '')
+        monkeypatch.setattr(diag.sysinfo, 'read_watchdog_state', lambda: None)
+        row = [c for c in diag.check_services() if c.name == diag.TERMINAL_UNIT][0]
+        assert row.status == diag.OK and row.detail.startswith('inactive')
+
+    def test_missing_terminal_unit_is_skipped(self, diag, monkeypatch):
+        not_found = {'load': 'not-found', 'active': 'inactive', 'enabled': ''}
+        monkeypatch.setattr(diag.sysinfo, 'unit_state', lambda u: not_found)
+        monkeypatch.setattr(diag, '_run', lambda argv, *a, **k: '')
+        monkeypatch.setattr(diag.sysinfo, 'read_watchdog_state', lambda: None)
+        row = [c for c in diag.check_services() if c.name == diag.TERMINAL_UNIT][0]
+        assert row.status == diag.SKIP and row.detail == 'unit not installed'
+
+    def test_the_row_names_the_neoracer_unit_and_socket(self, diag):
+        # Not a boot unit, so it is not in SERVICE_UNITS: stopped is OK, not WARN.
+        assert diag.TERMINAL_UNIT == 'neoracer-terminal'
+        assert diag.TERMINAL_UNIT not in diag.SERVICE_UNITS
+        source = Path(diag.__file__).read_text()
+        assert "_run(['tmux', '-L', 'neoracer-terminal', 'ls', '-F', '#S'])" in source
+
+
+class TestServiceRows:
+    def test_active_and_enabled(self, diag):
+        check = diag.service_check(
+            'u', {'load': 'loaded', 'active': 'active', 'enabled': 'enabled'}
+        )
+        assert check.status == diag.OK
+
+    def test_stopped_and_disabled_is_a_warning_not_missing(self, diag):
+        state = {'load': 'loaded', 'active': 'inactive', 'enabled': 'disabled'}
+        check = diag.service_check('u', state)
+        assert check.status == diag.WARN
+        assert check.detail == 'active=inactive enabled=disabled'
+
+    def test_not_installed(self, diag):
+        state = {'load': 'not-found', 'active': 'inactive', 'enabled': ''}
+        assert diag.service_check('u', state).detail == 'unit not installed'
+
+    def test_no_systemctl(self, diag):
+        assert diag.service_check('u', None).status == diag.SKIP
+
+
+class TestUnitState:
+    def test_parses_systemctl_show(self, diag):
+        text = 'LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n'
+        assert diag.sysinfo.parse_unit_state(text) == {
+            'load': 'loaded',
+            'active': 'inactive',
+            'enabled': 'disabled',
+        }
+
+    def test_missing_unit(self, diag):
+        text = 'LoadState=not-found\nActiveState=inactive\nUnitFileState=\n'
+        assert diag.sysinfo.parse_unit_state(text)['load'] == 'not-found'
+
+    def test_empty_output(self, diag):
+        assert diag.sysinfo.parse_unit_state('') is None

@@ -40,7 +40,7 @@ import time
 
 from ackermann_msgs.msg import AckermannDriveStamped
 from nav_msgs.msg import Odometry
-from neoracer_ros2_driver import car_profile, data_root
+from neoracer_ros2_driver import car_profile, data_root, limits
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -82,7 +82,8 @@ def load_cfg():
     with _lock:
         _cfg.update(yaml.safe_load(DEFAULTS_PATH.read_text()))
         if YAML_PATH.exists():
-            for k, v in (yaml.safe_load(YAML_PATH.read_text()) or {}).items():
+            profile = limits.drop_non_finite(yaml.safe_load(YAML_PATH.read_text()) or {})
+            for k, v in profile.items():
                 # The nominal block merges key by key, so a car file that
                 # names one gain keeps the shipped others.
                 if isinstance(_cfg.get(k), dict):
@@ -624,7 +625,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get('Content-Length') or 0)
-        data = json.loads(self.rfile.read(length)) if length else {}
+        data = limits.drop_non_finite(json.loads(self.rfile.read(length))) if length else {}
         with _lock:
             cfg = dict(_cfg)
         ok = False

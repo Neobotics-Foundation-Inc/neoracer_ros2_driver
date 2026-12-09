@@ -81,6 +81,11 @@ def parser() -> argparse.ArgumentParser:
     i.add_argument('name')
     f = sub.add_parser('foxglove', help='foxglove_bridge on port 8765 at the next start or load')
     f.add_argument('state', choices=('on', 'off'))
+    # `racecar service start|restart autonomy` runs this before systemctl
+    # (scripts/racecar-tool.sh). It is not typed by hand, so it has no help
+    # entry, which keeps it out of --help (the ACTION metavar keeps it out of
+    # the usage line).
+    sub.add_parser('start-check')
     return p
 
 
@@ -102,6 +107,7 @@ def run(args: argparse.Namespace) -> int:
         'resume': mc.resume,
         'status': mc.status,
         'list': mc.list_maps,
+        'start-check': mc.start_check,
     }
     return simple[action]()
 

@@ -12,6 +12,9 @@ ROS 2 driver for the NeoRacer V1, a 1:12-scale autonomous Ackermann-steering rac
 - [Autonomy: SLAM](#autonomy-slam)
 - [Web dashboard](#web-dashboard)
 - [Lab dashboards](#lab-dashboards)
+- [Battery guard](#battery-guard)
+- [Terminal app](#terminal-app)
+- [Hardware health](#hardware-health)
 - [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library)
 - [GPU stack](#gpu-stack)
 - [Object detection](#object-detection)
@@ -46,32 +49,37 @@ FlySky RC ──(ESP32)──> controller ──/joy──> gamepad_node ──/
                           │                                                ├──> mux_node ──/mux_out──> throttle_node ──/motor──┐
                           │        student library ─────────────/drive─────┘   (ESP32 mode switch: up manual, down auto)       │
                           │                                                                                                   │
-                          └──> /imu/fused, /odom, /battery                    controller writes "v <m/s> <deg>" to the ESP32 <───────┘
+                          └──> /imu/fused, /odom, /battery/state              controller writes "v <m/s> <deg>" to the ESP32 <───────┘
 
 LakiBeam1 ──(UDP)──> lakibeam1_scan_node ──/scan
 USB webcam ────────> camera ──/camera/color  (JPEG-in-Image) ──> inference_node ──/edgetpu/inference
 student library ──/dotmatrix/text──> led_matrix ──(USB-UART)──> 8×8 display
+battery_guard ──/dotmatrix/alert──> led_matrix  (LOW BATT or CHARGE NOW while the pack is low, ahead of the student's text)
 ```
 
 Published topics:
 
-- `/imu/fused` (sensor_msgs/Imu), `/odom` (nav_msgs/Odometry), `/battery/state` (and `/battery`, the same message, for one more release): from the ESP32 V1.1 firmware state frame
+- `/imu/fused` (sensor_msgs/Imu), `/odom` (nav_msgs/Odometry), `/battery/state` (sensor_msgs/BatteryState): from the ESP32 V1.1 firmware state frame
 - `/joy` (sensor_msgs/Joy): synthesized from FlySky RC channels
 - `/mag` (sensor_msgs/MagneticField): ESP32 magnetometer, Gauss converted to Tesla
-- `/encoder/speed`, `/battery/voltage` (std_msgs/Float32), `/rc/channels` (std_msgs/Float32MultiArray): the scalar racecar_neo sensor topics the student library's `rc.physics` reads. Same data as `/odom`, `/battery`, and `/joy`, under the names the reference platform publishes
+- `/encoder/speed`, `/battery/voltage` (std_msgs/Float32), `/rc/channels` (std_msgs/Float32MultiArray): the scalar racecar_neo sensor topics the student library's `rc.physics` reads. Same data as `/odom`, `/battery/state`, and `/joy`, under the names the reference platform publishes
 - `/rc/link` (std_msgs/Bool): whether the transmitter is present, from the raw FlySky channels; for the mux, not the student library
 - `/odom/integrated` (nav_msgs/Odometry): the car's pose at 50 Hz from the state frame, for the calibration tools. `odometry.source` in `config/odom.yaml` picks the ESP32's own pose (`firmware`, the default) or an integration of the body speed and the gyro yaw rate (`integrated`). The controller also publishes its `odom -> base_link` transform, which SLAM and AMCL in the autonomy launch read
 - `/scan` (sensor_msgs/LaserScan): LakiBeam1
 - `/camera/color` (sensor_msgs/Image, `encoding: jpeg`): native MJPG passthrough at 60 fps. The `data` field is the raw JPEG byte stream, which the student library decodes with `cv2.imdecode`; the node does not decode and re-encode.
 - `/edgetpu/inference` (vision_msgs/Detection2DArray): YOLO boxes for the frames on `/camera/color`, stamped with that frame's header. Off at boot by default; see [Object detection](#object-detection).
+- `/diagnostics` (diagnostic_msgs/DiagnosticArray): the controller's ESP32 link report once a second (`controller: esp32 link`), and the inference node's health while it runs
 
-The control pipeline (`gamepad` → `mux` → `throttle` → `/motor`) carries the Jetson's commands through one speed-limited path. The handset's mode switch selects who drives: **up** is manual, and the ESP32 drives from the sticks; **down** is autonomy, and the ESP32 follows the Jetson. The mux forwards any fresh `/drive` and publishes zero once it goes stale (`autonomy_passthrough`, the default; see `config/mux.yaml`). Every topic in the pipeline is normalized to `[-1, 1]`; top speed and steering limits live in `config/throttle.yaml`, and the normalized→m/s mapping in `config/controller.yaml`.
+The controller publishes `/imu/fused`, `/odom` and `/encoder/speed` only while each has a subscriber, and reads the subscriber counts once a second, so a program that subscribes gets its first message within about 2 s and the full rate from then on. Every other topic is never gated. See [Troubleshooting](#troubleshooting).
+
+The control pipeline (`gamepad` → `mux` → `throttle` → `/motor`) carries the Jetson's commands through one speed-limited path. The handset's mode switch selects who drives: **up** is manual, and the ESP32 drives from the sticks; **down** is autonomy, and the ESP32 follows the Jetson. The mux forwards any fresh `/drive` and publishes zero once it goes stale (`autonomy_passthrough`, the default; see `config/mux.yaml`). Every topic in the pipeline is normalized to `[-1, 1]`; top speed and steering limits live in `config/throttle.yaml`, and the normalized→m/s mapping in `config/controller.yaml`. A NaN or infinite `/drive` speed or steering angle reads as 0 in the throttle node, and the controller reads a NaN or infinite `/motor` field the same way, each field on its own, so a bad command stops the car in place of driving it at full speed. The lab dashboards skip a NaN or infinite tuning value, posted or in the car profile, and keep the old one.
 
 Safety and uptime layers:
 
 - **Mux** forwards fresh `/drive` and publishes zero once it is older than `command_timeout_sec` (0.5 s), so a stopped program stops the car. A lost handset does not zero it; see `config/mux.yaml`.
 - **Watchdog** (`scripts/watchdog.py`) supervises the control and sensor nodes, restarts a dead node, and monitors `/imu/fused` and `/scan` freshness.
-- **Six systemd units at boot** (`neoracer-{data,teleop,watchdog,dashboard,jupyter,mapview}.service`), wired with `BindsTo=`/`Wants=` so the watchdog follows teleop up and down. `neoracer-autonomy.service` runs SLAM on top of teleop on demand. Setup installs it but does not enable it; see [Autonomy: SLAM](#autonomy-slam).
+- **Seven systemd units at boot** (`neoracer-{data,teleop,watchdog,dashboard,jupyter,mapview,battery-guard}.service`), wired with `BindsTo=`/`Wants=` so the watchdog follows teleop up and down. `neoracer-autonomy.service` runs SLAM on top of teleop on demand. Setup installs it but does not enable it; see [Autonomy: SLAM](#autonomy-slam). `neoracer-terminal.service`, the terminal app on port 8091, is installed the same way and starts from its tile on the 8080 page; see [Terminal app](#terminal-app).
+- **Battery guard** (`scripts/battery_guard.py`) warns on every terminal, on the 8x8 display and on the 8080 page when the pack voltage is low. It warns only; the board stops the motor by itself below 10.8 V. See [Battery guard](#battery-guard).
 - **Launch wrapper** (`scripts/launch_teleop.sh`) creates `~/logs/<timestamp>/`, updates `~/logs/latest`, sweeps FastRTPS SHM orphans, and `exec`s `ros2 launch` so systemd tracks the launch PID.
 
 ## Quickstart (fresh JetPack 6.2 install)
@@ -147,13 +155,13 @@ Run this from a wired session or the console. It reconfigures the WiFi interface
 Eight phases, all under `scripts/`:
 
 1. **`setup_ros2.sh`**: ROS 2 Humble apt repo + message/driver packages
-2. **`setup_dev_tools.sh`**: build tools and Python hardware libraries
-3. **`setup_user_env.sh`**: joins device groups; sources ROS 2, the CUDA toolchain, and the `racecar` shell tool in `.bashrc`
+2. **`setup_dev_tools.sh`**: build tools and Python hardware libraries, and `ttyd` and `python3-pampy` for the terminal app
+3. **`setup_user_env.sh`**: joins device groups; installs the terminal app's PAM service; sources ROS 2, the CUDA toolchain, and the `racecar` shell tool in `.bashrc`
 4. **`setup_udev.sh`**: installs `/etc/udev/rules.d/99-racecar.rules` (stable `/dev/osrbot_*`)
 5. **`setup_workspace.sh`**: clones the LakiBeam1 driver into `src/lakibeam1` at a pinned tag, then `colcon build --symlink-install`
 6. **`setup_ml.sh`**: PyTorch/torchvision for Tegra, Ultralytics, ONNX export tooling; verifies the JetPack TensorRT bindings
 7. **`setup_jupyter.sh`**: JupyterLab, `~/jupyter_ws/`, and the student library at a pinned tag + labs
-8. **`setup_services.sh`**: installs the systemd units and `/etc/sudoers.d/neoracer`; core stack and map viewer enabled at first install, `neoracer-autonomy` installed but not enabled, lab dashboards installed from `scripts/dashboards/` by `setup_dashboards.sh` and left disabled
+8. **`setup_services.sh`**: installs the systemd units and `/etc/sudoers.d/neoracer`; core stack, map viewer and battery guard enabled at first install, `neoracer-autonomy` and `neoracer-terminal` installed but not enabled, lab dashboards installed from `scripts/dashboards/` by `setup_dashboards.sh` and left disabled
 
 Networking is not one of the phases: it reconfigures WiFi and would drop an SSH-over-WiFi install. Any phase script runs on its own to redo a step, e.g. `bash scripts/setup_udev.sh` after a hardware swap.
 
@@ -182,6 +190,7 @@ racecar service start       # no name: the core stack
 racecar service stop        # no name: the core stack
 racecar service restart     # every enabled unit; never starts a disabled one
 racecar service start camlabel   # a lab dashboard, for this session
+racecar service stop terminal    # the terminal app, and every terminal in it
 racecar service logs teleop # journalctl -u neoracer-teleop -f
 
 racecar map start <name>    # build a map; the handset's speed switch UP
@@ -207,15 +216,19 @@ racecar selftest --led[=TEXT]   # send test text to the 8x8 display
 racecar clear --led             # blank the display until something writes to it
 racecar udev                    # re-install the udev rules
 racecar status                  # whole-car diagnostic (--quick, --json, --strict)
+racecar health                  # power, the ESP32 link and the data drive over time, with a saved report
+racecar health shake|poke       # look for a loose contact while the car is shaken or a connector pressed
 racecar cleanup [--force]       # list / kill stale processes + SHM orphans
 racecar help                    # full usage
 ```
 
-`racecar update` resets the repo to `origin/main` (discarding local edits), runs the full setup, and restarts every enabled service. A disabled lab dashboard stays down across an update. Requires internet. It leaves the labs as they are. `racecar update --labs` also refreshes them, as [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library) describes.
+`racecar update` resets the repo to `origin/main` (discarding local edits), runs the full setup, and restarts every enabled service, then every on-demand unit that is running: the terminal app or a lab dashboard started from the 8080 page, named on a line of their own, so none keeps running the old code. The terminal app's restart ends the shells in it. Run the update from SSH or the console: a shell in a unit the update restarts (a JupyterLab terminal, the terminal app) ends with that restart. A stopped lab dashboard stays down across an update. Requires internet. It leaves the labs as they are. `racecar update --labs` also refreshes them, as [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library) describes.
 
 `racecar test` leaves out the on-car hardware tests in `test/test_hardware.py`. Run them on the car with teleop running and the handset on: `racecar cd`, then `python3 -m pytest -m hardware test/test_hardware.py -v`. Each failure names the device and gives a fix.
 
-`racecar calibrate` keeps its results in the car profile under `~/.config/racecar`. The steering trim is set in the ESP32 firmware with `trim set`, which also trims manual driving, and the profile keeps a copy. You drive the car for the odometry step with the handset, mode switch up (manual). A step that drives the car by itself drives only while the handset's mode switch is down (autonomy). Start with the switch up and flip it down when the step asks. Flip it up to stop. Turning the handset off does not stop the car. A step whose tool is not installed shows as not installed. The lidar step drives the car forward and back at 0.5 m/s and measures the lidar yaw from the direction of travel. It needs the odometry and dynamics tools as well. `python3 ~/ros2_ws/src/neoracer_ros2_driver/scripts/calibration/calibrate_lidar.py --wall` measures the yaw with the car still and squared to a flat wall, and `--wall --check` reports without writing. Calibration speeds are given in m/s and converted with the car's `max_speed_mps` and throttle caps. The dynamics step drives straight at 0.62, 0.75 and 1.0 m/s and in full-lock circles at 0.62 m/s, and writes the measured values for the simulator to `params/dynamics.yaml`. It needs a clear straight path of about 4 meters and a clear area of about 3 by 3 meters. Each of its runs starts only after the mode switch has been seen up and then down. The car starts about 5 seconds after that flip. A run that sees no flip within 60 seconds ends the step, and nothing is written. The steering step drives one short run per steering command at 0.62 m/s and measures the drift at steering 0 against the lidar. It writes the board's trim through `board.steering_trim_deg` on `controller_node`, which sends `trim set` and confirms it with `trim get`, and keeps the old and new values in `params/steering.yaml`. It needs a clear area of about 3 by 3 meters. `racecar calibrate status` shows the board's trim beside that copy, so a new board or a full flash shows as a difference. The lidar, steering and dynamics steps first compare the speed and steering limits of the running nodes with the files, and drive only when they match.
+The controller counts the ESP32 link while it runs and reports it on `/diagnostics` once a second (`controller: esp32 link`): the lines it accepted, the state frame rate, the longest gap between state frames by the Jetson's clock, parse failures, unknown lines and reconnects. The board's lines carry no checksum, timestamp or sequence number, so lost frames are not counted; a gap over 50 ms, ten frames of the 200 Hz stream, marks a stall. `racecar status` has an `esp32 link` row from the report, and reads the rate of `/imu/fused`, `/odom` and `/encoder/speed` from it in place of counting those topics. The 8080 page's Link chip shows the same report: yellow for a minute after a parse failure, a reconnect or a stall, red with no report or no frames. On a read error the controller closes the port, waits `reconnect_period_sec` (1.0 s in `config/controller.yaml`) and opens it again, so a board that is unplugged and plugged back comes back without a restart. The board stops the motor 0.5 s after the last `v` line it received, so a read error while driving reads as a stop, and once the port is open again the next `/motor` message drives the car at once.
+
+`racecar calibrate` keeps its results in the car profile under `~/.config/racecar`. The steering trim is set in the ESP32 firmware with `trim set`, which also trims manual driving, and the profile keeps a copy. You drive the car for the odometry step with the handset, mode switch up (manual). A step that drives the car by itself drives only while the handset's mode switch is down (autonomy). Start with the switch up and flip it down when the step asks. Flip it up to stop. Turning the handset off does not stop the car. A step whose tool is not installed shows as not installed. The lidar step drives the car forward and back at 0.5 m/s and measures the lidar yaw from the direction of travel. It needs the odometry and dynamics tools as well. `python3 ~/ros2_ws/src/neoracer_ros2_driver/scripts/calibration/calibrate_lidar.py --wall` measures the yaw with the car still and squared to a flat wall, and `--wall --check` reports without writing. Calibration speeds are given in m/s and converted with the car's `max_speed_mps` and throttle caps. A step whose speed is above `speed_cap` stops before any node starts, and its message names the cap and the car profile's `params/throttle.yaml`, where to raise it. The dynamics step drives straight at 0.62, 0.75 and 1.0 m/s and in full-lock circles at 0.62 m/s, and writes the measured values for the simulator to `params/dynamics.yaml`. It needs a clear straight path of about 4 meters and a clear area of about 3 by 3 meters. Each of its runs starts only after the mode switch has been seen up and then down. The car starts about 5 seconds after that flip. A run that sees no flip within 60 seconds ends the step, and nothing is written. The steering step drives one short run per steering command at 0.62 m/s and measures the drift at steering 0 against the lidar. It writes the board's trim through `board.steering_trim_deg` on `controller_node`, which sends `trim set` and confirms it with `trim get`, and keeps the old and new values in `params/steering.yaml`. It needs a clear area of about 3 by 3 meters. `racecar calibrate status` shows the board's trim beside that copy, so a new board or a full flash shows as a difference. The lidar, steering and dynamics steps first compare the speed and steering limits of the running nodes with the files, and drive only when they match. `speed_cap` is not in that comparison: the steps read it from the files, so restart teleop after changing it.
 
 The odometry step measures the gyro yaw scale from three circles and the speed scale from a straight run of at least 2 m toward a wall or furniture 3 to 5 m away. The lidar is the reference for both. You drive both runs with the handset, mode switch up (manual). The step writes `odometry.yaw_rate_scale` and `odometry.speed_scale` for `controller_node` to `params/odom.yaml` in the car profile. The scales act on `/odom/integrated` only with `odometry.source: integrated`. Every run and `--check` report two poses against the lidar: the ESP32's own pose, on `/odom`, and the integrated estimate, what `odometry.source: integrated` gives with the scales in use. On the default `firmware` source the tool computes the integrated estimate from the run's `/odom` speed and `/imu/fused` gyro with the driver's integrator. `--check` judges the source in use and lists the other one for comparison. `python3 ~/ros2_ws/src/neoracer_ros2_driver/scripts/calibration/calibrate_odom.py` runs the step on its own, and `--check` reports without writing.
 
@@ -267,7 +280,7 @@ racecar launch autonomy mode:=localization map:=room pose:=global   # AMCL searc
 
 `racecar map` (`scripts/neoracer_map.py`, logic in `scripts/map_control.py`) runs the same launch through `neoracer-autonomy.service`. `start <name>` maps, `save` writes the map, `load <name>` localizes on it, and `stop` ends the run, autosaving a mapping run. `resume`, `recover`, `status`, `list` and `info` cover the rest; `racecar map --help` lists them. Teleop must be running. Starting, loading or resuming stops the lab apps that publish `/drive`. The unit is started and stopped with `sudo -n systemctl`, which `/etc/sudoers.d/neoracer` allows with no password. Setup installs both.
 
-`racecar map start` and a mapping `racecar map resume` read the handset's speed switch (radio Ch8) and start mapping only with it UP (slow). With the mode switch UP the sticks drive through the firmware, where the driver's caps do not apply and the speed switch's 15 percent cap is the only limit. The switch is read once, before the run starts, so keep it UP until the run ends.
+`racecar map start`, a mapping `racecar map resume`, and `racecar service start autonomy` or `restart autonomy` with a mapping run in the mode file read the handset's speed switch (radio Ch8) and start mapping only with it UP (slow). With the mode switch UP the sticks drive through the firmware, where the driver's caps do not apply and the speed switch's 15 percent cap is the only limit. The switch is read once, before the run starts, so keep it UP until the run ends.
 
 While mapping, the throttle node holds the car to `mapping_speed_cap` (`config/throttle.yaml`). `neoracer-autonomy.service` runs the same launch from the mode file `~/.config/racecar/autonomy.conf` and resumes a mapping run from its autosave after a crash. Setup installs it, and it starts only on demand. Per-car values go in the car profile, `params/slam_mapping.yaml`, `params/amcl.yaml` and so on. Navigation comes with a later upstream release. The vendor SLAM and Nav2 stack stays in `~/osracer_ws` for OSRBOT's own tools (`racecar ws osracer`).
 
@@ -329,9 +342,11 @@ Or run `python3 ~/ros2_ws/src/neoracer_ros2_driver/scripts/mapview.py` in a term
 
 With `neoracer-dashboard` running, browse to `http://neoracer.local:8080`:
 
-- **Apps**: JupyterLab and the map viewer, then the seven lab dashboards. A tile opens its app in a new tab and starts its service when it is stopped. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). Clear apps stops every lab dashboard.
+- **Apps**: Terminal, JupyterLab and the map viewer in Core, then the seven lab dashboards. A tile opens its app in a new tab and starts its service when it is stopped; Terminal is started this way, and JupyterLab and the map viewer run from boot. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). Clear apps stops every lab dashboard and leaves Terminal running. See [Terminal app](#terminal-app).
 - **Features**: the camera, detections and autonomy. Turning the camera or detections on or off restarts teleop. Camera Label and Line Follow need the camera, Pure Pursuit and Smart Follow need detections, and the page offers to turn them on.
-- **System status**: the battery, each node's state and topic rate, the junction temperature, throttling, the data root, the autonomy service, and the tail of `~/logs/latest/watchdog.log`.
+- **System status**: the battery, each node's state and topic rate, the junction temperature, throttling, the data root (with the drive's temperature on a kernel that exposes it), the ESP32 link, the autonomy service, and the tail of `~/logs/latest/watchdog.log`. These health chips refresh every 15 s. The rates of `/imu/fused` and `/odom` come from the controller's link report, so the page holds no subscription on the 200 Hz topics.
+- **Battery**: the badge in the bar reads System OK or Check system, and the [battery guard](#battery-guard)'s level replaces that word: Low battery at the first level, Charge now at the stronger one. A banner at the top of the page says the same, yellow at the first level and red at the stronger one, and so does one on every other page the car serves: the launch page, the map viewer, System Health and the seven lab dashboards, which ask this page for the level through `/api/battery`. The battery card under System status keeps the voltage and the 3S percent, and reads Empty below 10.8 V, where the board has stopped the motor. Upstream's time and power pills sit in the bar hidden: they show the time left and the power drawn, which need a current reading the board does not give.
+- **Clock and network**: the bar shows the car's own time and time zone on a window at least 1200 px wide. The network pill names the network the car is on: the name of a Wi-Fi network the car has joined, Ethernet when a wired link is up, Access point when only the hotspot is, or No network. It is green while a link other than the hotspot is up. A click on it lists every Ethernet and Wi-Fi interface with its state and address: the Wi-Fi interface (`wlP1p1s0`, with the hotspot's name), the router link (`nr_eth0`, the board's USB-Ethernet bridge), the lidar link (`usb0`) and the Jetson's RJ45 port, which reads No cable with nothing plugged in. The page reads NetworkManager and `ip` for the pill every 15 s while it is open, and once when a page opens after a quiet spell. On a phone the bar puts the title beside the logo and the badges and buttons on a row under it, on every page the car serves.
 - **System Health** (`/health`): the camera, lidar, IMU and encoder panels, the Jetson's load, temperatures and power, and the battery history.
 
 The page starts and stops services with `sudo -n systemctl`, so it needs the sudoers drop-in `/etc/sudoers.d/neoracer`, which lets the `racecar` user start, stop and restart each `neoracer-*` unit with no password. Setup installs it from `scripts/sudoers.d-neoracer` once `visudo -c` passes. Without it, a tile reports that it has no permission.
@@ -362,9 +377,99 @@ racecar service enable camlabel    # only if this car should boot into it
 
 Starting or restarting one of the six that publish `/drive` first stops any other of them that is running, as the 8080 page does. camlabel runs alongside them.
 
-`racecar service restart` restarts what is enabled and never promotes a disabled dashboard into a running one, so a field update leaves the car's lab selection alone. It restarts at most one of the six that publish `/drive`, and so does `racecar update`: while one of them runs, another that is enabled stays stopped.
+`racecar service restart` restarts what is enabled and never promotes a disabled dashboard into a running one, so a field update leaves the car's lab selection alone. `racecar update` also restarts a disabled dashboard that is running, after the enabled units, so it comes back on the new code; a stopped one stays stopped. Both restart at most one of the six that publish `/drive`: while one of them runs, another that is enabled stays stopped.
 
 Each dashboard's folder has a README that documents it.
+
+## Battery guard
+
+`neoracer-battery-guard.service` watches the pack voltage from boot and warns when it is low. It runs apart from teleop, so a teleop restart never stops it, and it only warns: nothing counts down, nothing stops and nothing powers off. The board itself stops the motor once the pack reads below 10.8 V for 3 s, and both of the guard's levels sit above that.
+
+The guard reads `/battery/state` (one reading about every 2 s) and compares the median voltage of the last 30 s with two per-cell levels from `config/battery.yaml`, times the pack's 3 cells:
+
+| Level | When | What happens |
+|---|---|---|
+| `warn` | the median at or under `warn_cell_volts` per cell (3.7 V, 11.1 V for the 3S pack): the voltage the 8080 page's battery card calls low | A yellow line on every terminal of the racecar user (SSH, local consoles) and in the tmux status bar: "Low battery: Charge or swap the battery." LOW and BATT in turn on the 8x8 display. The 8080 page's badge reads Low battery, and a yellow banner with the same line shows on it and on every other page the car serves. |
+| `floor` | the median at or under `floor_cell_volts` per cell (3.65 V, 10.95 V), upstream's floor, between the first level and the board's stop | A red line on the same terminals and in the tmux status bar: "Low battery: Charge now." CHARGE and NOW in turn on the display. The 8080 page's badge reads Charge now, and the banner turns red and says the battery is nearly empty and the motor stops below 10.8 V. The level on `/battery/estimate` reads `floor`. |
+
+A level is set as soon as the median reaches it, from at least 12 readings in the 30 s window, and it clears once the median has stayed 0.15 V (0.05 V per cell) above the level for 60 s, so a pack that reads near a level, lower under load and higher at rest, does not cycle in and out of it. Readings older than 5 s or outside 3.0 to 4.3 V per cell never warn and never count in the median, so a car running from USB power alone, where the board reads about 1 V, stays quiet, and the first minute after a pack is connected reads the pack, not the USB readings before it.
+
+- Status: `/battery/estimate` (`diagnostic_msgs/DiagnosticStatus`, latched, 1 Hz) carries `level`, `valid`, `volts` and `cells`; `soc`, `power_w` and `minutes_left` are empty, because the board reports no current. `journalctl -u neoracer-battery-guard -f` shows each level change.
+- Log: `<data root>/health/battery/<start>_guard.csv`, one line per reading, saved line by line. A bench run with one of the flags below writes `<start>_guard_bench.csv` instead, so a forced level never reads as a real event later.
+- Display: while a level holds, the guard sends its word on `/dotmatrix/alert` (`std_msgs/String`) while the word holds and at once when it changes, and holds each word for one pass of the panel plus a space: the panel scrolls one letter through in 0.5 s (`LETTER_SEC` in `scripts/battery_display.py`, measured on a car), and the word goes to the panel with three trailing spaces, more than a letter's width of blank, so it shows once and whole with a gap before the next. `led_matrix_node` writes the word ahead of a student's `/dotmatrix/text`, and writes the student's text, or the idle text, back about 2 s after the last word (`alert_timeout_sec` in `config/led_matrix.yaml`). The node writes a text only when it differs from the last one written, because the panel restarts its scroll on every write.
+- Settings: `config/battery.yaml`; the car profile's `params/battery.yaml` overrides it, as [Launch](#launch) describes.
+- Bench check without draining the battery: stop the service with `racecar service stop battery-guard`, then from the driver folder run `python3 scripts/battery_guard.py --warn-cell-volts 4.3` for the first level or `python3 scripts/battery_guard.py --floor-cell-volts 4.3` for the stronger one. Each flag raises its level above the pack voltage for that run only, so the level shows after about 25 s, with the level's line on the terminals, yellow for the first level and red for the stronger one. Ctrl+C ends the run; the display returns to its previous text within about 2 s. Then start the service again with `racecar service start battery-guard`.
+
+## Terminal app
+
+Shells on the car in a browser, at `http://neoracer.local:8091`. Open it from the Terminal tile in Core on the 8080 page; the first tap starts `neoracer-terminal.service`, which setup installs without enabling it. `scripts/terminal.py` serves the page and checks the login; one `ttyd` child draws the terminals, and each terminal is a tmux session on the socket `neoracer-terminal`, so it outlives a reload or a dropped link.
+
+**Login.** Use the racecar user's password. A wrong password is answered after at least 3 s. Five wrong passwords from one address, each within a minute of the one before, lock that address for a minute; a minute without a wrong password clears the count. Twenty from any addresses within a minute lock the login for everyone for a minute. A login lasts until Log out, or 30 minutes without use. Logins work from the car's access point (`10.42.0.0/24`, the hotspot `racecar setup networking` makes), from the router link (`192.168.10.0/24`) and from the car itself. To log in from another network, set `terminal: {allow_lan: true}` in `~/.config/racecar/car.yaml`, as [Launch](#launch) describes, and restart the app with `racecar service restart terminal`. The password crosses the network unencrypted: on the access point WPA2 protects it, and on a shared LAN anyone on that network can read it, so allow it only on a network you trust.
+
+**Terminals.** Each new terminal opens in `~/jupyter_ws`. Up to 8 fit on the page.
+
+- Each terminal's bar: Split right, Split down, Max, Export, and Close. Double-click a title to rename it. Drag the gap between two terminals to resize them.
+- The header: Presets, Reset (closes all but Terminal 1), A- and A+ (text size), Log out, and the Dark and Light theme buttons.
+- The layout is saved on the car. A reload, or the page on another device, shows the same terminals, still running. They run until the app stops.
+- A terminal open on two devices takes the size of the one that typed last; the other device shows tmux's dots in the space left over. Type in it to fill that screen again. (Upstream fills the space with blanks through a tmux option the car's tmux 3.2a does not have.)
+
+| Shortcut | Action |
+|---|---|
+| Ctrl+Shift+E | Split right |
+| Ctrl+Shift+O | Split down |
+| Ctrl+Shift+X | Maximize or restore |
+| Ctrl+Shift+D | Close |
+
+**Presets.** A preset is a layout with a command for some terminals, typed once when it opens. Built in: One terminal, Teleop logs (`racecar service logs teleop`), Car status (`racecar status` and `htop`), and Four terminals. Save layout as preset keeps your own on the car (`~/.config/racecar/terminal/presets.json`, up to 20). Export presets and Import presets move them between cars as a file.
+
+**Export.** Export in a terminal's bar downloads its text. The car keeps a copy in `terminal/` under the data root (`~/neoracer_data/terminal/`).
+
+**SSH.** Each terminal is a tmux session on its own socket:
+
+```bash
+tmux -L neoracer-terminal ls                   # rcn-<id> per terminal
+tmux -L neoracer-terminal attach -t rcn-main   # Ctrl+B, then D, to detach
+```
+
+`racecar service stop terminal` stops the app and every terminal. `racecar status` has a `neoracer-terminal` row under services, and `racecar service status` lists the unit with its address.
+
+## Hardware health
+
+`racecar health` (`scripts/health.py`) checks the Jetson's power, the ESP32 link and the data drive over time and saves a report, and its `shake` and `poke` steps look for a loose contact. `racecar status` takes one reading of each; `racecar health` samples and tests.
+
+```sh
+racecar health          # power, link, then nvme
+racecar health power    # the Jetson's input rail for 30 s, throttling, the battery
+racecar health link     # the ESP32 serial link for 30 s
+racecar health nvme     # the data drive: a 256 MB write and read, free space, kernel log
+racecar health shake    # shake the car on each axis and tap the top tray
+racecar health poke     # press each connector, one at a time
+```
+
+| Step | Checks | FAIL when |
+|---|---|---|
+| `power` | the Jetson module's input rail (`VDD_IN` on the Jetson's INA3221 power monitor) about 20 times a second for 30 s: the lowest and mean voltage, the share under 4.75 V (the module's minimum in NVIDIA's Jetson Orin Nano Series data sheet), the mean and peak power; the SoC's over-current counters before and after; the ARM clock; the battery voltage from `/battery/state` against the [battery guard](#battery-guard)'s two levels | a sample under 4.75 V; an over-current event during the run; the battery under the guard's stronger level (10.95 V) |
+| `link` | the controller's ESP32 link report for 30 s: the frame rate against 200 Hz, the longest gap, and the parse failures, unknown lines and reconnects new during the sample, with the totals since teleop started | no report; a gap over 50 ms; a parse failure or a reconnect during the sample |
+| `nvme` | the drive the Jetson boots from: its model; a 256 MB write and read-back in the data root (`~/neoracer_data/.racecar-health-speed`, removed when the test ends) that bypasses the page cache, with MB/s; free space; the drive's temperature when the kernel exposes it; NVMe, PCIe and USB errors in this boot's kernel log | no drive; a read-back mismatch; a kernel log error |
+
+`shake` and `poke` look for a loose contact (`scripts/health_watch.py`). Each prompts one step at a time; Enter starts the step, and it runs for a fixed time (10 s for shake, 5 s for poke) after a 5 s still step that sets the normal scan rate. Teleop must be running. During every step they watch:
+
+| Watch | A fault |
+|---|---|
+| Input rail | a sample under 4.75 V (`VDD_IN`, about 20 times a second) |
+| Throttling | an over-current counter that grows |
+| Kernel log | a USB disconnect, reset or over-current trip; an NVMe or PCIe error |
+| Data root | a 4 KB write that fails or takes over 1 s (one a second) |
+| ESP32 link | over 50 ms between `/imu/fused` frames (5 ms apart normally); a parse failure or a reconnect in the controller's link report |
+| Scan rate | `/scan` (2 s bins) under half its still rate |
+
+A step with a fault FAILs and names it; the report adds an events table with the time, step and line of each one. Shake asks you to hold the car with its wheels off the ground; poke runs with the car on a stand. The connectors are in `config/health.yaml`, in prompt order: the drive board's USB lead, the lidar's Ethernet cable, the camera's USB lead, the LED matrix's lead, the handset receiver's lead and the battery plug. Each is pressed and wiggled, never pulled out, apart from two that are pressed only (`how: Press` in the file): the drive board's USB lead, which carries the board's USB hub and must never be loosened or replugged under power, and the battery plug, because a lost pack lead powers the Jetson off with no clean shutdown. A car with other wiring puts its own `poke:` list in the car profile as `params/health.yaml`, which replaces it.
+
+Under 4.85 V, an over-current event from earlier in the boot, the battery under the guard's first level (11.1 V), a slow drive (under 100 MB/s write or 150 MB/s read), an unknown line on the link, or a frame rate more than 2.5% off 200 Hz warn. The battery row needs teleop running; without it the row is skipped. A pack voltage outside 3.0 to 4.3 V per cell, as on USB power alone, warns and is not judged.
+
+Each run writes `report.md`, `report.json` and `samples.csv` (every input rail sample: time, volts, watts) to `health/<time>/` under the data root. The exit code is 1 when a check fails. `--seconds N` sets the power and link sample time. `racecar health` and `racecar health all` run power, link and nvme; shake and poke run only when named.
+
+The car's kernel exposes no hwmon entry for the NVMe drive, so `racecar status` has no `nvme` row and the 8080 page's Data chip shows no drive temperature. On a kernel that exposes `/sys/class/nvme/nvme0/hwmon*/temp1_input`, the row and the chip show the temperature, warn at 70 C and fail at 80 C. Upstream's SMART rows and its Power chip are not ported: the port reads no SMART data and uses no nvme-cli, and the Jetson has no PMIC rail to read.
 
 ## Jupyter notebooks and the student library
 
@@ -541,7 +646,21 @@ ros2 launch neoracer_ros2_driver teleop.launch.py inference_enable:=false
 
 The systemd service is the normal way to run the car: headless, started on every boot once enabled. `racecar teleop` runs the same stack in the foreground for interactive debugging. Startup logs stream, then it goes quiet and holds the terminal while the car is live; the quiet period is normal operation, not a hang. Ctrl+C stops it. Stop the service first, as the two cannot share the serial ports.
 
-Configuration lives in `config/`, loaded by each node's launch file: `controller.yaml` (serial port, m/s mapping, FlySky channel map), `throttle.yaml` (speed and steering caps, and the lower caps used while mapping), `gamepad.yaml` and `mux.yaml` (axis indices, arming buttons), `autonomy.yaml` (the localized limits and the scan fit for `autonomy_node`), `slam_mapping.yaml`, `slam_localization.yaml` and `amcl.yaml` (the autonomy launch), `foxglove.yaml` (the Foxglove bridge, with `foxglove:=true`), `camera.yaml`, `led_matrix.yaml`, `inference.yaml` (weights, thresholds, inference rate).
+Configuration lives in `config/`, loaded by each node's launch file: `controller.yaml` (serial port, m/s mapping, FlySky channel map), `throttle.yaml` (speed and steering caps, the lower caps used while mapping, and `speed_cap`, a clip on the speed of every source; a cap that is not a finite number above 0 is logged and replaced by its default), `gamepad.yaml` and `mux.yaml` (axis indices, arming buttons), `autonomy.yaml` (the localized limits and the scan fit for `autonomy_node`), `slam_mapping.yaml`, `slam_localization.yaml` and `amcl.yaml` (the autonomy launch), `foxglove.yaml` (the Foxglove bridge, with `foxglove:=true`), `camera.yaml`, `led_matrix.yaml` (the display's port and idle text, and the battery guard's alert input with its 2 s window), `inference.yaml` (weights, thresholds, inference rate), `battery.yaml` (the battery guard's two levels and its plausible range; the guard reads it, not a launch file).
+
+A car's own values go in the car profile, `~/.config/racecar/params/<name>.yaml`, which each launch file loads after the shipped file, so the profile's keys win and a driver update keeps them. The file has the shape of the shipped one: the node name, `ros__parameters`, then only the keys this car changes, written as floats. This `params/throttle.yaml` holds the car to about 1.0 m/s for every command from the Jetson, the student library included, after `racecar service restart teleop`:
+
+```yaml
+throttle_node:
+  ros__parameters:
+    speed_cap: 0.167
+```
+
+Remove the key and restart teleop to lift it. Manual driving with the mode switch up goes from the receiver to the ESP32 and is not capped. `racecar calibrate` reads the cap too: a step whose speed is above it stops before it drives and says so.
+
+The battery guard's settings work the same way: `params/battery.yaml` in the car profile, under `battery_guard:` and `ros__parameters:`, overrides any key of `config/battery.yaml`, and `sudo systemctl restart neoracer-battery-guard.service` applies it. The keys that act on the NeoRacer: `cells` (3; 0 reads the count from the first voltage, which on USB power alone would fix it at 1), `warn_cell_volts` and `floor_cell_volts` (the two levels, per cell), `stale_sec`, `plausible_min_cell_volts` and `plausible_max_cell_volts` (readings outside them never warn). Upstream's curve, load correction, capacity, learner and minutes-left keys need a current reading, which the board does not give, so they set nothing here. `shutdown_enabled` is false, and the guard has no shutdown sequence, so true changes nothing.
+
+The car profile's `car.yaml` holds the car's name and one setting of the [terminal app](#terminal-app): by default its login answers only from the car's access point, and `terminal: {allow_lan: true}` opens it to every network the car is on. `racecar service restart terminal` applies a change, and removing the key and restarting the app closes it again. The login sends the password over plain HTTP, so open it only on a network you trust.
 
 ## Troubleshooting
 
@@ -558,6 +677,24 @@ Configuration lives in `config/`, loaded by each node's launch file: `controller
 **A lab dashboard won't come up.** It is disabled on purpose; start it with `racecar service start camlabel`. `racecar service status` shows `not installed` if phase 8 never installed it: re-run `racecar service install`. A dashboard that starts and dies is usually a port already held by a sibling dashboard, so stop the other one; `racecar service logs camlabel` names the bind failure.
 
 **FlySky channels are wrong.** The shipped mapping fits the FlySky handset the NeoRacer ships with. For another handset, run `ros2 topic echo /joy` while moving each stick and switch, then set `throttle_channel`, `steering_channel` and `mode_channel` in the car profile, `~/.config/racecar/params/controller.yaml`. With the mode switch up, a handset that goes off reads `-1` on every channel within a second, which maps to neutral. With the switch down the loss is not reported: the channels repeat their last values.
+
+**`/imu/fused`, `/odom` or `/encoder/speed` is silent for a moment after a program starts.** The controller publishes these three topics only while they have a subscriber, and reads the subscriber counts once a second (`LISTENER_REFRESH_SEC` in `neoracer_ros2_driver/controller.py`), so a new subscriber gets its first message within about 2 s (discovery plus that second) and the full rate from then on. The student library's `rc.physics` reads zeros until then, and the System Health page's IMU and encoder panels fill about 2 s after the page opens. Every other topic is never gated, so `racecar status` counts them over its whole window.
+
+**A yellow or red "Low battery" line on the terminal, LOW and BATT on the display.** The battery guard's first level: the pack's 30 s median voltage is at or under `warn_cell_volts` per cell (`config/battery.yaml`). The line is written when the first level is entered, and the tmux status bar shows it for 15 s; the 8080 page's badge reads Low battery, with a banner on every page the car serves. The display shows the words while the level holds, ahead of a student's text, and gives the text back about 2 s after the level clears; CHARGE and NOW mean the stronger level. Charge or swap the battery. The car keeps running; the board stops the motor by itself once the pack reads below 10.8 V for 3 s. `ros2 topic echo /battery/estimate` shows the level and the voltage. See [Battery guard](#battery-guard).
+
+**The terminal page says "Not allowed from this network."** The browser is not on the car's access point. Join the access point, or set `terminal: {allow_lan: true}` in `~/.config/racecar/car.yaml` and restart the app, as [Terminal app](#terminal-app) describes. "Too many tries." means five wrong passwords from your address, each within a minute of the one before; the login opens again after a minute. The login page comes back after a while because a login ends after 30 minutes without use, and every login ends when the app restarts.
+
+**The terminals are gone.** Stopping the app (`racecar service stop terminal`, a reboot) ends every terminal. The layout is kept, so the page opens new shells in the same places. "The terminal is starting." means `ttyd` has not opened its socket yet, or started again; reload after a few seconds, and `racecar service logs terminal` shows why it stopped.
+
+**`racecar health power` fails the input row.** The Jetson module's input rail dipped under 4.75 V during the 30 s sample. `samples.csv` in the report folder has every sample, for a plot of when the dips happened. Check the battery and the lead that powers the Jetson.
+
+**`racecar health power` skips the battery row, or it reads "not a 3S pack voltage".** The row needs teleop running, since the controller publishes `/battery/state`. On USB power alone the board reads about 1 V, so the row warns and judges nothing; connect the pack.
+
+**`racecar health nvme` fails the kernel log row.** The row names the first NVMe, PCIe or USB error line of this boot; `journalctl -k -b` shows them all. A USB line names the device by its port (`usb 1-2.2`), and `lsusb -t` maps the port to the device. The FAIL holds until the next boot, since the check reads the whole boot's log.
+
+**A `racecar health shake` or `poke` step fails.** The row names the step and its first event, and the events table in `report.md` lists every one with its time. `input rail` while the battery plug is pressed: the plug or its lead is loose. `usb` on the camera's or the display's step: reseat that lead at both ends, with the car powered off. `usb` or `ESP32 link` on the board's step: the frames from the board stopped for over 50 ms, or the controller reopened the port; the harness between the Jetson and the drive board is the suspect, and it is checked with the car powered off and never replugged under power. The same event on another step points at a lead that moved with the car. A stream that drops and stays down counts against the step it went down in only. `nvme` or `pcie`: the drive's seating. `sensor rate` alone: the scan slowed without a disconnect; repeat the step before replacing a cable. `between steps`: the fault came while no step ran, as when the car was set down or picked up. Events before the first step are not counted, because the watch is still starting then. An `ESP32 link` event in the first minute after teleop starts can come from the start-up load, when nine processes start at once; repeat the test a minute later before suspecting a lead.
+
+**`racecar health shake` or `poke` writes one `teleop` FAIL row and runs no step.** The watch saw no `/imu/fused` frame within 5 s. Start teleop with `racecar service start teleop`; the controller publishes the topic once the watch subscribes.
 
 **JetPack dpkg errors.** Reset the dpkg info directory:
 

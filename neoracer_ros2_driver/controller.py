@@ -11,8 +11,7 @@ IMU, wheel odometry, FlySky RC receiver, and the motor/steering ESC. It:
   ``v <speed_mps> <steer_deg>``,
 - publishes ``/imu/fused`` (sensor_msgs/Imu), ``/odom`` (nav_msgs/Odometry),
   ``/mag`` (sensor_msgs/MagneticField), and ``/battery/state``
-  (sensor_msgs/BatteryState, the racecar_neo name; ``/battery`` carries the
-  same message for one more release) parsed from the board,
+  (sensor_msgs/BatteryState, the racecar_neo name) parsed from the board,
 - publishes ``/joy`` (sensor_msgs/Joy) synthesized from the FlySky RC channels,
   so the same software pipeline (gamepad -> mux -> throttle) and the student
   controller API both work without a USB gamepad, and
@@ -22,16 +21,24 @@ IMU, wheel odometry, FlySky RC receiver, and the motor/steering ESC. It:
   (std_msgs/Bool), whether the transmitter is present, and
 - publishes ``/odom/integrated`` (nav_msgs/Odometry) and TF odom -> base_link
   from each ``s`` frame, either the ESP32's own pose or odometry.py's
-  integration of the speed and gyro yaw rate (``odometry.source``, odom.yaml).
+  integration of the speed and gyro yaw rate (``odometry.source``, odom.yaml),
+  and
+- counts the serial link (controller_link.py) and publishes the report on
+  ``/diagnostics`` (diagnostic_msgs/DiagnosticArray) once a second.
+
+``/imu/fused``, ``/odom`` and ``/encoder/speed`` are published only while each
+has a subscriber, read once a second (LISTENER_REFRESH_SEC); every other topic
+and the transform are never gated.
 
 The exact FlySky channel order depends on the transmitter mixer and is exposed
 entirely as ROS parameters (see config/controller.yaml) for on-car tuning.
 
-Dependencies: pyserial (``serial``), controller_lib, odometry.
+Dependencies: pyserial (``serial``), controller_lib, controller_link, odometry.
 """
 
 from collections.abc import Sequence
 import math
+from typing import Any
 
 # ===== IMPORT ROS2 CORE ======
 import rclpy
@@ -44,6 +51,7 @@ from rcl_interfaces.msg import ParameterDescriptor, ParameterType
 from sensor_msgs.msg import BatteryState, Imu, Joy, MagneticField
 from std_msgs.msg import Bool, Float32, Float32MultiArray
 from nav_msgs.msg import Odometry
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import TransformStamped
 from tf2_ros import TransformBroadcaster
 from ackermann_msgs.msg import AckermannDriveStamped
@@ -54,7 +62,10 @@ import sys
 import threading
 import time
 from . import controller_lib
+from . import controller_link
 from .odometry import OdomIntegrator, OdomState, yaw_quaternion
+from .params import declare_finite_param, declare_float_param, declare_positive_param
+from .spin import spin
 
 _INT_ARRAY = ParameterDescriptor(type=ParameterType.PARAMETER_INTEGER_ARRAY)
 
@@ -62,25 +73,14 @@ _INT_ARRAY = ParameterDescriptor(type=ParameterType.PARAMETER_INTEGER_ARRAY)
 ODOM_SOURCES = ('firmware', 'integrated')
 # Odometry: logged when the gyro bias estimate moves by more than this.
 ODOM_BIAS_LOG_STEP = math.radians(0.05)
-
-
-def declare_float_param(node: Node, name: str, default: float) -> float:
-    """
-    Declare a double parameter that tolerates integer YAML values.
-
-    A hand-edited ``steering_trim_deg: -5`` arrives from the YAML as an int,
-    and a strictly-typed double parameter kills the node at startup over the
-    missing ``.0``. Declare dynamically typed and cast instead; fall back to
-    the default (loudly) if the value is not a number at all.
-    """
-    value = node.declare_parameter(name, default, ParameterDescriptor(dynamic_typing=True)).value
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        node.get_logger().error(
-            f"parameter '{name}' must be a number, got {value!r}; " f"using the default {default}"
-        )
-        return float(default)
+# The three 200 Hz topics, /imu/fused, /odom and /encoder/speed, are not
+# published while they have no subscriber, which is most of the per-frame
+# work. Subscriber counts are read this often, so a new subscriber gets data
+# within this time. Every other topic, the transform, /battery/state and
+# /diagnostics are never gated: racecar status counts the other topics over a
+# 5 s window, where a gated start would read short, and takes the three gated
+# topics' rate from the link report.
+LISTENER_REFRESH_SEC = 1.0
 
 
 def build_battery_state(volts: float, v_min: float, v_max: float) -> BatteryState:
@@ -145,11 +145,20 @@ class ControllerNode(Node):
         # Baud is irrelevant for the native USB-CDC port but kept for clarity.
         self.port_name = self.declare_parameter('port_name', '/dev/osrbot_base').value
         self.baud_rate = self.declare_parameter('baud_rate', 115200).value
+        # After a read error the reader closes the port, waits this long and
+        # opens it again. The wait is under the watchdog's 2.0 s freshness
+        # window for /imu/fused (scripts/watchdog.py), so the port is back
+        # before the watchdog restarts the whole node. Upstream waits 2.0 s.
+        # 0 would spin the open attempts and a negative value would end the
+        # reader thread, so the value must be a finite number above 0.
+        self._reconnect_period = declare_positive_param(self, 'reconnect_period_sec', 1.0)
 
         # Drive command mapping (normalized /motor -> firmware m/s + degrees).
-        self.max_speed_mps = declare_float_param(self, 'max_speed_mps', 6.0)
-        self.max_steering_angle_deg = declare_float_param(self, 'max_steering_angle_deg', 30.0)
-        self.steering_trim_deg = declare_float_param(self, 'steering_trim_deg', 0.0)
+        self.max_speed_mps = declare_positive_param(self, 'max_speed_mps', 6.0)
+        self.max_steering_angle_deg = declare_positive_param(self, 'max_steering_angle_deg', 30.0)
+        # The trim is added to every steering command, so it must be a finite
+        # number; the car's trim lives in the firmware and this stays 0.
+        self.steering_trim_deg = declare_finite_param(self, 'steering_trim_deg', 0.0)
 
         # Frames.
         self.imu_frame = self.declare_parameter('imu_frame', 'imu_link').value
@@ -183,11 +192,13 @@ class ControllerNode(Node):
         self._joy_cfg = self._declare_joy_params()
 
         # ===== INITIALIZE SERIAL PORT =====
-        try:
-            self.serial = serial.Serial(self.port_name, self.baud_rate, timeout=0.1)
-            self.get_logger().info(f'[DEBUG] Connected to: {self.port_name}')
-        except serial.SerialException as e:
-            self.get_logger().fatal(f"[ERROR] Could not connect to device '{self.port_name}': {e}")
+        self.serial: serial.Serial | None = None
+        self.serial_lock = threading.Lock()
+        problem = self._open_serial()
+        if problem:
+            self.get_logger().fatal(
+                f"[ERROR] Could not connect to device '{self.port_name}': {problem}"
+            )
             rclpy.shutdown()
             return
 
@@ -205,13 +216,12 @@ class ControllerNode(Node):
         self.imu_pub = self.create_publisher(Imu, '/imu/fused', 10)
         self.odom_pub = self.create_publisher(Odometry, '/odom', 10)
         self.tf_broadcaster = TransformBroadcaster(self) if self.publish_tf else None
-        self.battery_pub = self.create_publisher(BatteryState, '/battery', qos_profile_sensor_data)
-        # /battery/state is the racecar_neo name, which library v0.9.0-neobotics reads;
-        # /battery carries the same message for one more release for the dashboard.
+        # /battery/state is the racecar_neo name, which library v0.9.0-neobotics
+        # and the battery guard read.
         self.battery_state_pub = self.create_publisher(BatteryState, '/battery/state', 10)
-        # The scalar racecar_neo sensor topics. They carry no information /battery,
-        # /odom, and /joy do not already hold; they exist so the same names work on
-        # both platforms. rc.physics reads /encoder/speed and /rc/channels, and
+        # The scalar racecar_neo sensor topics. They carry no information
+        # /battery/state, /odom, and /joy do not already hold; they exist so the
+        # same names work on both platforms. rc.physics reads /encoder/speed and /rc/channels, and
         # `racecar status` reads /battery/voltage.
         # /battery/current has no counterpart: the OSRbot base has no current
         # shunt, so nothing publishes it and rc.physics raises there.
@@ -227,6 +237,11 @@ class ControllerNode(Node):
         # Link state from the raw SBUS counts; see controller_lib.rc_link_up.
         self.rc_link_pub = self.create_publisher(Bool, '/rc/link', qos_profile_sensor_data)
         self._unknown_tags = set()
+        # The link report (controller_link.py), RELIABLE like the inference
+        # node's diagnostics. Touched only by the reader thread, which also
+        # publishes it.
+        self._link = controller_link.LinkStats(time.monotonic())
+        self._pub_diagnostics = self.create_publisher(DiagnosticArray, '/diagnostics', 10)
         # /joy is RELIABLE so the student controller API (a RELIABLE subscriber)
         # connects; BEST_EFFORT pipeline subscribers accept a reliable publisher.
         self.joy_pub = self.create_publisher(Joy, '/joy', 10) if self.publish_joy else None
@@ -236,11 +251,14 @@ class ControllerNode(Node):
             else None
         )
         self._setup_odometry()
+        # Which gated publisher had a subscriber at the last count
+        # (_refresh_listeners). The reader thread alone reads and writes it.
+        self._listened: dict[int, bool] = {}
+        self._listeners_at = 0.0
         self._setup_board_trim()
 
         # ===== STATE + SERIAL READ THREAD =====
         self.last_cmd_time = self.get_clock().now()
-        self.serial_lock = threading.Lock()
         self.read_thread = threading.Thread(target=self.read_serial_loop, daemon=True)
         self.read_thread.start()
 
@@ -390,35 +408,125 @@ class ControllerNode(Node):
     _BATTERY_V_MAX = controller_lib.BATTERY_3S_V_MAX
 
     def read_serial_loop(self):
-        """Read incoming serial lines and fan them out to the sensor topics."""
+        """
+        Read incoming serial lines and fan them out to the sensor topics.
+
+        The loop also counts the link (controller_link.py), publishes the
+        report once a second and reads the gated topics' subscriber counts
+        as often (_refresh_listeners). On a read error it closes the port, counts a
+        reconnect, waits reconnect_period_sec and opens the port again, so a
+        board that is unplugged and plugged back comes back without a restart.
+        The board stops the motor 0.5 s after the last `v` line it received,
+        so a read error while driving reads as a stop, and the reopen as a
+        restart under the live /motor stream: the first /motor message after
+        the port is open drives the car again.
+        """
         while rclpy.ok():
-            if self.serial.in_waiting > 0:
-                try:
-                    line = self.serial.readline().decode('utf-8').strip()
-                    if line and controller_lib.is_board_reply(line):
-                        self._board_reply(line)
-                    elif line:
-                        try:
-                            data, tag = controller_lib.parse_serial_data(line)
-                            if tag is None:
-                                self._note_unknown_line(line)
-                            else:
-                                self._dispatch(data, tag)
-                        except (ValueError, IndexError) as e:
-                            self.get_logger().warn(
-                                f'Unable to parse message: [{line}], reason: {e}'
-                            )
-                except serial.SerialException:
-                    self.get_logger().error('Serial Exception Error')
-                    break
-                except UnicodeDecodeError as e:
-                    self.get_logger().warn(f'Could not decode message: {e}')
+            self._report_link()
+            self._refresh_listeners()
+            if self.serial is None or not self.serial.is_open:
+                time.sleep(self._reconnect_period)
+                problem = self._open_serial()
+                if problem:
+                    self.get_logger().warn(
+                        f'Could not open {self.port_name}: {problem}; '
+                        f'retrying every {self._reconnect_period:g} s',
+                        throttle_duration_sec=10.0,
+                    )
+                continue
+            try:
+                if self.serial.in_waiting == 0:
+                    time.sleep(0.005)  # ~200 Hz idle poll
+                    continue
+                line = self.serial.readline().decode('utf-8').strip()
+            except (serial.SerialException, OSError) as exc:
+                self.get_logger().warn(f'Serial read failed: {exc}; reconnecting')
+                self._close_serial()
+                self._link.reconnect()
+                continue
+            except UnicodeDecodeError as e:
+                self.get_logger().warn(f'Could not decode message: {e}')
+                continue
+            if not line:
+                continue
+            if controller_lib.is_board_reply(line):
+                self._board_reply(line)
+                continue
+            try:
+                data, tag = controller_lib.parse_serial_data(line)
+            except (ValueError, IndexError) as e:
+                self._link.parse_failure()
+                self.get_logger().warn(f'Unable to parse message: [{line}], reason: {e}')
+                continue
+            if tag is None:
+                self._note_unknown_line(line)
             else:
-                time.sleep(0.005)  # ~200 Hz idle poll
+                self._link.frame(time.monotonic(), tag)
+                self._dispatch(data, tag)
+
+    def _open_serial(self):
+        """Open the board's port; return '' when it is open, else why it is not."""
+        try:
+            port = serial.Serial(self.port_name, self.baud_rate, timeout=0.1)
+            # The stream is joined mid-line, so the first line is cut short:
+            # drop it rather than count it as an unknown line.
+            port.readline()
+        except (serial.SerialException, OSError) as exc:
+            return str(exc) or exc.__class__.__name__
+        with self.serial_lock:
+            self.serial = port
+        self.get_logger().info(f'[DEBUG] Connected to: {self.port_name}')
+        return ''
+
+    def _close_serial(self):
+        """Close the board's port; the reader opens it again after reconnect_period_sec."""
+        with self.serial_lock:
+            port, self.serial = self.serial, None
+        if port is None:
+            return
+        try:
+            port.close()
+        except (serial.SerialException, OSError):
+            pass
+
+    def _gated_publishers(self) -> list[Any]:
+        # The three 200 Hz topics only. racecar status reads their rate from
+        # the link report; it counts every other topic over a 5 s window,
+        # where a gated start would read short.
+        return [self.imu_pub, self.odom_pub, self.encoder_pub]
+
+    def _refresh_listeners(self) -> None:
+        """Read each gated topic's subscriber count once a LISTENER_REFRESH_SEC."""
+        now = time.monotonic()
+        if now - self._listeners_at < LISTENER_REFRESH_SEC:
+            return
+        self._listeners_at = now
+        self._listened = {id(p): p.get_subscription_count() > 0 for p in self._gated_publishers()}
+
+    def _wanted(self, pub: Any) -> bool:
+        """Return True when `pub` has a subscriber, or before the first count."""
+        return pub is not None and self._listened.get(id(pub), True)
+
+    def _report_link(self):
+        """Publish the link statistics once a second (controller_link.py)."""
+        now = time.monotonic()
+        if not self._link.due(now):
+            return
+        report = self._link.report(now)
+        status = DiagnosticStatus()
+        status.level = bytes([report['level']])
+        status.name = controller_link.STATUS_NAME
+        status.message = report['message']
+        status.hardware_id = str(self.port_name)
+        status.values = [KeyValue(key=k, value=v) for k, v in report['values'].items()]
+        msg = DiagnosticArray()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.status = [status]
+        self._pub_diagnostics.publish(msg)
 
     def _note_unknown_line(self, line):
         """
-        Warn once per unknown frame tag.
+        Count a line the parser did not take, and warn once per unknown frame tag.
 
         A firmware protocol change stays visible in the log instead of being
         silently binned (the V1.1 's' frame went unnoticed exactly this way).
@@ -426,6 +534,15 @@ class ControllerNode(Node):
         tag = line.split(None, 1)[0]
         if tag in self._IGNORED_EXACT or tag.startswith(self._IGNORED_PREFIXES):
             return
+        if tag in controller_lib.FRAME_TAGS:
+            # A known tag with the wrong field count: a line cut short.
+            self._link.parse_failure()
+            self.get_logger().warn(
+                f'Unable to parse message: [{line}], reason: wrong field count',
+                throttle_duration_sec=10.0,
+            )
+            return
+        self._link.unknown_line()
         if tag not in self._unknown_tags:
             self._unknown_tags.add(tag)
             self.get_logger().warn(
@@ -464,18 +581,23 @@ class ControllerNode(Node):
         msg = build_battery_state(data['voltage'], self._BATTERY_V_MIN, self._BATTERY_V_MAX)
         msg.header.stamp = self.get_clock().now().to_msg()
         self.battery_state_pub.publish(msg)
-        self.battery_pub.publish(msg)
         self.voltage_pub.publish(Float32(data=msg.voltage))
 
     def pub_encoder(self, data):
-        """Publish forward speed (m/s) from a parsed state or odometry record."""
+        """Publish the forward speed (m/s) from a parsed record while /encoder/speed is read."""
         # Signed body-frame x velocity, so reverse reads negative. The OSRbot
         # firmware integrates this from the same wheel encoder the Teensy
         # reports on the reference platform.
-        self.encoder_pub.publish(Float32(data=float(data['v_x'])))
+        if self._wanted(self.encoder_pub):
+            self.encoder_pub.publish(Float32(data=float(data['v_x'])))
 
     def pub_imu(self, data):
-        """Publish an Imu message from a parsed ``i`` or ``s`` record, and return it."""
+        """
+        Build the Imu message from a parsed ``i`` or ``s`` record, publish it if wanted, return it.
+
+        The message is built either way: pub_odom_integrated takes its stamp
+        and gyro, so /odom/integrated runs with no subscriber on /imu/fused.
+        """
         imu_msg = Imu()
         imu_msg.header.stamp = self.get_clock().now().to_msg()
         imu_msg.header.frame_id = self.imu_frame
@@ -499,38 +621,45 @@ class ControllerNode(Node):
         g = imu_msg.angular_velocity
         g.x, g.y, g.z = gyro
 
-        self.imu_pub.publish(imu_msg)
+        if self._wanted(self.imu_pub):
+            self.imu_pub.publish(imu_msg)
         return imu_msg
 
     def pub_odom(self, data):
-        """Publish an Odometry message from a parsed ``o`` record."""
-        odom_msg = Odometry()
-        odom_msg.header.stamp = self.get_clock().now().to_msg()
-        odom_msg.header.frame_id = self.odom_frame
-        odom_msg.child_frame_id = self.base_frame
+        """
+        Publish an Odometry message from a parsed ``o`` or ``s`` record, and its transform.
 
-        odom_msg.pose.pose.position.x = data['p_x']
-        odom_msg.pose.pose.position.y = data['p_y']
-        odom_msg.pose.pose.position.z = data['p_z']
-
+        /odom goes out only while it has a subscriber. The transform, with
+        publish_tf on, goes out on every frame: a transform is never gated.
+        """
+        stamp = self.get_clock().now().to_msg()
         q = controller_lib.quaternion_from_euler(0, 0, data['yaw'])
-        odom_msg.pose.pose.orientation.x = q[0]
-        odom_msg.pose.pose.orientation.y = q[1]
-        odom_msg.pose.pose.orientation.z = q[2]
-        odom_msg.pose.pose.orientation.w = q[3]
 
-        odom_msg.twist.twist.linear.x = data['v_x']
-        odom_msg.twist.twist.linear.y = data['v_y']
-        odom_msg.twist.twist.linear.z = data['v_z']
-        odom_msg.twist.twist.angular.x = 0.0
-        odom_msg.twist.twist.angular.y = 0.0
-        odom_msg.twist.twist.angular.z = 0.0
+        if self._wanted(self.odom_pub):
+            odom_msg = Odometry()
+            odom_msg.header.stamp = stamp
+            odom_msg.header.frame_id = self.odom_frame
+            odom_msg.child_frame_id = self.base_frame
 
-        self.odom_pub.publish(odom_msg)
+            odom_msg.pose.pose.position.x = data['p_x']
+            odom_msg.pose.pose.position.y = data['p_y']
+            odom_msg.pose.pose.position.z = data['p_z']
+            odom_msg.pose.pose.orientation.x = q[0]
+            odom_msg.pose.pose.orientation.y = q[1]
+            odom_msg.pose.pose.orientation.z = q[2]
+            odom_msg.pose.pose.orientation.w = q[3]
+
+            odom_msg.twist.twist.linear.x = data['v_x']
+            odom_msg.twist.twist.linear.y = data['v_y']
+            odom_msg.twist.twist.linear.z = data['v_z']
+            odom_msg.twist.twist.angular.x = 0.0
+            odom_msg.twist.twist.angular.y = 0.0
+            odom_msg.twist.twist.angular.z = 0.0
+            self.odom_pub.publish(odom_msg)
 
         if self.tf_broadcaster is not None:
             t = TransformStamped()
-            t.header.stamp = odom_msg.header.stamp
+            t.header.stamp = stamp
             t.header.frame_id = self.odom_frame
             t.child_frame_id = self.base_frame
             t.transform.translation.x = data['p_x']
@@ -675,10 +804,13 @@ class ControllerNode(Node):
             self._last_motion = time.monotonic()
 
         with self.serial_lock:
-            try:
-                self.serial.write(command.encode('utf-8'))
-            except serial.SerialException as e:
-                self.get_logger().error(f'[ERROR] Could not send [{command.strip()}]: {e}')
+            # A closed port is being opened again by the reader; the v lines
+            # resume once it is.
+            if self.serial is not None:
+                try:
+                    self.serial.write(command.encode('utf-8'))
+                except (serial.SerialException, OSError) as e:
+                    self.get_logger().error(f'[ERROR] Could not send [{command.strip()}]: {e}')
 
         self.last_cmd_time = self.get_clock().now()
 
@@ -740,9 +872,10 @@ class ControllerNode(Node):
             self._board_waiting = (prefixes, event, box)
             try:
                 with self.serial_lock:
-                    self.serial.write(line.encode('utf-8'))
+                    if self.serial is not None:
+                        self.serial.write(line.encode('utf-8'))
                 event.wait(self._BOARD_REPLY_TIMEOUT)
-            except serial.SerialException as e:
+            except (serial.SerialException, OSError) as e:
                 self.get_logger().error(f'[ERROR] Could not send [{line.strip()}]: {e}')
             finally:
                 self._board_waiting = None
@@ -890,7 +1023,7 @@ def main(args=None):
         raise
 
     try:
-        rclpy.spin(node)
+        spin(node)
     except KeyboardInterrupt:
         pass
     finally:

@@ -1,5 +1,6 @@
 """Unit tests for scripts/sysinfo.py."""
 
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -158,6 +159,24 @@ class TestDecodeThrottled:
         assert sysinfo.read_throttled(tmp_path) == (None, [])
 
 
+class TestOcCounts:
+    def test_the_cars_counters(self, tmp_path):
+        root = _hwmon_tree(tmp_path, {1: 0, 2: 0, 3: 4})
+        assert sysinfo.read_oc_counts(root) == {1: 0, 2: 0, 3: 4}
+
+    def test_no_counters_is_none(self, tmp_path):
+        (tmp_path / 'hwmon0').mkdir()
+        (tmp_path / 'hwmon0' / 'name').write_text('ina3221\n')
+        assert sysinfo.read_oc_counts(tmp_path) is None
+
+    def test_throttle_state_matches_decode(self):
+        counts = {1: 0, 2: 2, 3: 0}
+        assert sysinfo.throttle_state(counts) == sysinfo.decode_throttled(
+            'oc1_event_cnt:0\noc2_event_cnt:2\noc3_event_cnt:0'
+        )
+        assert sysinfo.throttle_state({}) == (None, [])
+
+
 class TestClassifyRtc:
     def test_above_ok_is_healthy(self):
         status, label = sysinfo.classify_rtc(2.95)
@@ -188,6 +207,21 @@ class TestRtcVoltage:
     def test_no_rtc_cell_reading_on_the_jetson(self, fake_run):
         assert sysinfo.read_rtc_voltage() is None
         assert fake_run.calls == []
+
+
+class TestNvme:
+    def test_temperature_from_hwmon(self, tmp_path):
+        (tmp_path / 'hwmon3').mkdir()
+        (tmp_path / 'hwmon3' / 'temp1_input').write_text('56850\n')
+        assert sysinfo.read_nvme_temp(tmp_path) == pytest.approx(56.85)
+
+    def test_no_hwmon_is_none(self, tmp_path):
+        # The car's kernel exposes no hwmon entry under /sys/class/nvme/nvme0.
+        (tmp_path / 'model').write_text('NVMe drive\n')
+        assert sysinfo.read_nvme_temp(tmp_path) is None
+
+    def test_the_cars_drive_path(self):
+        assert sysinfo.NVME_SYS == Path('/sys/class/nvme/nvme0')
 
 
 class TestUnderVoltageAlarm:
@@ -267,31 +301,58 @@ class TestDiagnosticRates:
             ]
         )
 
-    def test_extracts_the_actual_frequency(self):
+    def test_extracts_the_actual_frequency_for_every_topic_the_report_stands_for(self):
         msg = self._msg(
             (
-                'camera: color',
-                [('Target frequency (Hz)', '60.0'), ('Actual frequency (Hz)', '59.4')],
+                'controller: esp32 link',
+                [('Actual frequency (Hz)', '199.4'), ('frames', '1200')],
             ),
-            ('camera: Temperatures', [('Asic Temperature', '54')]),
+            ('inference: yolo', [('Latency (ms)', '21')]),
         )
         out = {}
         sysinfo.read_diagnostic_rates(msg, out)
-        assert out == {'/camera/color': pytest.approx(59.4)}
+        assert out == {
+            '/imu/fused': pytest.approx(199.4),
+            '/odom': pytest.approx(199.4),
+            '/encoder/speed': pytest.approx(199.4),
+        }
 
     def test_ignores_an_unparsable_rate(self):
         out = {}
         sysinfo.read_diagnostic_rates(
-            self._msg(('camera: depth', [('Actual frequency (Hz)', 'n/a')])), out
+            self._msg(('controller: esp32 link', [('Actual frequency (Hz)', 'n/a')])), out
         )
         assert out == {}
 
-    def test_names_cover_the_three_realsense_streams(self):
-        assert set(sysinfo.REALSENSE_DIAGNOSTIC_NAMES.values()) == {
-            '/camera/color',
-            '/camera/depth',
-            '/imu/realsense',
+    def test_names_cover_the_board_topics_the_link_report_stands_for(self):
+        # One entry: the controller's link report. The RealSense entries
+        # upstream keeps have no publisher on the NeoRacer.
+        assert set(sysinfo.DIAGNOSTIC_RATE_NAMES) == {sysinfo.LINK_STATUS_NAME}
+        assert sysinfo.DIAGNOSTIC_RATE_TOPICS == {'/imu/fused', '/odom', '/encoder/speed'}
+
+    def test_link_status_name_is_the_controllers(self):
+        from neoracer_ros2_driver import controller_link
+
+        assert sysinfo.LINK_STATUS_NAME == controller_link.STATUS_NAME
+        assert sysinfo.DIAGNOSTIC_RATE_KEY == controller_link.RATE_KEY
+
+    def test_link_status(self):
+        status = SimpleNamespace(
+            name='controller: esp32 link',
+            level=b'\x01',
+            values=[
+                SimpleNamespace(key='Actual frequency (Hz)', value='199.0'),
+                SimpleNamespace(key='parse_failures', value='3'),
+                SimpleNamespace(key='hardware', value='ttyACM0'),
+            ],
+        )
+        msg = SimpleNamespace(status=[SimpleNamespace(name='inference: yolo', values=[]), status])
+        assert sysinfo.read_link_status(msg) == {
+            'rate_hz': 199.0,
+            'parse_failures': 3.0,
+            'level': 1.0,
         }
+        assert sysinfo.read_link_status(SimpleNamespace(status=[])) is None
 
 
 class TestMemory:

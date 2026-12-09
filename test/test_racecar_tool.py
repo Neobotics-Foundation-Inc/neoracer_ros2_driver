@@ -48,11 +48,14 @@ COMMANDS = (
     'cleanup',
     'selftest',
     'status',
+    'health',
 )
-CORE = ('teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview')
+CORE = ('teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'battery-guard')
 DRIVE = ('wallfollow', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop')
 LABS = ('camlabel', *DRIVE)
-EVERY_UNIT = ' '.join(f'neoracer-{u}' for u in (*CORE, 'autonomy', *LABS))
+# Installed, not enabled, started from the Terminal tile on the 8080 page.
+APPS = ('terminal',)
+EVERY_UNIT = ' '.join(f'neoracer-{u}' for u in (*CORE, 'autonomy', *APPS, *LABS))
 
 SYSTEMCTL = r"""#!/bin/bash
 # Stub: the unit lists come from RC_INSTALLED, RC_ACTIVE, RC_ACTIVATING and
@@ -88,6 +91,19 @@ case "${rest[0]}" in
 esac
 """
 LOGGER = '#!/bin/bash\necho "{name} $*" >> "$RC_LOG"\n'
+# Stub for scripts/neoracer_map.py, which `racecar service start|restart
+# autonomy` runs for the speed switch check: logs its action and, with
+# RC_SWITCH=down, stops the way the real script does with the switch DOWN.
+MAP_SCRIPT = r"""#!/usr/bin/env python3
+import os
+import sys
+
+with open(os.environ['RC_LOG'], 'a') as log:
+    log.write('neoracer_map.py ' + ' '.join(sys.argv[1:]) + '\n')
+if os.environ.get('RC_SWITCH') == 'down':
+    print('racecar map: the speed switch (Ch8) reads 1.00, not UP.', file=sys.stderr)
+    sys.exit(1)
+"""
 NMCLI = r"""#!/bin/bash
 # Stub: `nmcli -t -f NAME connection show` lists RC_CONNECTIONS, one name per
 # line; every other call is logged.
@@ -131,6 +147,7 @@ class Car:
         for name in ('sudo', 'git', 'colcon', 'ros2', 'journalctl'):
             (self.bin / name).write_text(LOGGER.format(name=name))
         (self.bin / 'hostname').write_text('#!/bin/bash\necho neoracer\n')
+        (self.bin / 'neoracer_map.py').write_text(MAP_SCRIPT)
         for stub in self.bin.iterdir():
             stub.chmod(0o755)
         (self.bin / 'python3').symlink_to(sys.executable)
@@ -155,6 +172,7 @@ class Car:
                 'RC_ACTIVE': '',
                 'RC_ENABLED': '',
                 'RACECAR_SYSTEMD_DIR': str(self.units),
+                'RACECAR_MAP_SCRIPT': str(self.bin / 'neoracer_map.py'),
             }
         )
         env.update(env_extra)
@@ -314,17 +332,37 @@ def test_status_forwards_flags(car):
     assert 'unknown section' in result.stderr
 
 
+def test_health_dispatches_to_its_script(car, tmp_path):
+    stub = tmp_path / 'health.py'
+    stub.write_text('import sys; print("health", *sys.argv[1:])\n')
+    result = car.run('health', 'power', '--seconds', '5', RACECAR_HEALTH_SCRIPT=str(stub))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'health power --seconds 5'
+
+
+def test_health_in_help_and_completion():
+    assert 'health [step]' in TEXT
+    assert 'COMPREPLY=( $(compgen -W "all power link nvme shake poke --seconds --help"' in TEXT
+
+
+def test_health_help_names_shake_and_poke(car):
+    text = car.run('help').stdout
+    assert 'shake     hold the car and shake it on each axis' in text
+    assert 'poke      press each connector in config/health.yaml' in text
+
+
 class TestService:
     def test_default_action_is_status(self, car):
         result = car.run('service')
         assert result.returncode == 0
         assert 'neoracer-teleop' in result.stdout
 
-    def test_status_lists_core_autonomy_and_dashboards(self, car):
+    def test_status_lists_core_autonomy_the_terminal_and_dashboards(self, car):
         out = car.run('service', 'status').stdout
-        for unit in (*CORE, 'autonomy', *LABS):
+        for unit in (*CORE, 'autonomy', *APPS, *LABS):
             assert f'neoracer-{unit}' in out, unit
-        assert out.index('neoracer-autonomy') < out.index('lab dashboards')
+        assert out.index('neoracer-autonomy') < out.index('terminal app')
+        assert out.index('neoracer-terminal') < out.index('lab dashboards')
 
     def test_status_gives_the_address_of_a_page(self, car):
         (car.units / 'neoracer-mapview.service').write_text(
@@ -341,8 +379,8 @@ class TestService:
             (car.units / path.name.removesuffix('.in')).write_text(path.read_text())
         lines = car.run('service', 'status').stdout.splitlines()
         ports = _unit_ports()
-        assert {'dashboard', 'jupyter', 'mapview', *LABS} == set(ports)
-        for name in (*CORE, 'autonomy', *LABS):
+        assert {'dashboard', 'jupyter', 'mapview', *APPS, *LABS} == set(ports)
+        for name in (*CORE, 'autonomy', *APPS, *LABS):
             line = next(ln for ln in lines if re.match(rf'\s+neoracer-{name}\s', ln))
             if name in ports:
                 assert line.rstrip().endswith(f'http://neoracer.local:{ports[name]}'), line
@@ -368,6 +406,13 @@ class TestService:
             assert f'{name} ({port})' in out
         assert 'only one of them runs at a time' in out
         assert 'racecar map' in out
+
+    def test_both_help_texts_name_the_battery_guard_as_a_core_unit(self, car):
+        service_help = ' '.join(car.run('service', 'help').stdout.split())
+        top_help = ' '.join(car.run('help').stdout.split())
+        assert 'mapview (8088), battery-guard' in service_help
+        assert 'mapview (8088), battery-guard' in top_help
+        assert 'warns only' in top_help
 
     def test_both_help_texts_enable_the_core_stack_at_first_install_only(self, car):
         # setup_services.sh enables a core unit only when its unit file is new.
@@ -437,9 +482,63 @@ class TestService:
         car.run('service', 'start', 'camlabel', RC_ACTIVE='neoracer-wallfollow')
         assert car.calls() == ['sudo systemctl start neoracer-camlabel.service']
 
+    def test_terminal_runs_alongside_a_drive_dashboard(self, car):
+        # The terminal app drives nothing, so it never stops a lab dashboard,
+        # and no lab dashboard stops it.
+        car.run('service', 'start', 'terminal', RC_ACTIVE='neoracer-wallfollow')
+        assert car.calls() == ['sudo systemctl start neoracer-terminal.service']
+        car.log.write_text('')
+        car.run('service', 'start', 'linefollow', RC_ACTIVE='neoracer-terminal')
+        assert car.calls() == ['sudo systemctl start neoracer-linefollow.service']
+
+    def test_terminal_is_an_app_unit_and_not_a_core_or_drive_unit(self):
+        apps = re.search(r'_RC_APP_UNITS=\(([^)]*)\)', TEXT).group(1).split()
+        assert apps == ['neoracer-terminal']
+        for name in ('_RC_CORE_UNITS', '_RC_DASH_UNITS', '_RC_DRIVE_UNITS'):
+            listed = re.search(rf'{name}=\(([^)]*)\)', TEXT).group(1).split()
+            assert 'neoracer-terminal' not in listed, name
+
+    def test_both_help_texts_name_the_terminal_app(self, car):
+        service_help = ' '.join(car.run('service', 'help').stdout.split())
+        top_help = ' '.join(car.run('help').stdout.split())
+        assert 'terminal (8091), installed but not enabled' in service_help
+        assert 'terminal (8091), installed but not enabled' in top_help
+        assert 'Terminal tile' in service_help and 'Terminal tile' in top_help
+
     def test_stopping_a_dashboard_stops_only_it(self, car):
         car.run('service', 'stop', 'pursuit', RC_ACTIVE='neoracer-pursuit neoracer-eps')
         assert car.calls() == ['sudo systemctl stop neoracer-pursuit.service']
+
+    @pytest.mark.parametrize('action', ['start', 'restart'])
+    def test_autonomy_reads_the_speed_switch_before_a_mapping_run(self, car, action):
+        result = car.run('service', action, 'autonomy')
+        assert result.returncode == 0, result.stderr
+        assert car.calls() == [
+            'neoracer_map.py start-check',
+            f'sudo systemctl {action} neoracer-autonomy.service',
+        ]
+
+    @pytest.mark.parametrize('action', ['start', 'restart'])
+    def test_autonomy_does_not_start_with_the_speed_switch_down(self, car, action):
+        result = car.run('service', action, 'autonomy', RC_SWITCH='down')
+        assert result.returncode == 1
+        assert 'the speed switch (Ch8) reads 1.00, not UP' in result.stderr
+        assert f'neoracer-autonomy was not {action}ed' in result.stderr
+        assert car.calls() == ['neoracer_map.py start-check']
+
+    def test_stopping_autonomy_reads_no_switch(self, car):
+        car.run('service', 'stop', 'autonomy', RC_SWITCH='down')
+        assert car.calls() == ['sudo systemctl stop neoracer-autonomy.service']
+
+    def test_other_units_read_no_switch(self, car):
+        car.run('service', 'start', 'teleop', RC_SWITCH='down')
+        assert car.calls() == ['sudo systemctl start neoracer-teleop.service']
+
+    def test_help_says_the_autonomy_start_reads_the_switch(self, car):
+        service_help = ' '.join(car.run('service', 'help').stdout.split())
+        top_help = ' '.join(car.run('help').stdout.split())
+        assert "a mapping run needs the handset's speed switch UP" in service_help
+        assert 'mapping needs the speed switch UP' in top_help
 
     def test_a_unit_that_is_not_installed_is_named(self, car):
         result = car.run('service', 'start', 'mapview', RC_INSTALLED='neoracer-teleop')
@@ -562,12 +661,56 @@ class TestUpdate:
         assert 'labs-backup-<date>-<time>' in out
 
     def test_restarts_at_most_one_drive_dashboard(self, tmp_path):
+        # The running dashboard is disabled, so it comes after the enabled
+        # units; the enabled one stays stopped, because the running one
+        # publishes /drive.
         car, result = self._update(
             tmp_path, RC_ENABLED='neoracer-teleop neoracer-eps', RC_ACTIVE='neoracer-webteleop'
         )
         assert result.returncode == 0, result.stderr
-        assert car.calls()[-1] == 'sudo systemctl restart neoracer-teleop.service'
+        assert car.calls()[-2:] == [
+            'sudo systemctl restart neoracer-teleop.service',
+            'sudo systemctl restart neoracer-webteleop.service',
+        ]
         assert 'leaving neoracer-eps stopped' in result.stderr
+        assert 'Restarting the running on-demand units: neoracer-webteleop\n' in result.stdout
+
+    def test_restarts_a_running_terminal_app_after_the_enabled_units(self, tmp_path):
+        # The terminal app is installed disabled and started from the 8080
+        # page; left running, it would keep the old code after the update.
+        car, result = self._update(
+            tmp_path,
+            RC_ENABLED='neoracer-teleop neoracer-mapview',
+            RC_ACTIVE='neoracer-teleop neoracer-mapview neoracer-terminal',
+        )
+        assert result.returncode == 0, result.stderr
+        assert car.calls()[-3:] == [
+            'sudo systemctl restart neoracer-teleop.service',
+            'sudo systemctl restart neoracer-mapview.service',
+            'sudo systemctl restart neoracer-terminal.service',
+        ]
+        assert 'Restarting the running on-demand units: neoracer-terminal\n' in result.stdout
+
+    def test_a_stopped_terminal_app_is_left_stopped(self, tmp_path):
+        car, result = self._update(
+            tmp_path, RC_ENABLED='neoracer-teleop', RC_ACTIVE='neoracer-teleop'
+        )
+        assert result.returncode == 0, result.stderr
+        assert car.calls()[-1] == 'sudo systemctl restart neoracer-teleop.service'
+        assert 'neoracer-terminal' not in ' '.join(car.calls())
+        assert 'on-demand' not in result.stdout
+
+    def test_a_running_unit_that_is_enabled_is_restarted_once(self, tmp_path):
+        car, result = self._update(
+            tmp_path, RC_ENABLED='neoracer-teleop', RC_ACTIVE='neoracer-teleop'
+        )
+        assert result.returncode == 0, result.stderr
+        assert car.calls().count('sudo systemctl restart neoracer-teleop.service') == 1
+
+    def test_help_says_the_update_restarts_the_running_on_demand_units(self, car):
+        out = ' '.join(car.run('help').stdout.split())
+        assert 'then the on-demand units that are running' in out
+        assert "The terminal app's restart ends the shells in it" in out
 
     def test_a_failed_setup_restarts_nothing(self, tmp_path):
         package = tmp_path / 'package'

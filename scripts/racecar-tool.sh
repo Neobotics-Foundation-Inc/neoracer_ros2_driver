@@ -19,7 +19,7 @@ fi
 # here: setup installs it, but it rides on teleop and `racecar map` or the map
 # viewer starts it on demand.
 _RC_CORE_UNITS=(neoracer-teleop neoracer-watchdog neoracer-dashboard
-                neoracer-jupyter neoracer-mapview)
+                neoracer-jupyter neoracer-mapview neoracer-battery-guard)
 
 # Lab dashboards, installed disabled and started per session. Each holds the
 # camera or the GPU for its whole run, so they are opt-in rather than part of
@@ -33,6 +33,11 @@ _RC_DASH_UNITS=(neoracer-camlabel neoracer-wallfollow neoracer-pursuit
 # alongside them.
 _RC_DRIVE_UNITS=(neoracer-wallfollow neoracer-pursuit neoracer-eps
                  neoracer-smartfollow neoracer-linefollow neoracer-webteleop)
+
+# Apps that drive nothing and run alongside every other unit. The terminal
+# app (port 8091) is installed but not enabled: the Terminal tile on the 8080
+# page starts it, and stopping it ends every terminal in it.
+_RC_APP_UNITS=(neoracer-terminal)
 
 # Running as the apps page and scripts/map_control.py count it: a unit that is
 # activating, such as one waiting to restart after a crash, comes back on its
@@ -58,7 +63,7 @@ _rc_enabled_units() {
             break
         fi
     done
-    for u in "${_RC_CORE_UNITS[@]}" "${_RC_DASH_UNITS[@]}"; do
+    for u in "${_RC_CORE_UNITS[@]}" "${_RC_DASH_UNITS[@]}" "${_RC_APP_UNITS[@]}"; do
         systemctl is-enabled --quiet "$u" 2>/dev/null || continue
         if [[ " ${_RC_DRIVE_UNITS[*]} " == *" $u "* ]]; then
             if [[ -n "$drive" && "$u" != "$drive" ]]; then
@@ -68,6 +73,19 @@ _rc_enabled_units() {
             drive="$u"
         fi
         echo "$u"
+    done
+}
+
+# Units started on demand that are running now and not enabled: the terminal
+# app, a lab dashboard, or a core unit this car has disabled. `racecar update`
+# restarts these after the enabled ones, so a unit left running does not keep
+# the old code until someone stops it. neoracer-autonomy is not listed: it is
+# PartOf teleop, so teleop's restart restarts it.
+_rc_running_disabled_units() {
+    local u
+    for u in "${_RC_CORE_UNITS[@]}" "${_RC_DASH_UNITS[@]}" "${_RC_APP_UNITS[@]}"; do
+        systemctl is-enabled --quiet "$u" 2>/dev/null && continue
+        _rc_unit_running "$u" && echo "$u"
     done
 }
 
@@ -280,13 +298,21 @@ racecar() {
             echo "Updating $pkg_dir to latest origin/main..."
             ( cd "$pkg_dir" && git fetch origin && git reset --hard origin/main ) || return 1
             RACECAR_LABS_REFRESH="$labs" bash "$pkg_dir/scripts/setup_all.sh" || return 1
-            # Restart only what was already enabled, so a field update brings
-            # back the services this car runs without starting a lab dashboard
-            # nobody asked for.
+            # Restart what was already enabled, so a field update brings back
+            # the services this car runs without starting a lab dashboard
+            # nobody asked for. Then restart the units started on demand that
+            # are running, named on a line of their own: one left running
+            # would keep the old code. The terminal app's restart ends the
+            # shells in it (KillMode=control-group).
             echo "Restarting services..."
-            local -a live
+            local -a live running
             mapfile -t live < <(_rc_enabled_units)
             [[ ${#live[@]} -gt 0 ]] && _rc_systemctl restart "${live[@]}"
+            mapfile -t running < <(_rc_running_disabled_units)
+            if [[ ${#running[@]} -gt 0 ]]; then
+                echo "Restarting the running on-demand units: ${running[*]}"
+                _rc_systemctl restart "${running[@]}"
+            fi
             echo "Update complete. Open a new terminal (or run: racecar source)"
             echo "so this shell picks up the new environment and racecar tool."
             ;;
@@ -496,6 +522,16 @@ __RC_COMPILE__
                                 fi
                             done
                         fi
+                        if [[ "$action" != stop && "$unit" == neoracer-autonomy ]]; then
+                            # The unit starts the last run from the mode file. A
+                            # mapping run needs the handset's speed switch UP, as
+                            # `racecar map start` and a mapping `resume` do; the
+                            # check lives in scripts/map_control.py.
+                            if ! python3 "${RACECAR_MAP_SCRIPT:-$pkg_dir/scripts/neoracer_map.py}" start-check; then
+                                echo "racecar service: $unit was not ${action}ed." >&2
+                                return 1
+                            fi
+                        fi
                         _rc_systemctl "$action" "$unit"
                     elif [[ "$action" == restart ]]; then
                         # Restart what is already enabled, dashboards included,
@@ -535,6 +571,10 @@ __RC_COMPILE__
                     done
                     echo "  -- autonomy (started by racecar map or the map viewer) --"
                     _rc_unit_status_line neoracer-autonomy
+                    echo "  -- terminal app (started from the Terminal tile on port 8080) --"
+                    for u in "${_RC_APP_UNITS[@]}"; do
+                        _rc_unit_status_line "$u"
+                    done
                     echo "  -- lab dashboards (off unless started) --"
                     for u in "${_RC_DASH_UNITS[@]}"; do
                         _rc_unit_status_line "$u"
@@ -545,7 +585,7 @@ __RC_COMPILE__
 usage: racecar service <action> [unit]
 actions:
   install        Install units: core stack enabled at first install,
-                 autonomy on demand, lab dashboards disabled
+                 autonomy and the terminal app on demand, lab dashboards disabled
   start [name]   Start neoracer-<name>; no name = the core stack.
                  Starting or restarting a lab dashboard that drives the car
                  stops the others that do first.
@@ -558,15 +598,23 @@ actions:
   logs [name]    journalctl -u neoracer-<name> -f; default = teleop
   status         active/enabled snapshot for every unit (default)
 core units:      teleop, watchdog, dashboard (8080), jupyter (8888),
-                 mapview (8088)
+                 mapview (8088), battery-guard (the low-battery warning)
+terminal app:    terminal (8091), installed but not enabled; the Terminal tile
+                 on the 8080 page starts it, and it runs alongside every unit
 lab dashboards:  camlabel (8082), wallfollow (8081), pursuit (8083),
                  eps (8084), smartfollow (8085), linefollow (8086), webteleop (8087)
 wallfollow, pursuit, eps, smartfollow, linefollow and webteleop publish
 /drive, so only one of them runs at a time. camlabel runs alongside them.
 
 neoracer-autonomy (SLAM on top of teleop) is installed but not enabled.
-`racecar map` and the map viewer start and stop it. `racecar launch autonomy`
-runs the same launch in a terminal instead.
+`racecar map` and the map viewer start and stop it. `racecar service start
+autonomy` starts the last run again; a mapping run needs the handset's speed
+switch UP (slow), as `racecar map` does. `racecar launch autonomy` runs the
+same launch in a terminal instead.
+
+neoracer-terminal (shells in the browser on port 8091) is installed but not
+enabled. The Terminal tile on the 8080 page starts it; `racecar service stop
+terminal` stops the app and every terminal in it.
 
 start, stop and restart need no password (/etc/sudoers.d/neoracer).
 enable and disable ask for it.
@@ -1048,6 +1096,11 @@ __RC_SELFTEST_HELP__
             esac
             ;;
 
+        health)
+            # Hardware checks over time with a saved report; see scripts/health.py.
+            python3 "${RACECAR_HEALTH_SCRIPT:-$pkg_dir/scripts/health.py}" "$@"
+            ;;
+
         status)
             # Whole-car diagnostic. Read-only: it observes topics and reads
             # sysfs, and never commands the hardware. Exits non-zero when a
@@ -1162,8 +1215,14 @@ Commands:
                         Poses are in the map frame: meters, meters, radians.
     update [--labs]     Field update in one command: repo to latest origin/main
                         (discards local repo edits), full `setup all`, restart
-                        the enabled services. Needs internet. The labs in
-                        ~/jupyter_ws/neoracer-os/labs stay as they are.
+                        the enabled services, then the on-demand units that
+                        are running (the terminal app, a lab dashboard), named
+                        on their own line. The terminal app's restart ends the
+                        shells in it. Run it from SSH or the console: a shell
+                        in a unit the update restarts (a JupyterLab terminal,
+                        the terminal app) ends with that restart. Needs
+                        internet. The labs in ~/jupyter_ws/neoracer-os/labs
+                        stay as they are.
                           --labs   refresh the labs too; setup first copies
                                    the labs folder to labs-backup-<date>-<time>
                                    beside it
@@ -1202,8 +1261,9 @@ Commands:
                                            --show / --reset
     service <action>    systemd service control. Actions:
                           install              setup_services.sh (core enabled
-                                               at first install, dashboards
-                                               installed disabled)
+                                               at first install, autonomy and
+                                               the terminal app on demand,
+                                               dashboards installed disabled)
                           start [name]         no name: the core stack
                           stop [name]          no name: the core stack
                           restart [name]       no name: every enabled unit;
@@ -1212,14 +1272,18 @@ Commands:
                           logs [name]          journalctl -f for neoracer-<name>
                           status               active/enabled summary (default)
                         Core units: teleop, watchdog, dashboard (8080),
-                          jupyter (8888), mapview (8088)
+                          jupyter (8888), mapview (8088), battery-guard (the
+                          low-battery warning on the terminals; it warns only)
+                        Terminal app: terminal (8091), installed but not
+                          enabled; the Terminal tile on the 8080 page starts it
                         Lab dashboards, off until started. One that drives
                         the car runs at a time, and camlabel runs beside it:
                           camlabel (8082), wallfollow (8081), pursuit (8083),
                           eps (8084), smartfollow (8085), linefollow (8086), webteleop (8087)
                         neoracer-autonomy: SLAM on top of teleop, installed
                         but not enabled; `racecar map` and the map viewer
-                        start and stop it.
+                        start and stop it. `service start autonomy` starts
+                        the last run; mapping needs the speed switch UP.
     library <action>    Manage racecar_student.pth in user site-packages.
                           --select <folder>   point at ~/jupyter_ws/<folder>/library
                           --list              show valid folders in ~/jupyter_ws
@@ -1243,6 +1307,28 @@ Commands:
                                               autonomy, system, services,
                                               network
                           --window SEC        ROS sample window (default 5.0)
+    health [step]       Hardware checks over time; each run saves a report to
+                        health/ under the data root. Exits 1 when a check fails.
+                          all       power, link, then nvme (default)
+                          power     the Jetson's input rail sampled for 30 s,
+                                    over-current throttling, the ARM clock,
+                                    the battery (teleop running)
+                          link      the ESP32 serial link for 30 s: frame
+                                    rate, gaps, parse failures, unknown
+                                    lines, reconnects (teleop running)
+                          nvme      the data drive: a 256 MB write and read,
+                                    free space, temperature, kernel log
+                                    errors
+                          shake     hold the car and shake it on each axis,
+                                    then tap the deck, one timed step at a
+                                    time (teleop running)
+                          poke      press each connector in config/health.yaml
+                                    as its prompt says, one at a time (teleop
+                                    running)
+                        Shake and poke watch the input rail, throttling, the
+                        ESP32 link, USB, the drive, data writes and the scan
+                        rate, and name the step a fault happened in.
+                        --seconds N sets the power and link time.
     help                Show this message.
 
 Extra args are forwarded:
@@ -1266,7 +1352,7 @@ _racecar_complete() {
     local sub="${COMP_WORDS[1]:-}"
 
     if [[ $COMP_CWORD -eq 1 ]]; then
-        COMPREPLY=( $(compgen -W "build test profile data log calibrate lint source ws cd teleop map launch compile clear udev watchdog service setup update library cleanup selftest status help" -- "$cur") )
+        COMPREPLY=( $(compgen -W "build test profile data log calibrate lint source ws cd teleop map launch compile clear udev watchdog service setup update library cleanup selftest status health help" -- "$cur") )
         return
     fi
 
@@ -1276,6 +1362,9 @@ _racecar_complete() {
             ;;
         status)
             COMPREPLY=( $(compgen -W "--quick --json --strict --section --window --help" -- "$cur") )
+            ;;
+        health)
+            COMPREPLY=( $(compgen -W "all power link nvme shake poke --seconds --help" -- "$cur") )
             ;;
         profile)
             if [[ $COMP_CWORD -eq 2 ]]; then
@@ -1408,7 +1497,7 @@ _racecar_complete() {
                 local action="${COMP_WORDS[2]}"
                 case "$action" in
                     start|stop|restart|logs|enable|disable)
-                        COMPREPLY=( $(compgen -W "teleop watchdog dashboard jupyter mapview autonomy camlabel wallfollow pursuit eps smartfollow linefollow webteleop" -- "$cur") )
+                        COMPREPLY=( $(compgen -W "teleop watchdog dashboard jupyter mapview battery-guard autonomy terminal camlabel wallfollow pursuit eps smartfollow linefollow webteleop" -- "$cur") )
                         ;;
                 esac
             fi

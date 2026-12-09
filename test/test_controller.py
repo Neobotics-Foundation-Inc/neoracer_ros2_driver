@@ -1,10 +1,19 @@
-"""Unit tests for the ESP32 bridge helpers in controller_lib (no ROS required)."""
+"""
+Unit tests for the ESP32 bridge: controller_lib (no ROS required) and the serial reader.
+
+The reader tests load controller.py with the ROS stand-ins and a stand-in
+serial module off the car, and skip where neither is there.
+"""
 
 import math
 from pathlib import Path
 import re
+import threading
+from types import SimpleNamespace
 
+from conftest import load_controller, load_script
 from neoracer_ros2_driver import controller_lib as cl
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -111,6 +120,24 @@ def test_motor_to_command_scaling_and_format():
     assert cl.motor_to_command(-1.0, 1.0, 6.0, 30.0, 0.0) == 'v -6.000 30.00\n'
     # clamps out-of-range inputs and applies trim
     assert cl.motor_to_command(2.0, -2.0, 6.0, 30.0, 4.0) == 'v 6.000 -26.00\n'
+
+
+@pytest.mark.parametrize('bad', [float('nan'), float('inf'), float('-inf')])
+def test_motor_to_command_stops_on_a_value_that_is_not_finite(bad):
+    # clamp() alone would send full speed or full lock for these.
+    assert cl.motor_to_command(bad, bad, 6.0, 30.0, 0.0) == 'v 0.000 0.00\n'
+    assert cl.motor_to_command(bad, bad, 6.0, 30.0, 4.0) == 'v 0.000 4.00\n'
+    # Each field on its own: the other keeps its value.
+    assert cl.motor_to_command(bad, 1.0, 6.0, 30.0, 0.0) == 'v 0.000 30.00\n'
+    assert cl.motor_to_command(0.5, bad, 6.0, 30.0, 0.0) == 'v 3.000 0.00\n'
+
+
+@pytest.mark.parametrize('bad', [math.nan, math.inf, -math.inf])
+def test_a_trim_that_is_not_finite_reads_as_zero(bad):
+    # The trim is added to every steering command, so a NaN trim would turn
+    # each one into NaN.
+    assert cl.motor_to_command(0.0, 0.0, 6.0, 30.0, bad) == 'v 0.000 0.00\n'
+    assert cl.motor_to_command(0.5, 1.0, 6.0, 30.0, bad) == 'v 3.000 30.00\n'
 
 
 # ---------- rc_to_joy ----------
@@ -386,5 +413,465 @@ def test_a_board_holding_nan_reads_as_nan_with_its_range():
 def test_only_a_motor_speed_of_zero_leaves_the_car_still():
     assert not cl.motor_moving(0.0) and not cl.motor_moving(-0.0005)
     assert cl.motor_moving(0.01) and cl.motor_moving(-1.0)
-    # clamp() turns NaN into full speed, so NaN drives.
+    # NaN is not a stop the sender meant, so NaN drives (the board gets 0 for it).
     assert cl.motor_moving(float('nan'))
+
+
+# ---- The serial reader: link counting and the reopen path ----
+#
+# These load controller.py the way test_controller_board.py does, with a
+# stand-in serial module off the car (conftest.load_controller), and drive
+# read_serial_loop over a scripted port with a scripted clock.
+
+STATE_LINE = b's 0.0 0.0 0.0 0.5 0.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 9.81 0.0 0.0 0.0\n'
+
+
+@pytest.fixture(scope='module')
+def controller():
+    return load_controller()
+
+
+class _Clock:
+    """time.monotonic() and time.sleep() for the reader, under test control."""
+
+    def __init__(self):
+        self.t = 100.0
+        self.sleeps = []
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.t += seconds
+
+
+class _Port:
+    """A serial port that hands out scripted lines; an exception in the script is raised."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.is_open = True
+        self.closed = 0
+
+    @property
+    def in_waiting(self):
+        if self.script and isinstance(self.script[0], Exception):
+            raise self.script.pop(0)
+        return len(self.script[0]) if self.script else 0
+
+    def readline(self):
+        item = self.script.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def close(self):
+        self.is_open = False
+        self.closed += 1
+
+
+class _Pub:
+    """A publisher with a subscriber count under test control, that keeps what it sent."""
+
+    def __init__(self, subscribers):
+        self.subscribers = subscribers
+        self.sent = []
+
+    def get_subscription_count(self):
+        return self.subscribers
+
+    def publish(self, msg):
+        self.sent.append(msg)
+
+
+class _Log:
+    def __init__(self):
+        self.lines = []
+
+    def info(self, msg, **kwargs):
+        self.lines.append(msg)
+
+    warn = error = info
+
+
+def _reader(controller, monkeypatch, port, iterations):
+    """Build a controller with only what read_serial_loop touches, run `iterations` times."""
+    clock = _Clock()
+    monkeypatch.setattr(controller, 'time', clock)
+    flags = iter([True] * iterations)
+    monkeypatch.setattr(controller, 'rclpy', SimpleNamespace(ok=lambda: next(flags, False)))
+    node = controller.ControllerNode.__new__(controller.ControllerNode)
+    node.port_name = '/dev/osrbot_base'
+    node.baud_rate = 115200
+    node.serial = port
+    node.serial_lock = threading.Lock()
+    node._reconnect_period = 1.0
+    node._link = controller.controller_link.LinkStats(clock.t)
+    node._unknown_tags = set()
+    node.imu_pub, node.odom_pub, node.encoder_pub = _Pub(0), _Pub(0), _Pub(0)
+    node._listened = {}
+    node._listeners_at = 0.0
+    node.published = []
+    node._pub_diagnostics = SimpleNamespace(publish=node.published.append)
+    node.dispatched = []
+    node._dispatch = lambda data, tag: node.dispatched.append(tag)
+    node.replies = []
+    node._board_reply = node.replies.append
+    node.log = _Log()
+    node.get_logger = lambda: node.log
+    node.get_clock = lambda: SimpleNamespace(
+        now=lambda: controller.Time(nanoseconds=int(clock.t * 1e9))
+    )
+    return node, clock
+
+
+def test_the_reader_counts_what_it_reads(controller, monkeypatch):
+    port = _Port(
+        [
+            STATE_LINE,
+            STATE_LINE,
+            b'm 0.94 0.07 -1.20\n',
+            b'FW NEORACER banner\n',  # the board's chatter: ignored, not counted
+            b'x 1 2 3\n',  # an unknown tag
+            b's 0.1 0.2 0.3\n',  # a known tag cut short
+            b's a b c d e f g h i j k l m n o p q\n',  # fields that are not numbers
+            b'TRIM: -1.00deg center_pwm=1483us range=-5.0..5.0deg\n',
+            STATE_LINE,
+        ]
+    )
+    node, _clock = _reader(controller, monkeypatch, port, iterations=9)
+    node.read_serial_loop()
+    assert node.dispatched == ['s', 's', 'm', 's']
+    assert node.replies == ['TRIM: -1.00deg center_pwm=1483us range=-5.0..5.0deg']
+    assert node._link.counts == {
+        'frames': 4,
+        'parse_failures': 2,
+        'unknown_lines': 1,
+        'reconnects': 0,
+    }
+    assert sum('wrong field count' in line for line in node.log.lines) == 1
+    assert sum("Unknown serial frame tag 'x'" in line for line in node.log.lines) == 1
+
+
+def test_the_reader_publishes_the_link_report_once_a_second(controller, monkeypatch):
+    port = _Port([STATE_LINE] * 3)
+    node, clock = _reader(controller, monkeypatch, port, iterations=5)
+    # Nothing waiting after the three lines: the loop sleeps 5 ms a turn.
+    node.read_serial_loop()
+    assert node.published == []
+    clock.t += 1.0
+    flags = iter([True])
+    monkeypatch.setattr(controller, 'rclpy', SimpleNamespace(ok=lambda: next(flags, False)))
+    node.read_serial_loop()
+    assert len(node.published) == 1
+    (status,) = node.published[0].status
+    assert status.name == controller.controller_link.STATUS_NAME
+    assert status.hardware_id == '/dev/osrbot_base'
+    assert status.level == bytes([controller.controller_link.OK])
+    values = {kv.key: kv.value for kv in status.values}
+    assert values['frames'] == '3' and values['reconnects'] == '0'
+    assert float(values[controller.controller_link.RATE_KEY]) > 0.0
+
+
+def test_a_read_error_closes_the_port_and_opens_it_again(controller, monkeypatch):
+    failed = _Port([STATE_LINE, controller.serial.SerialException('device disconnected')])
+    # The board is away for the first reopen attempt, then back; its first
+    # line is cut where the stream was joined.
+    fresh = _Port([b'0.0 9.81 0.0 0.0 0.0\n', STATE_LINE, STATE_LINE])
+    opens = []
+
+    def open_port(name, baud, timeout):
+        opens.append((name, baud, timeout))
+        if len(opens) == 1:
+            raise controller.serial.SerialException('could not open port')
+        return fresh
+
+    # The stand-in serial module has no Serial; the car's pyserial does.
+    monkeypatch.setattr(controller.serial, 'Serial', open_port, raising=False)
+    node, clock = _reader(controller, monkeypatch, failed, iterations=6)
+    node.read_serial_loop()
+    assert failed.closed == 1 and node.serial is fresh
+    assert opens == [('/dev/osrbot_base', 115200, 0.1)] * 2
+    assert clock.sleeps == [1.0, 1.0]
+    assert node.dispatched == ['s', 's', 's']
+    assert node._link.counts == {
+        'frames': 3,
+        'parse_failures': 0,
+        'unknown_lines': 0,
+        'reconnects': 1,
+    }
+    assert any('reconnecting' in line for line in node.log.lines)
+    assert any('retrying every 1 s' in line for line in node.log.lines)
+
+
+def test_the_report_fails_while_the_port_is_closed(controller, monkeypatch):
+    node, clock = _reader(controller, monkeypatch, None, iterations=1)
+
+    def open_port(*args, **kwargs):
+        raise OSError('gone')
+
+    monkeypatch.setattr(controller.serial, 'Serial', open_port, raising=False)
+    clock.t += 1.5
+    node.read_serial_loop()
+    (status,) = node.published[0].status
+    assert status.level == bytes([controller.controller_link.ERROR])
+    assert status.message == 'no frames'
+
+
+def test_the_writers_skip_a_closed_port(controller, monkeypatch):
+    node = controller.ControllerNode.__new__(controller.ControllerNode)
+    node.serial = None
+    node.serial_lock = threading.Lock()
+    node.max_speed_mps, node.max_steering_angle_deg, node.steering_trim_deg = 6.0, 30.0, 0.0
+    node._last_motion = -math.inf
+    node.get_clock = lambda: SimpleNamespace(now=lambda: 0)
+    log = _Log()
+    node.get_logger = lambda: log
+    node.motor_callback(SimpleNamespace(drive=SimpleNamespace(speed=0.5, steering_angle=0.0)))
+    node._board_cmd_lock = threading.Lock()
+    node._board_waiting = None
+    node._BOARD_REPLY_TIMEOUT = 0.01
+    assert node._board_command('trim get\n', ('TRIM:',)) is None
+    assert log.lines == []
+
+
+class _ParamNode:
+    """declare_parameter() and get_logger() for the parameter guards, under test control."""
+
+    def __init__(self, value):
+        self.value = value
+        self.log = _Log()
+
+    def declare_parameter(self, name, default, descriptor=None):
+        return SimpleNamespace(value=self.value)
+
+    def get_logger(self):
+        return self.log
+
+
+@pytest.mark.parametrize('bad', [0.0, -1.0, math.nan, math.inf])
+def test_a_reopen_wait_that_is_not_a_finite_number_above_zero_uses_the_default(controller, bad):
+    # 0 would spin the open attempts; time.sleep() raises on a negative
+    # value or NaN, which would end the reader thread.
+    node = _ParamNode(bad)
+    assert controller.declare_positive_param(node, 'reconnect_period_sec', 1.0) == 1.0
+    assert node.log.lines == [
+        f'reconnect_period_sec must be a finite number above 0, got {bad:g}; using 1'
+    ]
+
+
+def test_a_good_reopen_wait_is_kept_without_an_error(controller):
+    node = _ParamNode(0.5)
+    assert controller.declare_positive_param(node, 'reconnect_period_sec', 1.0) == 0.5
+    assert node.log.lines == []
+
+
+def test_the_drive_scales_are_read_through_the_guard():
+    # A NaN max_speed_mps would send `v nan` to the board for every command.
+    source = (ROOT / 'neoracer_ros2_driver' / 'controller.py').read_text()
+    for name, default in (('max_speed_mps', '6.0'), ('max_steering_angle_deg', '30.0')):
+        assert f"declare_positive_param(self, '{name}', {default})" in source
+
+
+@pytest.mark.parametrize('bad', [math.nan, math.inf, -math.inf])
+def test_a_steering_trim_that_is_not_finite_uses_the_default(controller, bad):
+    # A NaN trim would send `v 0.000 nan` to the board for every command.
+    node = _ParamNode(bad)
+    assert controller.declare_finite_param(node, 'steering_trim_deg', 0.0) == 0.0
+    assert node.log.lines == [f'steering_trim_deg must be a finite number, got {bad:g}; using 0']
+
+
+@pytest.mark.parametrize('value', [-2.5, 0.0, 4.0, 3])
+def test_a_finite_steering_trim_is_kept_without_an_error(controller, value):
+    node = _ParamNode(value)
+    trim = controller.declare_finite_param(node, 'steering_trim_deg', 0.0)
+    assert trim == value and isinstance(trim, float)
+    assert node.log.lines == []
+
+
+def test_the_steering_trim_is_read_through_the_finite_guard():
+    source = (ROOT / 'neoracer_ros2_driver' / 'controller.py').read_text()
+    assert "declare_finite_param(self, 'steering_trim_deg', 0.0)" in source
+
+
+def test_an_integer_value_is_read_as_a_number(controller):
+    # A YAML `reconnect_period_sec: 2` arrives as an int; a strictly typed
+    # double parameter would stop the node at start, before any guard ran.
+    node = _ParamNode(2)
+    value = controller.declare_positive_param(node, 'reconnect_period_sec', 1.0)
+    assert value == 2.0 and isinstance(value, float)
+    assert node.log.lines == []
+
+
+@pytest.mark.parametrize('bad', [True, 'abc', '0.5'])
+def test_a_bool_or_a_string_is_not_a_number(controller, bad):
+    # float(True) is 1.0, so a YAML `max_speed_forward: true` would read as
+    # full scale; a quoted number is a string.
+    node = _ParamNode(bad)
+    assert controller.declare_float_param(node, 'max_speed_forward', 0.17) == 0.17
+    assert node.log.lines == [
+        f"parameter 'max_speed_forward' must be a number, got {bad!r}; using the default 0.17"
+    ]
+
+
+@pytest.mark.parametrize('value', [1, 0.5])
+def test_an_int_or_a_float_is_kept_without_an_error(controller, value):
+    node = _ParamNode(value)
+    result = controller.declare_float_param(node, 'max_speed_forward', 0.17)
+    assert result == value and isinstance(result, float)
+    assert node.log.lines == []
+
+
+def test_the_positive_guard_falls_back_once_on_a_bool(controller):
+    # The float guard replaces the bool by the default, and the positive
+    # guard reads the default, so one error line names the value.
+    node = _ParamNode(True)
+    assert controller.declare_positive_param(node, 'max_speed_forward', 0.17) == 0.17
+    assert node.log.lines == [
+        "parameter 'max_speed_forward' must be a number, got True; using the default 0.17"
+    ]
+
+
+def test_the_reopen_wait_is_under_the_watchdogs_freshness_window():
+    # The watchdog restarts the controller when /imu/fused is stale past its
+    # freshness window; the reopen must land first (plan D8).
+    yaml_cfg = yaml.safe_load((ROOT / 'config' / 'controller.yaml').read_text())
+    wait = yaml_cfg['controller_node']['ros__parameters']['reconnect_period_sec']
+    source = (ROOT / 'neoracer_ros2_driver' / 'controller.py').read_text()
+    default = re.search(
+        r"declare_positive_param\(self, 'reconnect_period_sec', ([0-9.]+)\)", source
+    )
+    assert default and float(default.group(1)) == wait == 1.0
+    watchdog = load_script('watchdog')
+    assert wait < watchdog.NODES['controller']['freshness_sec'] == 2.0
+
+
+# ---- The subscriber gate ----
+#
+# Upstream's TestSubscriberGate over pit_node's gate, on the controller's, and
+# what the NeoRacer's gate holds: /imu/fused, /odom and /encoder/speed only,
+# never the transform.
+
+
+def _gate(controller, pubs):
+    """Return the controller's subscriber gate over plain publishers."""
+    node = controller.ControllerNode
+
+    class _Gate:
+        _refresh_listeners = node._refresh_listeners
+        _wanted = node._wanted
+
+        def __init__(self):
+            self._listened = {}
+            self._listeners_at = 0.0
+
+        def _gated_publishers(self):
+            return pubs
+
+    return _Gate()
+
+
+def _frame_node(controller):
+    """Return a controller with only what pub_imu, pub_odom and pub_encoder touch."""
+    node = controller.ControllerNode.__new__(controller.ControllerNode)
+    node.imu_pub, node.odom_pub, node.encoder_pub = _Pub(0), _Pub(0), _Pub(0)
+    transforms = []
+    node.tf_broadcaster = SimpleNamespace(sent=transforms, sendTransform=transforms.append)
+    node.imu_frame, node.odom_frame, node.base_frame = 'imu_link', 'odom', 'base_link'
+    node._orientation_valid = True
+    node._ag_order = list(cl.IDENTITY_AXIS_ORDER)
+    node._ag_sign = list(cl.IDENTITY_AXIS_SIGN)
+    node._listened = {}
+    node.get_clock = lambda: SimpleNamespace(
+        now=lambda: controller.Time(nanoseconds=1_000_000_000)
+    )
+    return node
+
+
+def _state():
+    """Return the parsed STATE_LINE: the car level and still, moving at 0.5 m/s."""
+    data, tag = cl.parse_serial_data(STATE_LINE.decode().strip())
+    assert tag == 's'
+    return data
+
+
+class TestSubscriberGate:
+    def test_publishes_until_the_first_count(self, controller):
+        pub = _Pub(0)
+        assert _gate(controller, [pub])._wanted(pub)
+
+    def test_topic_with_no_subscriber_is_skipped(self, controller, monkeypatch):
+        listened, idle = _Pub(1), _Pub(0)
+        gate = _gate(controller, [listened, idle])
+        monkeypatch.setattr(controller, 'time', SimpleNamespace(monotonic=lambda: 100.0))
+        gate._refresh_listeners()
+        assert gate._wanted(listened) and not gate._wanted(idle)
+        assert not gate._wanted(None)
+
+    def test_new_subscriber_is_seen_at_the_next_refresh(self, controller, monkeypatch):
+        pub = _Pub(0)
+        gate = _gate(controller, [pub])
+        clock = [100.0]
+        monkeypatch.setattr(controller, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+        gate._refresh_listeners()
+        pub.subscribers = 1
+        clock[0] = 100.5
+        gate._refresh_listeners()
+        assert not gate._wanted(pub)
+        clock[0] = 101.0
+        gate._refresh_listeners()
+        assert gate._wanted(pub)
+
+    def test_only_the_three_200_hz_topics_are_gated(self, controller):
+        # racecar status reads these three rates from the link report and
+        # counts every other topic over its 5 s window, where a gated start
+        # would read short. No other publisher consults the gate.
+        node = _frame_node(controller)
+        assert node._gated_publishers() == [node.imu_pub, node.odom_pub, node.encoder_pub]
+        source = (ROOT / 'neoracer_ros2_driver' / 'controller.py').read_text()
+        consulted = sorted(set(re.findall(r'self\._wanted\(self\.(\w+)\)', source)))
+        assert consulted == ['encoder_pub', 'imu_pub', 'odom_pub']
+
+    def test_a_frame_skips_the_unread_topics_and_sends_the_transform(self, controller):
+        node = _frame_node(controller)
+        node._listened = {id(p): False for p in node._gated_publishers()}
+        data = _state()
+        imu = node.pub_imu(data)
+        node.pub_odom(data)
+        node.pub_encoder(data)
+        assert node.imu_pub.sent == node.odom_pub.sent == node.encoder_pub.sent == []
+        # Built either way: pub_odom_integrated takes its stamp and gyro.
+        assert imu.header.frame_id == 'imu_link' and imu.linear_acceleration.z == 9.81
+        assert len(node.tf_broadcaster.sent) == 1
+
+    def test_a_frame_reaches_every_subscribed_topic(self, controller):
+        node = _frame_node(controller)
+        node._listened = {id(p): True for p in node._gated_publishers()}
+        data = _state()
+        node.pub_imu(data)
+        node.pub_odom(data)
+        node.pub_encoder(data)
+        assert [len(p.sent) for p in node._gated_publishers()] == [1, 1, 1]
+        (odom,), (tf,) = node.odom_pub.sent, node.tf_broadcaster.sent
+        assert (odom.header.stamp.sec, odom.header.stamp.nanosec) == (1, 0)
+        assert (tf.header.stamp.sec, tf.header.stamp.nanosec) == (1, 0)
+        assert odom.twist.twist.linear.x == node.encoder_pub.sent[0].data == 0.5
+
+
+def test_the_reader_refreshes_the_listeners_and_reports_the_link_either_way(
+    controller, monkeypatch
+):
+    port = _Port([STATE_LINE] * 2)
+    node, clock = _reader(controller, monkeypatch, port, iterations=3)
+    node.encoder_pub.subscribers = 1
+    node.read_serial_loop()
+    assert [node._wanted(p) for p in node._gated_publishers()] == [False, False, True]
+    node.imu_pub.subscribers = 1
+    clock.t += 1.0
+    flags = iter([True])
+    monkeypatch.setattr(controller, 'rclpy', SimpleNamespace(ok=lambda: next(flags, False)))
+    node.read_serial_loop()
+    assert [node._wanted(p) for p in node._gated_publishers()] == [True, False, True]
+    # The link report is no gated publisher: it went out with /odom unread.
+    assert len(node.published) == 1

@@ -49,7 +49,7 @@ All parameters are documented in wallfollow.yaml.
 
 ## Speed
 
-The speed slider is the throttle. With speed_kp and speed_kd at zero, the shipped values, the car holds that constant command. Nonzero gains bend the throttle toward a target set by how much road the chosen line has, using the measured speed from /odom: slower into corners, corrected for battery and surface. The live throttle shows in the summary.
+The speed slider is the throttle. At 0 the steering is 0 too, so the servo holds still while the overlay shows the controller's own angle. With speed_kp and speed_kd at zero, the shipped values, the car holds that constant command. Nonzero gains bend the throttle toward a target set by how much road the chosen line has, using the measured speed from /odom: slower into corners, corrected for battery and surface. The live throttle shows in the summary.
 
 ## Parameters
 
@@ -63,7 +63,7 @@ wallfollow.yaml. Save rewrites the numbers in place, so the comments in the file
 | speed_kp, speed_kd | the speed correction toward the road-shaped target. 0 leaves speed constant |
 | window | averaging window per ray, degrees; smooths a noisy scan |
 | max_mps | the speed the slider's 1.0 stands for in the speed correction |
-| lookahead | metres. Distances are capped here in both modes, so an open side reads as `lookahead` rather than as 12 m of empty room |
+| lookahead | meters. Distances are capped here in both modes, so an open side reads as `lookahead` rather than as 12 m of empty room |
 | look_angle | static mode: the side windows sit this many degrees off the nose. 90 is straight sideways |
 | width, side_weight | dynamic mode: how far either side of the nose to search, and a bias toward one side |
 

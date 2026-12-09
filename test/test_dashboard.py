@@ -46,12 +46,14 @@ class TestMonitoredAndRateTopics:
 
     def test_rate_topics_subset_of_known_publishers(self, dashboard):
         known = {cfg['topic'] for cfg in dashboard.MONITORED.values()}
-        for t in dashboard.RATE_TOPICS:
+        for t in dashboard.DISPLAY_RATE_TOPICS:
             assert t in known, f'{t} in the rates table but no known node publishes it'
+        assert set(dashboard.RATE_TOPICS) < set(dashboard.DISPLAY_RATE_TOPICS)
 
     def test_no_hardware_the_neoracer_lacks(self, dashboard):
         # No depth camera, RealSense IMU, LED strip or dot matrix frame topic.
-        topics = set(dashboard.RATE_TOPICS) | {c['topic'] for c in dashboard.MONITORED.values()}
+        topics = set(dashboard.DISPLAY_RATE_TOPICS)
+        topics |= {c['topic'] for c in dashboard.MONITORED.values()}
         for gone in ('/camera/depth', '/imu/realsense', '/led/pixels', '/dotmatrix/frame'):
             assert gone not in topics
 
@@ -95,6 +97,11 @@ def sampler(dashboard, monkeypatch):
     s._lock = threading.Lock()
     s._battery = None
     s._autonomy = None
+    s._estimate = None
+    s._diagnostic_rates = {}
+    s._diagnostic_last_update = {}
+    s._link = None
+    s._link_problem_at = None
     return s, clock
 
 
@@ -140,6 +147,53 @@ class TestRateSampler:
         s._record_autonomy(SimpleNamespace(values=kv))
         clock.t += 2.0
         assert s.autonomy() == ({'mode': 'mapping', 'map': 'hall'}, 2.0)
+
+    def test_battery_estimate_values_and_age(self, sampler):
+        s, clock = sampler
+        assert s.estimate() == (None, None)
+        kv = [
+            SimpleNamespace(key='level', value='warn'),
+            SimpleNamespace(key='volts', value='11.05'),
+            SimpleNamespace(key='minutes_left', value=''),
+        ]
+        s._record_estimate(SimpleNamespace(values=kv))
+        clock.t += 1.5
+        assert s.estimate() == ({'level': 'warn', 'volts': '11.05', 'minutes_left': ''}, 1.5)
+
+    @staticmethod
+    def _link_report(level, rate='200.0', **counts):
+        values = [SimpleNamespace(key='Actual frequency (Hz)', value=rate)]
+        values += [SimpleNamespace(key=k, value=str(v)) for k, v in counts.items()]
+        name = 'controller: esp32 link'
+        status = SimpleNamespace(name=name, level=bytes([level]), values=values)
+        return SimpleNamespace(status=[status])
+
+    def test_board_rates_come_from_the_link_report(self, sampler):
+        s, clock = sampler
+        assert s.measure_hz('/imu/fused') is None
+        s._record_diagnostics(self._link_report(0, rate='199.5'))
+        for topic in ('/imu/fused', '/odom', '/encoder/speed'):
+            assert s.measure_hz(topic) == 199.5
+        clock.t += s._window + 0.1
+        assert s.measure_hz('/imu/fused') is None
+
+    def test_link_report_age_and_problem_age(self, sampler):
+        s, clock = sampler
+        assert s.link() == (None, None, None)
+        s._record_diagnostics(self._link_report(0, frames=400))
+        clock.t += 1.0
+        report, age, problem = s.link()
+        assert (report['rate_hz'], report['frames'], age, problem) == (200.0, 400.0, 1.0, None)
+        s._record_diagnostics(self._link_report(1, reconnects=1))
+        clock.t += 2.0
+        report, age, problem = s.link()
+        assert (report['reconnects'], age, problem) == (1.0, 2.0, 2.0)
+
+    def test_other_diagnostics_leave_the_link_alone(self, sampler):
+        s, _clock = sampler
+        yolo = SimpleNamespace(name='inference: yolo', level=b'\x00', values=[])
+        s._record_diagnostics(SimpleNamespace(status=[yolo]))
+        assert s.link() == (None, None, None) and s.measure_hz('/odom') is None
 
 
 class TestMeasureHz:
@@ -200,6 +254,38 @@ class TestSystemHealth:
         card = dashboard.data_root_health()
         assert (card['status'], card['word']) == ('dead', 'Missing')
 
+    @pytest.mark.parametrize(
+        'temp, status, word, tail',
+        [
+            (None, 'healthy', '', 'GB free'),
+            (57.0, 'healthy', '', '57 C'),
+            (72.0, 'stale', 'Drive hot', '72 C'),
+            (81.0, 'dead', 'Drive too hot', '81 C'),
+        ],
+    )
+    def test_data_drive_temperature(
+        self, dashboard, monkeypatch, tmp_path, temp, status, word, tail
+    ):
+        from neoracer_ros2_driver import data_root
+
+        monkeypatch.setattr(data_root, 'current', lambda: (tmp_path, ''))
+        monkeypatch.setattr(data_root, 'session_problem', lambda: '')
+        roomy = SimpleNamespace(free=4e11)
+        monkeypatch.setattr(dashboard.shutil, 'disk_usage', lambda path: roomy)
+        card = dashboard.data_root_health(temp)
+        assert (card['status'], card['word']) == (status, word) and card['detail'].endswith(tail)
+
+    def test_the_cars_data_chip_has_no_temperature(self, dashboard, monkeypatch):
+        # The car's kernel exposes no hwmon entry for the drive.
+        monkeypatch.setattr(dashboard.sysinfo, 'read_nvme_temp', lambda: None)
+        called = []
+        monkeypatch.setattr(dashboard, 'data_root_health', lambda temp=None: called.append(temp))
+        dashboard._collect_system_health()
+        assert called == [None]
+
+    def test_health_chips_refresh_every_15_s(self, dashboard):
+        assert dashboard.SYSTEM_HEALTH_REFRESH_SEC == 15.0
+
 
 class TestBattery:
     @pytest.mark.parametrize(
@@ -207,7 +293,7 @@ class TestBattery:
         [
             (12.4, 1.0, 'ok', 'healthy', ''),
             (11.0, 1.0, 'low', 'stale', 'Low'),
-            (10.7, 1.0, 'charge', 'dead', 'CHARGE NOW'),
+            (10.7, 1.0, 'charge', 'dead', 'Empty'),
             (12.4, 20.0, 'stale', 'stale', 'No reading'),
         ],
     )
@@ -220,6 +306,25 @@ class TestBattery:
     def test_no_reading_yet(self, dashboard, monkeypatch):
         monkeypatch.setattr(dashboard, '_sampler', SimpleNamespace(battery=lambda: None))
         assert dashboard._battery_host() is None and dashboard._battery_card() is None
+
+    def test_the_page_reads_battery_state(self):
+        # /battery, kept one release for this page, is gone; the page
+        # reads the topic the library and the guard read, RELIABLE as they do.
+        source = (SCRIPTS / 'dashboard.py').read_text()
+        call = "create_subscription(BatteryState, '/battery/state', self._record_battery, 10)"
+        assert call.replace(' ', '') in re.sub(r'\s+', '', source)
+        assert "'/battery'" not in source
+        controller = (SCRIPTS.parent / 'neoracer_ros2_driver' / 'controller.py').read_text()
+        assert "'/battery'" not in controller and 'battery_pub' not in controller
+
+    def test_the_card_keeps_the_voltage_and_the_percent(self, dashboard):
+        # The 3S card stays beside the guard's words; CHARGE NOW is
+        # the guard's stronger level now, so the card below 10.8 V reads Empty.
+        for page in ('dashboard.html', 'health.html'):
+            html = (SCRIPTS / page).read_text()
+            assert "charge: ['err', 'Empty']" in html and 'of a 3S pack (10.8 to 12.6 V)' in html
+            assert 'CHARGE NOW' not in html
+        assert 'batteryBox(data.battery)' in dashboard.DASHBOARD_HTML
 
 
 class TestDashboardHTML:
@@ -363,13 +468,14 @@ LABS = ['wallfollow', 'camlabel', 'pursuit', 'eps', 'smartfollow', 'linefollow',
 class TestHome:
     def test_apps_are_the_core_and_the_seven_lab_dashboards(self, dashboard):
         apps = {a['id']: a for a in dashboard.APPS}
-        assert [a['id'] for a in dashboard.APPS if a['group'] == 'core'] == ['jupyter', 'mapview']
+        core = [a['id'] for a in dashboard.APPS if a['group'] == 'core']
+        assert core == ['terminal', 'jupyter', 'mapview']
         assert [a['id'] for a in dashboard.APPS if a['group'] == 'apps'] == LABS
         ports = {a['id']: a['port'] for a in dashboard.APPS}
         assert ports == {
-            'jupyter': 8888, 'mapview': 8088, 'wallfollow': 8081, 'camlabel': 8082,
-            'pursuit': 8083, 'eps': 8084, 'smartfollow': 8085, 'linefollow': 8086,
-            'webteleop': 8087,
+            'terminal': 8091, 'jupyter': 8888, 'mapview': 8088, 'wallfollow': 8081,
+            'camlabel': 8082, 'pursuit': 8083, 'eps': 8084, 'smartfollow': 8085,
+            'linefollow': 8086, 'webteleop': 8087,
         }  # fmt: skip
         for app_id, app in apps.items():
             assert app['unit'] == f'neoracer-{app_id}'
@@ -383,7 +489,19 @@ class TestHome:
             'webteleop',
         ]
         startable = [a['id'] for a in dashboard.APPS if a['startable']]
-        assert startable == LABS
+        assert startable == ['terminal', *LABS]
+
+    def test_terminal_starts_when_opened(self, dashboard):
+        run = FakeRun({})
+        assert dashboard.open_app('terminal', run) == (True, 'Terminal started.')
+        assert run.states['neoracer-terminal'] == 'active'
+        assert dashboard.open_app('terminal', run) == (True, 'Terminal is running.')
+
+    def test_clear_apps_leaves_the_terminal_running(self, dashboard):
+        run = FakeRun({'neoracer-terminal': 'active', 'neoracer-camlabel': 'active'})
+        dashboard.clear_apps(run)
+        assert run.states['neoracer-terminal'] == 'active'
+        assert run.states['neoracer-camlabel'] == 'inactive'
 
     def test_lab_names_match_racecar_service(self):
         # The tile units are the ones `racecar service` and setup install.
@@ -482,6 +600,34 @@ class TestHome:
             server.shutdown()
             server.server_close()
         assert not dashboard.app_ready(port, timeout=0.2)
+
+    def test_app_ready_reads_the_whole_answer(self, dashboard):
+        # A probe that closed with the page unread cut the app off mid-write,
+        # and Python's http.server printed a traceback in the app's journal.
+        errors = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                body = b'x' * (4 << 20)
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except OSError as exc:
+                    errors.append(exc)
+
+            def log_message(self, fmt, *args):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            assert dashboard.app_ready(server.server_address[1], timeout=5)
+        finally:
+            server.shutdown()
+            server.server_close()  # joins the request thread, so errors is complete
+        assert errors == []
 
     def test_launch_page_opens_then_waits(self, dashboard):
         html = dashboard._read_page(dashboard._LAUNCH_PATH)
@@ -899,3 +1045,370 @@ class TestOnDemand:
         assert dashboard.note_view() is True and dashboard._wake.is_set()
         assert dashboard.viewing()
         assert dashboard.note_view() is False
+
+
+class TestLink:
+    def _report(self, **kw):
+        return {'rate_hz': 200.0, 'level': 0.0, **kw}
+
+    def test_clean(self, dashboard):
+        v = dashboard.link_view(self._report(), 1.0, None)
+        assert (v['status'], v['word']) == ('healthy', '')
+        assert (v['label'], v['detail']) == ('ESP32 link', '200 Hz. No parse failures')
+
+    def test_recent_problem_holds_yellow(self, dashboard):
+        v = dashboard.link_view(self._report(parse_failures=3, reconnects=1), 1.0, 20.0)
+        assert (v['status'], v['word']) == ('stale', 'Frames lost')
+        assert v['detail'] == '200 Hz. Since teleop started: 3 parse failures, 1 reconnects'
+
+    def test_old_problem_clears(self, dashboard):
+        v = dashboard.link_view(self._report(parse_failures=3), 1.0, 90.0)
+        assert v['status'] == 'healthy'
+
+    def test_stale_or_missing_report_is_red(self, dashboard):
+        assert dashboard.link_view(None, None, None)['word'] == 'No report'
+        assert dashboard.link_view(self._report(), 10.0, None)['status'] == 'dead'
+        down = dashboard.link_view(self._report(level=2.0, rate_hz=0.0), 1.0, 0.5)
+        assert (down['status'], down['word']) == ('dead', 'No frames')
+
+    def test_board_rates_come_from_the_link_report(self, dashboard):
+        for topic in ('/imu/fused', '/odom'):
+            assert topic not in dashboard.RATE_TOPICS
+            assert topic in dashboard.DISPLAY_RATE_TOPICS
+            assert topic in dashboard.sysinfo.DIAGNOSTIC_RATE_TOPICS
+        assert "['health', 'link', 'Link', 'compute']" in dashboard.DASHBOARD_HTML
+
+
+# What the battery guard publishes on /battery/estimate, as the NeoRacer's
+# guard writes it: no current, so no charge, power or time left.
+GUARD_VALUES = {
+    'level': 'warn',
+    'valid': 'true',
+    'volts': '11.05',
+    'soc': '',
+    'power_w': '',
+    'minutes_left': '',
+    'capacity_mah': '5200',
+    'cells': '3',
+    'cells_known': 'true',
+}
+# Upstream's guard carries the estimate when the current is known.
+ESTIMATE_VALUES = {**GUARD_VALUES, 'soc': '3', 'power_w': '17.4', 'minutes_left': '2'}
+
+
+class TestBatteryEstimate:
+    def test_view(self, dashboard):
+        view = dashboard.estimate_view(ESTIMATE_VALUES, 0.5)
+        assert view == {'level': 'warn', 'minutes_left': 2.0, 'power_w': 17.4, 'soc': 3.0}
+
+    def test_stale_or_missing(self, dashboard):
+        assert dashboard.estimate_view(ESTIMATE_VALUES, 6.0) is None
+        assert dashboard.estimate_view(None, None) is None
+
+    def test_empty_values_are_none(self, dashboard):
+        view = dashboard.estimate_view({'level': 'ok', 'minutes_left': ''}, 0.5)
+        assert view['minutes_left'] is None and view['level'] == 'ok'
+
+    def test_the_neoracer_guard_gives_a_level_and_no_estimate(self, dashboard):
+        # The board reports no current, so the pills stay hidden and the level
+        # alone reaches the page; the JSON holds null, never NaN.
+        view = dashboard.estimate_view(GUARD_VALUES, 0.5)
+        assert view == {'level': 'warn', 'minutes_left': None, 'power_w': None, 'soc': None}
+        assert 'NaN' not in json.dumps(view)
+
+    def test_no_shutdown_fields(self, dashboard):
+        # The guard only warns: nothing counts down and nothing is canceled.
+        view = dashboard.estimate_view({**GUARD_VALUES, 'level': 'floor'}, 0.5)
+        assert view['level'] == 'floor'
+        for gone in ('trigger', 'shutdown_in', 'can_cancel', 'cancel_used'):
+            assert gone not in view
+
+    def test_the_reading_carries_the_estimate(self, dashboard, monkeypatch):
+        monkeypatch.setattr(
+            dashboard,
+            '_sampler',
+            SimpleNamespace(battery=lambda: (11.05, 1.0), estimate=lambda: (GUARD_VALUES, 0.5)),
+        )
+        battery = dashboard.current_battery()
+        assert (battery['volts'], battery['state']) == (11.05, 'low')
+        assert battery['estimate']['level'] == 'warn'
+        assert dashboard._battery_host()['estimate'] is None
+
+
+class TestOrigins:
+    @pytest.mark.parametrize(
+        'origin, allowed',
+        [
+            ('http://car.local:8081', True),
+            ('http://car.local:8087', True),
+            ('http://car.local:8088', True),
+            ('http://car.local:8888', True),
+            ('http://car.local:8089', False),
+            ('http://car.local:8080', False),
+            ('https://car.local:8081', False),
+            ('http://other:8081', False),
+        ],
+    )
+    def test_lab_origin(self, dashboard, origin, allowed):
+        assert (dashboard.lab_origin(origin, 'car.local:8080') is not None) is allowed
+
+    def test_no_origin_or_host(self, dashboard):
+        assert dashboard.lab_origin(None, 'car.local:8080') is None
+        assert dashboard.lab_origin('http://car.local:8081', None) is None
+
+    def test_every_app_port_may_read_the_battery(self, dashboard):
+        # The banner script runs on the lab pages and the map viewer.
+        for app in dashboard.APPS:
+            origin = f"http://car.local:{app['port']}"
+            assert dashboard.lab_origin(origin, 'car.local:8080') == origin, app['id']
+
+
+class TestBatteryEndpoints:
+    @pytest.fixture
+    def server(self, dashboard, monkeypatch):
+        monkeypatch.setattr(
+            dashboard,
+            '_sampler',
+            SimpleNamespace(battery=lambda: (11.05, 1.0), estimate=lambda: (GUARD_VALUES, 0.5)),
+        )
+        srv = ThreadingHTTPServer(('127.0.0.1', 0), dashboard.DashboardHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def request(method, path, headers=None):
+            conn = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=5)
+            conn.request(
+                method, path, body=b'{}' if method == 'POST' else None, headers=headers or {}
+            )
+            resp = conn.getresponse()
+            request.cors = resp.getheader('Access-Control-Allow-Origin')
+            body = resp.read()
+            try:
+                return resp.status, json.loads(body)
+            except ValueError:
+                # send_error answers with an HTML page.
+                return resp.status, None
+
+        yield request
+        srv.shutdown()
+        srv.server_close()
+
+    def test_battery_for_a_lab_page(self, server):
+        status, body = server('GET', '/api/battery', {'Origin': 'http://127.0.0.1:8081'})
+        assert status == 200 and server.cors == 'http://127.0.0.1:8081'
+        assert body['battery']['volts'] == 11.05
+        assert body['battery']['estimate'] == {
+            'level': 'warn',
+            'minutes_left': None,
+            'power_w': None,
+            'soc': None,
+        }
+
+    def test_battery_for_another_site_gets_no_cors_header(self, server):
+        status, body = server('GET', '/api/battery', {'Origin': 'http://evil.example'})
+        assert status == 200 and server.cors is None
+        assert body['battery']['estimate']['level'] == 'warn'
+
+    def test_status_carries_the_estimate(self, server, dashboard, monkeypatch):
+        monkeypatch.setattr(dashboard, 'note_view', lambda: False)
+        status, body = server('GET', '/api/status')
+        assert status == 200 and body['battery']['estimate']['level'] == 'warn'
+
+    def test_no_shutdown_and_no_cancel_route(self, server):
+        # The Jetson has no power-off privilege, and the guard only warns.
+        assert server('POST', '/api/shutdown')[0] == 404
+        assert server('POST', '/api/battery/cancel')[0] == 404
+
+
+class TestBatteryPage:
+    def test_header_pills_and_banner(self, dashboard):
+        html = dashboard._load_dashboard_html()
+        for element in ('batt-time', 'batt-power', 'battery-banner', 'battery-text'):
+            assert f'id="{element}"' in html
+        # The pills start hidden and show only with minutes and power in the estimate.
+        assert 'id="batt-time" role="button" tabindex="0" hidden' in html
+        assert 'time.hidden = !(e && e.minutes_left !== null);' in html
+        assert 'power.hidden = !(e && e.power_w !== null);' in html
+        assert html.index('id="battery-banner"') < html.index('id="apps-panel"')
+        assert 'renderBattery(data.battery);' in html
+
+    def test_time_pill_switches_views(self, dashboard):
+        html = dashboard._load_dashboard_html()
+        assert "const PILL_VIEWS = ['percent', 'time', 'clock'];" in html
+        assert 'until ${at.toLocaleTimeString' in html
+        assert "store.set('nr-battery-view', pillView)" in html
+
+    def test_badge_and_banner_words_follow_the_guard_levels(self, dashboard):
+        html = dashboard._load_dashboard_html()
+        assert "if (e && e.level === 'floor') [kind, word] = ['err', 'Charge now'];" in html
+        assert "[kind === 'err' ? 'err' : 'warn', 'Low battery']" in html
+        assert "'Low battery: Charge or swap the battery.'" in html
+        charge_now = 'Charge now: the battery is nearly empty. The motor stops below 10.8 V.'
+        assert charge_now in html
+        # The app pages' script says the same two things.
+        banner = (SCRIPTS / 'web' / 'battery.js').read_text()
+        assert "'Low battery: Charge or swap the battery.'" in banner and charge_now in banner
+
+    def test_no_turn_off_tile_and_no_cancel(self, dashboard):
+        # No power-off from the Jetson, and the guard only warns.
+        html = dashboard._load_dashboard_html()
+        for gone in (
+            'poweroff',
+            'Turn Off',
+            'Turn the car off?',
+            '/api/shutdown',
+            'battery-cancel',
+            '/api/battery/cancel',
+            'Shutting down',
+            'Turning the car off',
+        ):
+            assert gone not in html, gone
+        source = (SCRIPTS / 'dashboard.py').read_text()
+        for gone in ('/api/shutdown', '/api/battery/cancel', 'cancel_shutdown', 'page_origin'):
+            assert gone not in source, gone
+
+    def test_hover_tips_end_without_a_period(self, dashboard):
+        for item in dashboard.APPS + dashboard.FEATURES:
+            assert not item['desc'].endswith('.'), item['id']
+        html = dashboard._load_dashboard_html()
+        assert "replace(/\\.$/, '')" in html
+
+
+# The NeoRacer's usual state: the hotspot on the radio, the router link (the
+# board's USB-Ethernet bridge) with its static and DHCP addresses, the lidar
+# link and the Jetson's RJ45 port with no cable.
+NMCLI_DEVICES = """wlP1p1s0:wifi:connected:neoracer-ap
+nr_eth0:ethernet:connected:racecar-eth0
+usb0:ethernet:connected:lidar
+enP8p1s0:ethernet:unavailable:
+lo:loopback:connected (externally):lo
+p2p-dev-wlP1p1s0:wifi-p2p:disconnected:
+"""
+# The radio joined to a lab network instead of running the hotspot.
+NMCLI_WIFI_CLIENT = """wlP1p1s0:wifi:connected:Duck
+nr_eth0:ethernet:connected:racecar-eth0
+"""
+IP_ADDR = """1: lo    inet 127.0.0.1/8 scope host lo
+3: nr_eth0    inet 192.168.10.100/24 brd 192.168.10.255 scope global noprefixroute nr_eth0
+3: nr_eth0    inet 192.168.10.57/24 brd 192.168.10.255 scope global dynamic noprefixroute nr_eth0
+4: usb0    inet 192.168.8.1/24 brd 192.168.8.255 scope global usb0
+5: wlP1p1s0    inet 10.42.0.1/24 brd 10.42.0.255 scope global noprefixroute wlP1p1s0
+"""
+
+
+def _fake_network(devices=NMCLI_DEVICES):
+    def run(argv, **kwargs):
+        if argv[:2] == ['ip', '-4']:
+            out = IP_ADDR
+        elif argv[-2:] == ['show', 'neoracer-ap']:
+            out = 'ap\nneoracer-1\n'
+        elif argv[-2:] == ['show', 'Duck']:
+            out = 'infrastructure\nDuck\n'
+        else:
+            out = devices
+        return SimpleNamespace(returncode=0, stdout=out)
+
+    return run
+
+
+class TestNetwork:
+    def test_rows(self, dashboard):
+        # The router link shows the first address `ip` lists, the static one.
+        assert dashboard.network_view(_fake_network()) == [
+            {
+                'device': 'wlP1p1s0',
+                'kind': 'Access point',
+                'state': 'connected',
+                'network': 'neoracer-1',
+                'address': '10.42.0.1/24',
+            },
+            {
+                'device': 'nr_eth0',
+                'kind': 'Ethernet',
+                'state': 'connected',
+                'network': 'racecar-eth0',
+                'address': '192.168.10.100/24',
+            },
+            {
+                'device': 'usb0',
+                'kind': 'Ethernet',
+                'state': 'connected',
+                'network': 'lidar',
+                'address': '192.168.8.1/24',
+            },
+            {
+                'device': 'enP8p1s0',
+                'kind': 'Ethernet',
+                'state': 'unavailable',
+                'network': '',
+                'address': '',
+            },
+        ]
+
+    def test_wifi_client_row(self, dashboard):
+        rows = dashboard.network_view(_fake_network(NMCLI_WIFI_CLIENT))
+        assert rows[0] == {
+            'device': 'wlP1p1s0',
+            'kind': 'Wi-Fi',
+            'state': 'connected',
+            'network': 'Duck',
+            'address': '10.42.0.1/24',
+        }
+
+    def test_no_networkmanager(self, dashboard):
+        def run(argv, **kwargs):
+            raise OSError('no nmcli')
+
+        assert dashboard.network_view(run) == []
+
+    @pytest.fixture
+    def server(self, dashboard, monkeypatch):
+        monkeypatch.setattr(
+            dashboard,
+            '_sampler',
+            SimpleNamespace(battery=lambda: (11.05, 1.0), estimate=lambda: (GUARD_VALUES, 0.5)),
+        )
+        monkeypatch.setattr(dashboard, '_refresh_apps', lambda: None)
+        srv = ThreadingHTTPServer(('127.0.0.1', 0), dashboard.DashboardHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def request(path):
+            conn = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=5)
+            conn.request('GET', path)
+            resp = conn.getresponse()
+            return resp.status, json.loads(resp.read())
+
+        yield request
+        srv.shutdown()
+        srv.server_close()
+
+    def test_the_first_status_after_idle_carries_the_rows(self, dashboard, server, monkeypatch):
+        # The monitor loop reads the rows on its first pass after a page wakes
+        # it; the request that woke it must not answer without them.
+        rows = dashboard.network_view(_fake_network())
+        monkeypatch.setattr(dashboard, 'network_view', lambda run=None: rows)
+        monkeypatch.setattr(dashboard, '_last_view', 0.0)  # idle
+        monkeypatch.setitem(dashboard._latest_status, 'network', [])
+        status, body = server('/api/status')
+        assert status == 200 and body['network'] == rows
+        assert not dashboard.note_view()  # the request counted as a view
+
+    def test_the_rows_are_seeded_empty(self, dashboard):
+        assert 'network' in dashboard._latest_status
+
+    def test_clock(self, dashboard):
+        clock = dashboard.clock_view(1000.0)
+        assert clock['epoch'] == 1000.0
+        assert clock['utc_offset'] == time.localtime(1000.0).tm_gmtoff
+        assert clock['zone'] == time.localtime(1000.0).tm_zone
+
+    def test_page_has_the_clock_and_network_pill(self, dashboard):
+        html = dashboard._load_dashboard_html()
+        for element in ('clock', 'net-pill', 'net-menu', 'net-table'):
+            assert f'id="{element}"' in html
+        assert "['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']" in html
+        assert "'PM'} ${carClock.zone}`" in html
+        # The pill is a NeoRacer badge with the wifi symbol, first among the bar's pills.
+        assert 'class="nr-badge off" id="net-pill" role="button"' in html
+        assert "pill.innerHTML = icon('wifi') + esc(networkLabel(rows));" in html
+        assert html.index('id="net-pill"') < html.index('id="batt-time"')
+        assert 'setClock(data.clock);' in html and 'renderNetwork(data.network);' in html

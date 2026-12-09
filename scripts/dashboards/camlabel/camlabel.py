@@ -25,6 +25,7 @@ import re
 import signal
 import sys
 import threading
+from typing import Any
 
 import cv2
 from neoracer_ros2_driver import car_profile, data_root
@@ -59,9 +60,9 @@ _cam_res = [0, 0]
 _thumbs: dict[str, bytes] = {}
 
 
-def load_cfg():
+def load_cfg() -> dict[str, Any]:
     """Return the preview settings: camlabel.yaml, then the car profile's on top."""
-    cfg = {'preview_width': 320, 'preview_quality': 45}
+    cfg: dict[str, Any] = {'preview_width': 320, 'preview_quality': 45}
     try:
         cfg.update(yaml.safe_load((BASE / 'camlabel.yaml').read_text()) or {})
     except OSError:
@@ -76,11 +77,11 @@ _cfg = load_cfg()
 
 
 class CameraNode(Node):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__('camlabel')
         self.create_subscription(Image, '/camera/color', self._cb, qos_profile_sensor_data)
 
-    def _cb(self, msg):
+    def _cb(self, msg: Image) -> None:
         global _live, _preview, _cam_res
         if msg.encoding == 'jpeg':
             data = bytes(msg.data)
@@ -105,17 +106,17 @@ class CameraNode(Node):
             _cam_res = res
 
 
-def _num(name):
+def _num(name: str) -> int:
     """u7.jpg or img7.jpg -> 7."""
     m = re.search(r'(\d+)\.jpg$', name)
     return int(m.group(1)) if m else 0
 
 
-def _nums(folder, pattern):
+def _nums(folder: Path, pattern: str) -> list[int]:
     return sorted(_num(f.name) for f in folder.glob(pattern)) if folder.exists() else []
 
 
-def _entries(folder, pattern):
+def _entries(folder: Path, pattern: str) -> list[list[int]]:
     """
     Return [[number, mtime_ns], ...] for the files matching pattern.
 
@@ -127,7 +128,7 @@ def _entries(folder, pattern):
     return sorted([_num(f.name), f.stat().st_mtime_ns] for f in folder.glob(pattern))
 
 
-def _next_unlabeled_number():
+def _next_unlabeled_number() -> int:
     """
     Return the next unlabeled number; names are never reused.
 
@@ -139,7 +140,7 @@ def _next_unlabeled_number():
     return n
 
 
-def _class_id(name):
+def _class_id(name: str) -> int:
     """Index of name in classes.txt, appending it if new."""
     path = DATASET / 'classes.txt'
     classes = path.read_text().splitlines() if path.exists() else []
@@ -149,7 +150,7 @@ def _class_id(name):
     return classes.index(name)
 
 
-def _thumb(path):
+def _thumb(path: Path) -> bytes:
     """
     Return a 160-wide JPEG thumbnail, cached in memory.
 
@@ -175,10 +176,10 @@ class Handler(BaseHTTPRequestHandler):
     # handshake per request. Matters a lot on congested WiFi.
     protocol_version = 'HTTP/1.1'
 
-    def _query_n(self):
+    def _query_n(self) -> int:
         return int(self.path.split('n=')[1].split('&')[0])
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         asset = webui.static_file(self.path)
         if asset is not None:
             self.send_response(200)
@@ -245,7 +246,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         if self.path == '/snap':
             with _lock:
                 data = _live
@@ -290,13 +291,13 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def _send_file(self, f):
+    def _send_file(self, f: Path) -> None:
         if f.is_file():
             self._send(f.read_bytes(), 'image/jpeg', cache=CACHE_FOREVER)
         else:
             self.send_error(404)
 
-    def _send(self, body, ctype, cache=None):
+    def _send(self, body: bytes, ctype: str, cache: str | None = None) -> None:
         self.send_response(200)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
@@ -305,23 +306,23 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, fmt, *args):
+    def log_message(self, fmt: str, *args: Any) -> None:
         pass
 
 
-def _ensure_dataset():
+def _ensure_dataset() -> None:
     for d in (UNLABELED, IMAGES, LABELS):
         d.mkdir(parents=True, exist_ok=True)
 
 
-def _spin(node):
+def _spin(node: Node) -> None:
     try:
         rclpy.spin(node)
     except ExternalShutdownException:
         pass
 
 
-def main():
+def main() -> None:
     _ensure_dataset()
     rclpy.init()
     node = CameraNode()
@@ -334,7 +335,7 @@ def main():
     # signal until systemd's TimeoutStopSec expires and SIGKILLs it. Take the
     # signals back. shutdown() has to run off the serving thread or it
     # deadlocks waiting for the loop it is called from.
-    def stop(*_):
+    def stop(*_: Any) -> None:
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, stop)

@@ -24,8 +24,9 @@ duration_slack: 1.05  # a pass slower than best lap x this scores as slow (rejec
 # The plant: gap follower settings, fixed for the whole session.
 max_mps: 4.0          # m/s the speed loop reads speed 1.0 as; staircase speed
                       # x this is the target it chases via odometry.
-                      # Upstream's value: the NeoRacer's /drive 1.0 is 6.0 m/s
-                      # (max_speed_mps in controller.yaml).
+                      # Upstream's value: the NeoRacer's /drive 1.0 asks the board
+                      # for 6.0 m/s (max_speed_mps in controller.yaml); the car
+                      # reaches about 4 m/s.
 width: 70.0           # search this many degrees left and right of the nose
 side_weight: 0.0      # score bonus (m per degree) toward the right
 lookahead: 10.0        # meters; distances cap here

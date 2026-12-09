@@ -15,7 +15,7 @@ odometry as separate lines. The driver parses both.
 | Prefix | Format | Meaning | Published as |
 |--------|--------|---------|--------------|
 | `s` | `s px py pz vx vy vz yaw qx qy qz qw ax ay az gx gy gz` | state @ ~200 Hz: odometry + IMU in one frame (V1.1) | `/odom` + `/imu/fused` + `/encoder/speed` + `/odom/integrated` |
-| `b` | `b volts` | battery voltage @ ~0.5 Hz (V1.1) | `/battery/state` (sensor_msgs/BatteryState: voltage, 3S charge fraction, current NaN), `/battery` (the same message, kept one more release) + `/battery/voltage` |
+| `b` | `b volts` | battery voltage @ ~0.5 Hz (V1.1) | `/battery/state` (sensor_msgs/BatteryState: voltage, 3S charge fraction, current NaN) + `/battery/voltage` |
 | `i` | `i qx qy qz qw ax ay az gx gy gz` | IMU: quaternion, accel (m/s^2), gyro (rad/s) (legacy, pre-V1.1) | `/imu/fused` (sensor_msgs/Imu) |
 | `o` | `o px py pz vx vy vz yaw` | odometry: position (m), velocity (m/s), yaw (rad) (legacy, pre-V1.1) | `/odom` (nav_msgs/Odometry) + `/encoder/speed` |
 | `r` | `r c1 c2 ... c10` | FlySky RC channels @ ~10 Hz, raw SBUS counts 0 to 2047 (`-1` on every channel = firmware failsafe) | `/joy` (sensor_msgs/Joy) + `/rc/channels` + `/rc/link` (std_msgs/Bool, true while every channel is an SBUS count, false while the firmware sends `-1`) |
@@ -23,8 +23,11 @@ odometry as separate lines. The driver parses both.
 
 The firmware also emits admin chatter (`FW...`, `DIAG...`, `LINK...`, `link`
 acks, `OK`, `ERROR`); the driver ignores it. Any other unknown prefix is
-logged once per tag - if you see "firmware protocol may be newer than this
-driver", the firmware grew a frame this parser does not know yet.
+logged once per tag and counted in the controller's link report on
+`/diagnostics` (`unknown_lines`). If you see "firmware protocol may be newer
+than this driver", the firmware grew a frame this parser does not know yet. A
+known prefix with the wrong field count, or a field that is not a number,
+counts as a parse failure (`parse_failures`).
 
 Example lines (captured live):
 ```
@@ -40,7 +43,8 @@ r -1 -1 -1 -1 -1 -1 -1 -1 -1 -1        # firmware failsafe -> all channels -1
 v <speed_mps> <steering_deg>\n
 ```
 Sent from `controller.motor_callback`, mapped from the normalized `/motor`
-command: `speed_mps = clamp(speed,-1,1) * max_speed_mps`, `steering_deg =
+command, where a NaN or infinite field reads as 0 first (`limits.finite`):
+`speed_mps = clamp(speed,-1,1) * max_speed_mps`, `steering_deg =
 clamp(steering_angle,-1,1) * max_steering_angle_deg + steering_trim_deg`.
 
 The firmware does not hand the car back to the transmitter when `v` lines stop.

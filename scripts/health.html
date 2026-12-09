@@ -5,9 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>System Health · NeoRacer</title>
 <link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v=2">
-<script src="/ui/theme.js?v=2"></script>
-<script src="/ui/charts.js?v=2" defer></script>
+<link rel="stylesheet" href="/ui/neoracer.css?v=6">
+<script src="/ui/theme.js?v=6"></script>
+<script src="/ui/battery.js?v=6" defer></script>
+<script src="/ui/charts.js?v=6" defer></script>
 <style>
   /* This page only: chart heights, and the sensor panels from scripts/overview.py. */
   .load-chart { height: 220px; }
@@ -199,10 +200,11 @@
     return ['err', 'HOT'];
   }
 
-  // The 3S pack, from the 8080 server's battery reading: ok, low, charge (below 10.8 V) or stale.
+  // The 3S pack, from the 8080 server's battery reading: ok, low, charge (below
+  // 10.8 V, where the board stops the motor) or stale.
   function batteryBox(b) {
     if (!b) return box('warn', 'Battery', null, '', 'No reading');
-    const look = { ok: ['ok', ''], low: ['warn', 'Low'], charge: ['err', 'CHARGE NOW'], stale: ['warn', 'No reading'] }[b.state] || ['warn', 'No reading'];
+    const look = { ok: ['ok', ''], low: ['warn', 'Low'], charge: ['err', 'Empty'], stale: ['warn', 'No reading'] }[b.state] || ['warn', 'No reading'];
     return box(look[0], 'Battery', num(b.volts, 1), 'V', look[1], `${b.pct}% of a 3S pack (10.8 to 12.6 V)`);
   }
 

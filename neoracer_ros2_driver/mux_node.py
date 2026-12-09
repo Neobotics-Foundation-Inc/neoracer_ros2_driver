@@ -37,6 +37,8 @@ from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReli
 from sensor_msgs.msg import Joy
 from std_msgs.msg import Bool, Float32MultiArray
 
+from .spin import spin
+
 
 class MuxMode(Enum):
     IDLE = auto()
@@ -419,7 +421,7 @@ def main(args: list[str] | None = None) -> None:
     rclpy.init(args=args)
     node = MuxNode()
     try:
-        rclpy.spin(node)
+        spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:

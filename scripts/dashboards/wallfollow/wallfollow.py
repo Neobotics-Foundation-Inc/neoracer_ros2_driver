@@ -34,10 +34,11 @@ import signal
 import sys
 import threading
 import time
+from typing import Any
 
 from ackermann_msgs.msg import AckermannDriveStamped
 from nav_msgs.msg import Odometry
-from neoracer_ros2_driver import car_profile, data_root
+from neoracer_ros2_driver import car_profile, data_root, limits
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -68,7 +69,7 @@ CENTER_BIAS = 0.006  # score penalty per degree off-center, stops ping-pong
 LIVE_HALF_DEG = 135.0
 
 
-def lidar_mount_yaw_deg(config_dir=None):
+def lidar_mount_yaw_deg(config_dir: Path | None = None) -> float:
     """
     Return the raw scan angle that points at the car's nose, in degrees.
 
@@ -106,11 +107,11 @@ _marks: deque = deque(maxlen=40)
 _T0 = time.monotonic()
 
 
-def _now():
+def _now() -> float:
     return round(time.monotonic() - _T0, 2)
 
 
-def _add_mark(label):
+def _add_mark(label: str) -> None:
     # Coalesce rapid updates (the speed slider fires while dragging).
     if (
         _marks
@@ -122,7 +123,7 @@ def _add_mark(label):
         _marks.append([_now(), label])
 
 
-def set_max_speed(speed):
+def set_max_speed(speed: float) -> float:
     """
     Clamp throttle to [0, MAX_SPEED].
 
@@ -132,12 +133,12 @@ def set_max_speed(speed):
     return max(0.0, min(MAX_SPEED, float(speed)))
 
 
-def load_params():
+def load_params() -> None:
     with _lock:
         before = dict(_params)
         _params.update(yaml.safe_load(DEFAULTS_PATH.read_text()))
         if YAML_PATH.exists():
-            _params.update(yaml.safe_load(YAML_PATH.read_text()) or {})
+            _params.update(limits.drop_non_finite(yaml.safe_load(YAML_PATH.read_text()) or {}))
         _params['speed'] = set_max_speed(_params['speed'])
         _params.setdefault('lookahead', 3.0)  # older yaml files lack these keys
         _params.setdefault('max_mps', 4.0)
@@ -149,7 +150,7 @@ def load_params():
             _add_mark('yaml load')
 
 
-def save_params():
+def save_params() -> None:
     """Rewrite the numeric values in place so the yaml comments survive."""
     if not YAML_PATH.exists():
         car_profile.write_text(YAML_PATH, DEFAULTS_PATH.read_text())
@@ -166,7 +167,7 @@ def save_params():
 
 
 class WallFollowNode(Node):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__('wallfollow')
         self._pub = self.create_publisher(AckermannDriveStamped, '/drive', 1)
         self.create_subscription(LaserScan, '/scan', self._scan_cb, qos_profile_sensor_data)
@@ -178,23 +179,23 @@ class WallFollowNode(Node):
         self._trim = 0.0
         self._last_speed_error = 0.0
 
-    def _odom_cb(self, msg):
+    def _odom_cb(self, msg: Odometry) -> None:
         self._enc = msg.twist.twist.linear.x
         self._enc_stamp = time.monotonic()
 
     @staticmethod
-    def _index_at(msg, deg):
+    def _index_at(msg: LaserScan, deg: float) -> int:
         """Ray index for a student angle (0 = nose, positive = right)."""
         raw = math.radians(LIDAR_MOUNT_YAW_DEG - deg)
         return round((raw - msg.angle_min) / msg.angle_increment) % len(msg.ranges)
 
     @staticmethod
-    def _student_deg(msg, i):
+    def _student_deg(msg: LaserScan, i: int) -> float:
         """Student angle of ray `i`, wrapped to (-180, 180]."""
         raw = math.degrees(msg.angle_min + i * msg.angle_increment)
         return (LIDAR_MOUNT_YAW_DEG - raw + 180.0) % 360.0 - 180.0
 
-    def _mean_at(self, msg, deg, window):
+    def _mean_at(self, msg: LaserScan, deg: float, window: float) -> float:
         """Average range (m) in a `window`-deg cone at `deg` (0 = nose, + = right)."""
         n = len(msg.ranges)
         center = self._index_at(msg, deg)
@@ -204,7 +205,7 @@ class WallFollowNode(Node):
         # No return means open space, not zero. Zero would pull toward gaps.
         return sum(vals) / len(vals) if vals else msg.range_max
 
-    def _scan_cb(self, msg):
+    def _scan_cb(self, msg: LaserScan) -> None:
         with _lock:
             p = dict(_params)
         # Headings stay inside the lidar's live span, and a width of 0 or less
@@ -276,7 +277,8 @@ class WallFollowNode(Node):
         serr = target - self._enc
         gains_off = p['speed_kp'] == 0 and p['speed_kd'] == 0
         odom_stale = time.monotonic() - self._enc_stamp > 0.5
-        if p['speed'] <= 1e-3:
+        stopped = p['speed'] <= 1e-3
+        if stopped:
             self._trim = 0.0
             self._speed_cmd = 0.0
         elif gains_off or odom_stale:
@@ -295,7 +297,10 @@ class WallFollowNode(Node):
 
         out = AckermannDriveStamped()
         out.drive.speed = set_max_speed(self._speed_cmd)
-        out.drive.steering_angle = float(-cmd)  # wire positive = left on this car
+        # With the slider at 0 the steering is 0 too, so the servo holds still
+        # until the car is asked to move. The overlay and the log below keep
+        # the controller's own command, so a car on a stand shows its numbers.
+        out.drive.steering_angle = 0.0 if stopped else float(-cmd)  # wire positive = left
         self._pub.publish(out)
 
         t = _now()
@@ -325,14 +330,14 @@ class WallFollowNode(Node):
             )
 
 
-def _log_number(name):
+def _log_number(name: str) -> int:
     """Log7.csv -> 7, so lists sort numerically. Anything else sorts first."""
     m = re.match(r'Log(\d+)\.csv$', name)
     return int(m.group(1)) if m else 0
 
 
 class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
+    def do_GET(self) -> None:
         asset = webui.static_file(self.path)
         if asset is not None:
             self.send_response(200)
@@ -362,9 +367,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         if self.path == '/params':
-            data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            body = self.rfile.read(int(self.headers['Content-Length']))
+            data = limits.drop_non_finite(json.loads(body))
             with _lock:
                 changed = []
                 for k in (
@@ -409,25 +415,25 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(b'ok', 'text/plain')
 
-    def _send(self, body, ctype):
+    def _send(self, body: bytes, ctype: str) -> None:
         self.send_response(200)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, fmt, *args):
+    def log_message(self, fmt: str, *args: Any) -> None:
         pass
 
 
-def _spin(node):
+def _spin(node: Node) -> None:
     try:
         rclpy.spin(node)
     except ExternalShutdownException:
         pass
 
 
-def main():
+def main() -> None:
     load_params()
     rclpy.init()
     node = WallFollowNode()
@@ -440,7 +446,7 @@ def main():
     # signal until systemd's TimeoutStopSec expires and SIGKILLs it. Take the
     # signals back. shutdown() has to run off the serving thread or it
     # deadlocks waiting for the loop it is called from.
-    def stop(*_):
+    def stop(*_: Any) -> None:
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, stop)

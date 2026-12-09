@@ -51,10 +51,12 @@ DISCOVERY_TIMEOUT = 6.0
 # after the window closes.
 GRAB_TIMEOUT = 1.0
 
-# Upstream reads the RealSense camera's own rates off /diagnostics. The
-# NeoRacer's USB camera node reports none, so every stream is counted here and
-# nothing is diagnostic-sourced; the path stays for a publisher that does.
+# The controller reports its ESP32 link on /diagnostics once a second, with
+# the state frame rate, so the 200 Hz board topics need no subscription.
+# Upstream reads the RealSense camera's own rates the same way; the
+# NeoRacer's USB camera node reports none. See docs/architecture.md.
 DIAGNOSTICS_TOPIC = '/diagnostics'
+DIAGNOSTIC_RATE_NAMES = sysinfo.DIAGNOSTIC_RATE_NAMES
 
 # A stream under its floor is degraded but delivering and warns. Under
 # STALL_HZ it has effectively stopped and fails, whatever its nominal rate.
@@ -99,7 +101,9 @@ class TopicSpec:
 # odometry) and from the ESP32's frame rates otherwise: about 200 Hz for the
 # `s` frame, 20 Hz for `m`, 10 Hz for `r` and 0.5 Hz for `b`
 # (docs/esp32_protocol.md). The board floor is wider than the default because
-# the controller's serial reader slows under load.
+# the controller's serial reader slows under load; the link report measures
+# the state frames as that reader takes them, so it holds for the three
+# topics read from the report as well.
 BOARD_FLOOR_FRAC = 0.65
 
 SENSOR_TOPICS = [
@@ -131,8 +135,8 @@ BOARD_TOPICS = {
 }
 
 # Topics whose rate a publisher reports on /diagnostics rather than counted
-# here. None on the NeoRacer.
-DIAGNOSTIC_SOURCED: set[str] = set()
+# here: the 200 Hz board topics, from the controller's link report.
+DIAGNOSTIC_SOURCED: set[str] = set(sysinfo.DIAGNOSTIC_RATE_TOPICS)
 
 ACTUATOR_TOPICS = [
     TopicSpec('/motor', 'Throttle output', 50.0),
@@ -174,7 +178,10 @@ SERVICE_UNITS = (
     'neoracer-jupyter',
     'neoracer-mapview',
     'neoracer-data',
+    'neoracer-battery-guard',
 )
+# Started from the 8080 Terminal tile, not at boot, so stopped is fine.
+TERMINAL_UNIT = 'neoracer-terminal'
 
 # Started for mapping or localization, never at boot, so it is not a service
 # row; the autonomy section samples these while it runs.
@@ -379,7 +386,22 @@ def check_system(cpu_interval: float = CPU_SAMPLE_SEC) -> list[Check]:
 
     out.append(check_profile())
     out.append(check_data_root())
+    # The car's kernel exposes no hwmon entry for the drive, so the row
+    # appears only on a kernel that does.
+    nvme_temp = sysinfo.read_nvme_temp()
+    if nvme_temp is not None:
+        out.append(nvme_check(nvme_temp))
     return out
+
+
+def nvme_check(temp: float) -> Check:
+    """Report the NVMe drive's temperature; `racecar health nvme` tests the drive itself."""
+    status = OK
+    if temp >= sysinfo.NVME_TEMP_FAIL_C:
+        status = FAIL
+    elif temp >= sysinfo.NVME_TEMP_WARN_C:
+        status = WARN
+    return Check('system', 'nvme', status, f'{temp:.0f} C')
 
 
 def gpu_check(gpu: dict[str, float | None] | None) -> Check:
@@ -475,23 +497,36 @@ def check_profile() -> Check:
     return Check('system', 'car profile', OK, detail)
 
 
+def service_check(unit: str, state: dict[str, str] | None) -> Check:
+    """One services row from `sysinfo.unit_state`: active and enabled, or what differs."""
+    if state is None:
+        return Check('services', unit, SKIP, 'systemctl unavailable')
+    if state['load'] == 'not-found':
+        return Check('services', unit, SKIP, 'unit not installed')
+    active, enabled = state.get('active', ''), state.get('enabled', '')
+    if active == 'active' and enabled == 'enabled':
+        return Check('services', unit, OK, 'active, enabled')
+    return Check('services', unit, WARN, f'active={active or "?"} enabled={enabled or "?"}')
+
+
 def check_services() -> list[Check]:
     """Report the systemd units that make up the running car."""
-    out: list[Check] = []
-    for unit in SERVICE_UNITS:
-        active = _run(['systemctl', 'is-active', unit]).strip()
-        enabled = _run(['systemctl', 'is-enabled', unit]).strip()
-        if not active and not enabled:
-            out.append(Check('services', unit, SKIP, 'unit not installed'))
-            continue
-        if active == 'active' and enabled == 'enabled':
-            out.append(Check('services', unit, OK, 'active, enabled'))
-        else:
-            out.append(
-                Check('services', unit, WARN, f'active={active or "?"} enabled={enabled or "?"}')
-            )
+    out = [service_check(unit, sysinfo.unit_state(unit)) for unit in SERVICE_UNITS]
+    terminal = sysinfo.unit_state(TERMINAL_UNIT)
+    active = terminal.get('active', '') if terminal and terminal['load'] != 'not-found' else ''
+    out.append(terminal_check(active, _run(['tmux', '-L', 'neoracer-terminal', 'ls', '-F', '#S'])))
     out.append(watchdog_check(sysinfo.read_watchdog_state()))
     return out
+
+
+def terminal_check(active: str, sessions: str) -> Check:
+    """Summarize the terminal app: running with its terminal count, stopped, or not installed."""
+    if not active:
+        return Check('services', TERMINAL_UNIT, SKIP, 'unit not installed')
+    if active != 'active':
+        return Check('services', TERMINAL_UNIT, OK, f'{active} (starts from the Terminal tile)')
+    count = sum(1 for line in sessions.splitlines() if line.startswith('rcn-'))
+    return Check('services', TERMINAL_UNIT, OK, f'active, {count} terminal(s)')
 
 
 def watchdog_check(state: dict[str, Any] | None) -> Check:
@@ -567,7 +602,10 @@ def check_network() -> list[Check]:
     if not ap:
         out.append(Check(g, 'hotspot', SKIP, 'nmcli unavailable'))
     elif hotspot_up:
-        ssid = networking_setting('RACECAR_AP_SSID', 'neoracer-1')
+        # The name the radio broadcasts is the connection profile's; the
+        # setting is the fallback, because the two can differ.
+        ssid = _run(['nmcli', '-g', '802-11-wireless.ssid', 'con', 'show', AP_CONNECTION]).strip()
+        ssid = ssid or networking_setting('RACECAR_AP_SSID', 'neoracer-1')
         out.append(Check(g, 'hotspot', OK, f'{ssid} up on {wifi_iface}'))
     elif eth:
         out.append(Check(g, 'hotspot', OK, 'not in use: the router link is up'))
@@ -771,6 +809,7 @@ class RosResult:
     published: set[str] = field(default_factory=set)
     values: dict[str, Any] = field(default_factory=dict)
     reported: dict[str, float] = field(default_factory=dict)
+    link: list[dict[str, float]] = field(default_factory=list)
 
 
 _read_diagnostic_rates = sysinfo.read_diagnostic_rates
@@ -840,11 +879,12 @@ def sample_ros(window: float, specs: list[TopicSpec]) -> RosResult:
             return result
 
         # A stream whose publisher reports its own rate on /diagnostics is
-        # read from there rather than counted; none does on the NeoRacer.
+        # read from there rather than counted.
         counted = sorted(result.present - DIAGNOSTIC_SOURCED)
         counts = dict.fromkeys(counted, 0)
         latest: dict[str, Any] = {}
         reported: dict[str, float] = {}
+        link: list[dict[str, float]] = []
         qos = QoSProfile(depth=10)
         qos.reliability = QoSReliabilityPolicy.BEST_EFFORT
         qos.durability = QoSDurabilityPolicy.VOLATILE
@@ -869,12 +909,13 @@ def sample_ros(window: float, specs: list[TopicSpec]) -> RosResult:
             try:
                 from diagnostic_msgs.msg import DiagnosticArray
 
-                node.create_subscription(
-                    DiagnosticArray,
-                    DIAGNOSTICS_TOPIC,
-                    lambda msg: _read_diagnostic_rates(msg, reported),
-                    qos,
-                )
+                def on_diagnostics(msg: Any) -> None:
+                    _read_diagnostic_rates(msg, reported)
+                    report = sysinfo.read_link_status(msg)
+                    if report is not None:
+                        link.append(report)
+
+                node.create_subscription(DiagnosticArray, DIAGNOSTICS_TOPIC, on_diagnostics, qos)
             except Exception:  # noqa: BLE001 - fall through to "no rate"
                 pass
 
@@ -911,6 +952,7 @@ def sample_ros(window: float, specs: list[TopicSpec]) -> RosResult:
         result.counts = dict(counts)
         result.values = latest
         result.reported = dict(reported)
+        result.link = list(link)
         result.available = True
     except Exception as exc:  # noqa: BLE001
         result.reason = f'{exc.__class__.__name__}: {exc}'
@@ -964,6 +1006,43 @@ def rate_checks(group: str, specs: list[TopicSpec], ros: RosResult) -> list[Chec
         status = worst(rate, value_status)
         out.append(Check(group, spec.label, status, f'{hz:.1f}/{spec.nominal:g} Hz', data))
     return out
+
+
+def link_check(ros: RosResult) -> Check:
+    """
+    Report the controller's ESP32 link over the window: rate, gaps, parse failures, reconnects.
+
+    A reconnect in the window fails; a parse failure or a gap over
+    controller_link.STALL_MS warns. Totals since the controller started are
+    listed after.
+    """
+    from neoracer_ros2_driver import controller_link
+
+    g, name = 'sensors', 'esp32 link'
+    if not ros.available:
+        return Check(g, name, SKIP, ros.reason or 'no ROS graph')
+    if not ros.link:
+        return Check(g, name, FAIL, f'no report on {DIAGNOSTICS_TOPIC} from the controller')
+    first, last = ros.link[0], ros.link[-1]
+
+    def new(key: str) -> int:
+        # The first report already holds its second's events.
+        base = 0 if len(ros.link) == 1 else first.get(key, 0)
+        return int(last.get(key, 0) - base)
+
+    rate = last.get('rate_hz', 0.0)
+    gap = max(r.get('gap_ms', 0.0) for r in ros.link)
+    totals = (
+        f'since start: {int(last.get("parse_failures", 0))} parse failures, '
+        f'{int(last.get("unknown_lines", 0))} unknown lines, '
+        f'{int(last.get("reconnects", 0))} reconnects'
+    )
+    detail = f'{rate:.0f} Hz, longest gap {gap:.0f} ms; {totals}'
+    if rate < STALL_HZ or new('reconnects'):
+        return Check(g, name, FAIL, detail)
+    if new('parse_failures') or gap > controller_link.STALL_MS:
+        return Check(g, name, WARN, detail)
+    return Check(g, name, OK, detail)
 
 
 # The installed led_matrix executable, as the watchdog matches its process.
@@ -1244,6 +1323,7 @@ def main() -> int:
         checks.extend(
             note_turned_off(note_mapping_pause(rate_checks('sensors', SENSOR_TOPICS, ros), ros))
         )
+        checks.append(link_check(ros))
     if 'actuators' in requested:
         checks.extend(actuator_checks(ros))
     if 'autonomy' in requested:

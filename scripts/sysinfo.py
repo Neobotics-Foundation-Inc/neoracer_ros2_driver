@@ -46,12 +46,39 @@ DEVFREQ_DIR = Path('/sys/class/devfreq')
 # The GPU's devfreq entry is named after its bus address, 17000000.gpu on the Orin.
 GPU_DEVFREQ_SUFFIX = '.gpu'
 
-# RealSense publishes its per-stream rates on /diagnostics under these names.
-REALSENSE_DIAGNOSTIC_NAMES = {
-    'camera: color': '/camera/color',
-    'camera: depth': '/camera/depth',
-    'camera: gyro': '/imu/realsense',
+# The NVMe drive the Jetson boots from, and the temperature it reports to
+# hwmon without root. The car's kernel exposes no hwmon entry for the drive,
+# so read_nvme_temp() is None there; a kernel that does puts it under this
+# path. Upstream's SMART log needs nvme-cli and a sudoers rule, neither of
+# which the NeoRacer has.
+NVME_SYS = Path('/sys/class/nvme/nvme0')
+# Consumer drives throttle from about 70 C and are rated to about 85 C.
+NVME_TEMP_WARN_C = 70.0
+NVME_TEMP_FAIL_C = 80.0
+
+# The INA3221's VDD_IN channel is the Jetson module's input. NVIDIA's Jetson
+# Orin Nano Series data sheet, Recommended Operating Conditions, gives VDD_IN
+# as 4.75 V minimum, 5 V nominal and 5.25 V maximum for the 5 V module, so
+# `racecar health` fails the row under the data sheet's minimum and warns with
+# 0.1 V of margin left above it. Upstream reads the Pi's 5 V input the same way.
+# `racecar health` reads the rail every INPUT_SAMPLE_SEC over I2C; a tight
+# loop would hold the bus and a core for the whole sample.
+INPUT_RAIL = 'VDD_IN'
+INPUT_MIN_VOLTS = 4.75
+INPUT_WARN_VOLTS = 4.85
+INPUT_SAMPLE_SEC = 0.05
+
+# Rates published on /diagnostics, by status name, and the topics each one
+# stands for. The controller's ESP32 link report carries the state frame
+# rate, which is the rate of the three 200 Hz board topics
+# (neoracer_ros2_driver/controller_link.py). Upstream also lists the
+# RealSense driver's per-stream rates here; the NeoRacer's camera node
+# reports none.
+LINK_STATUS_NAME = 'controller: esp32 link'
+DIAGNOSTIC_RATE_NAMES: dict[str, tuple[str, ...]] = {
+    LINK_STATUS_NAME: ('/imu/fused', '/odom', '/encoder/speed'),
 }
+DIAGNOSTIC_RATE_TOPICS = frozenset(t for topics in DIAGNOSTIC_RATE_NAMES.values() for t in topics)
 DIAGNOSTIC_RATE_KEY = 'Actual frequency (Hz)'
 
 # Written by watchdog.py into the session log directory on every poll.
@@ -67,6 +94,30 @@ def run_cmd(cmd: list[str], timeout: float = 5.0) -> str:
     except (subprocess.TimeoutExpired, OSError):
         return ''
     return r.stdout if r.returncode == 0 else ''
+
+
+def parse_unit_state(text: str) -> dict[str, str] | None:
+    """Return load, active and enabled from `systemctl show` output, or None when empty."""
+    keys = {'LoadState': 'load', 'ActiveState': 'active', 'UnitFileState': 'enabled'}
+    out = {}
+    for line in text.splitlines():
+        key, _, value = line.partition('=')
+        if key in keys:
+            out[keys[key]] = value.strip()
+    return out if 'load' in out else None
+
+
+def unit_state(unit: str) -> dict[str, str] | None:
+    """
+    Return a systemd unit's load, active and enabled state, or None without systemctl.
+
+    `systemctl is-active` and `is-enabled` exit non-zero for a stopped or
+    disabled unit, which `run_cmd` reads as no output; `systemctl show` exits 0
+    and reports `load` as `not-found` for a unit that is not installed.
+    """
+    return parse_unit_state(
+        run_cmd(['systemctl', 'show', '-p', 'LoadState,ActiveState,UnitFileState', unit])
+    )
 
 
 def first_line(cmd: list[str], timeout: float = 3.0) -> str:
@@ -107,19 +158,45 @@ def first_line(cmd: list[str], timeout: float = 3.0) -> str:
 
 
 def read_diagnostic_rates(msg: Any, into: dict[str, float]) -> None:
-    """Copy the RealSense per-stream rates from one DiagnosticArray into `into`."""
+    """Copy the reported rates from one DiagnosticArray into `into`, by topic."""
     for status in msg.status:
-        topic = REALSENSE_DIAGNOSTIC_NAMES.get(status.name.lower())
-        if topic is None:
+        topics = DIAGNOSTIC_RATE_NAMES.get(status.name.lower())
+        if topics is None:
             continue
         for value in status.values:
             if value.key != DIAGNOSTIC_RATE_KEY:
                 continue
             try:
-                into[topic] = float(value.value)
+                rate = float(value.value)
             except (TypeError, ValueError):
-                pass
+                break
+            for topic in topics:
+                into[topic] = rate
             break
+
+
+def read_link_status(msg: Any) -> dict[str, float] | None:
+    """
+    Return the controller's ESP32 link report from one DiagnosticArray, or None.
+
+    Keys: rate_hz, gap_ms (both the last second), longest_gap_ms, and the
+    counters since the controller started (frames, parse_failures,
+    unknown_lines, reconnects); level is 0 OK, 1 WARN, 2 ERROR.
+    """
+    for status in msg.status:
+        if status.name != LINK_STATUS_NAME:
+            continue
+        out: dict[str, float] = {}
+        for value in status.values:
+            try:
+                key = 'rate_hz' if value.key == DIAGNOSTIC_RATE_KEY else value.key
+                out[key] = float(value.value)
+            except (TypeError, ValueError):
+                continue
+        level = status.level
+        out['level'] = float(level[0] if isinstance(level, (bytes, bytearray)) else level)
+        return out
+    return None
 
 
 def read_rtc_voltage() -> float | None:
@@ -215,6 +292,25 @@ def oc_hwmon_dir(root: Path = HWMON_DIR) -> Path | None:
     return hwmon_by_name(OC_HWMON_NAME, root)
 
 
+def read_oc_counts(root: Path = HWMON_DIR) -> dict[int, int] | None:
+    """
+    Return {alarm k: events since boot} from the SoC's over-current counters, or None.
+
+    None without the counters. `racecar health power` reads them before and
+    after its sample, so a count that grows during the run is an event then.
+    """
+    hwmon = oc_hwmon_dir(root)
+    if hwmon is None:
+        return None
+    lines = []
+    for counter in sorted(hwmon.glob('oc*_event_cnt')):
+        try:
+            lines.append(f'{counter.name}:{counter.read_text().strip()}')
+        except OSError:
+            continue
+    return parse_oc_counts('\n'.join(lines))
+
+
 def read_throttled(root: Path = HWMON_DIR) -> tuple[int | None, list[str]]:
     """
     Return (raw flags, condition names) from the SoC's over-current throttle counters.
@@ -222,21 +318,15 @@ def read_throttled(root: Path = HWMON_DIR) -> tuple[int | None, list[str]]:
     Bit k-1 of the flags is set when alarm k has fired since boot. The counts
     only grow until reboot, so every name says "has occurred".
     """
-    hwmon = oc_hwmon_dir(root)
-    if hwmon is None:
+    counts = read_oc_counts(root)
+    if counts is None:
         return (None, [])
-    lines = []
-    for counter in sorted(hwmon.glob('oc*_event_cnt')):
-        try:
-            lines.append(f'{counter.name}:{counter.read_text().strip()}')
-        except OSError:
-            continue
-    return decode_throttled('\n'.join(lines))
+    return throttle_state(counts)
 
 
-def decode_throttled(text: str) -> tuple[int | None, list[str]]:
+def parse_oc_counts(text: str) -> dict[int, int]:
     """
-    Parse over-current counter lines into (raw flags, set condition names).
+    Parse over-current counter lines into {alarm k: count}.
 
     Each line is `oc<k>_event_cnt:<count>`, as `grep . oc*_event_cnt` prints
     it (a leading path is ignored).
@@ -246,6 +336,11 @@ def decode_throttled(text: str) -> tuple[int | None, list[str]]:
         m = re.search(r'oc(\d+)_event_cnt\D*?(\d+)\s*$', line)
         if m:
             counts[int(m.group(1))] = int(m.group(2))
+    return counts
+
+
+def throttle_state(counts: dict[int, int]) -> tuple[int | None, list[str]]:
+    """Turn over-current counts into (raw flags, set condition names); None with no counts."""
     if not counts:
         return (None, [])
     flags = 0
@@ -255,6 +350,11 @@ def decode_throttled(text: str) -> tuple[int | None, list[str]]:
             flags |= 1 << (k - 1)
             active.append(f'over-current throttling oc{k} has occurred ({counts[k]} events)')
     return (flags, active)
+
+
+def decode_throttled(text: str) -> tuple[int | None, list[str]]:
+    """Parse over-current counter lines (see parse_oc_counts) into (raw flags, names)."""
+    return throttle_state(parse_oc_counts(text))
 
 
 def _read_int(path: Path) -> int | None:
@@ -331,6 +431,16 @@ def read_gpu(root: Path = DEVFREQ_DIR) -> dict[str, float | None] | None:
         'cur_mhz': cur / 1e6 if cur is not None else None,
         'max_mhz': top / 1e6 if top is not None else None,
     }
+
+
+def read_nvme_temp(nvme_sys: Path = NVME_SYS) -> float | None:
+    """Return the NVMe drive's temperature in Celsius from hwmon, or None."""
+    for temp in sorted(nvme_sys.glob('hwmon*/temp1_input')):
+        try:
+            return int(temp.read_text().strip()) / 1000.0
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 def read_cpu_times() -> tuple[int, int] | None:

@@ -51,7 +51,7 @@ import time
 from ackermann_msgs.msg import AckermannDriveStamped
 import cv2
 from nav_msgs.msg import Odometry
-from neoracer_ros2_driver import car_profile, data_root
+from neoracer_ros2_driver import car_profile, data_root, limits
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -174,7 +174,8 @@ def load_params():
         before = json.dumps(_params, sort_keys=True)
         _params.update(yaml.safe_load(DEFAULTS_PATH.read_text()))
         if YAML_PATH.exists():
-            for k, v in (yaml.safe_load(YAML_PATH.read_text()) or {}).items():
+            profile = limits.drop_non_finite(yaml.safe_load(YAML_PATH.read_text()) or {})
+            for k, v in profile.items():
                 # The wall and car blocks merge key by key, so a car file
                 # that names one value keeps the shipped others.
                 if isinstance(_params.get(k), dict):
@@ -493,10 +494,15 @@ class SmartFollowNode(Node):
         # slider by design, so the wall slider applies here only at 0.
         if car:
             speed = min(speed, caps['car'])
+        # The slider that governs the published speed governs the steering
+        # too: at 0 the steering is 0, so the servo holds still until the car
+        # is asked to move. The page and the log below keep the controller's
+        # own command, so a car on a stand shows its numbers.
+        stopped = caps['car' if car else 'wall'] <= 1e-3
 
         out = AckermannDriveStamped()
         out.drive.speed = set_max_speed(speed)
-        out.drive.steering_angle = float(-steer)  # wire positive = left on this car
+        out.drive.steering_angle = 0.0 if stopped else float(-steer)  # wire positive = left
         self._pub.publish(out)
 
         t, flag = _now(), 1 if car else 0
@@ -584,7 +590,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self.path == '/params':
-            data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            body = self.rfile.read(int(self.headers['Content-Length']))
+            data = limits.drop_non_finite(json.loads(body))
             with _lock:
                 changed = []
                 if 'target_hold' in data:

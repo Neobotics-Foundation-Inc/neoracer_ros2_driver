@@ -6,7 +6,9 @@ stubbed, so the real PursuitNode.__init__ still sets every field, and the
 detection callback and the timer are driven by hand.
 """
 
-from conftest import load_script
+import math
+
+from conftest import load_script, post_json
 import pytest
 from vision_msgs.msg import (
     BoundingBox2D,
@@ -95,6 +97,22 @@ def test_save_writes_the_profile_not_the_shipped_yaml(pp, params):
     assert pp._params['detections_topic'] == '/edgetpu/inference'
 
 
+def test_the_profile_skips_a_value_that_is_not_a_finite_number(pp, params):
+    pp.YAML_PATH.parent.mkdir(parents=True)
+    pp.YAML_PATH.write_text('speed: .nan\nangle_kp: 1.5\n')
+    pp.load_params()
+    assert pp._params['speed'] == 0.0  # the shipped value, which cannot drive
+    assert pp._params['angle_kp'] == 1.5
+
+
+def test_a_posted_value_that_is_not_a_finite_number_is_skipped(pp, params):
+    # The clamp alone would turn a NaN speed into 1.0.
+    before = dict(params)
+    body = {'speed': math.nan, 'angle_kp': math.inf, 'angle_kd': 0.2}
+    assert post_json(pp.Handler, '/params', body) == b'ok'
+    assert params == {**before, 'angle_kd': 0.2}
+
+
 def test_the_largest_confident_box_is_the_target(pp, node):
     node._det_cb(
         detections(
@@ -173,8 +191,11 @@ def test_a_slider_at_zero_stops_a_car_that_has_lost_its_target(pp, node, params)
     node._speed_cmd, node._steer_cmd = 0.4, 0.2  # the held command
     params['speed'] = 0.0
     node._actuate()
+    # The steering is 0 too, so the servo holds still; the page keeps the
+    # controller's own command.
     assert node._pub.msgs[-1].drive.speed == 0.0
-    assert node._pub.msgs[-1].drive.steering_angle == pytest.approx(-0.2)
+    assert node._pub.msgs[-1].drive.steering_angle == 0.0
+    assert node._steer_cmd == 0.2
 
 
 def test_a_slider_raised_after_stop_keeps_zero_with_no_target(pp, node, params):
@@ -184,6 +205,7 @@ def test_a_slider_raised_after_stop_keeps_zero_with_no_target(pp, node, params):
     params['speed'] = 0.4  # the slider raised with no target in view
     node._actuate()
     assert node._pub.msgs[-1].drive.speed == 0.0
+    assert node._pub.msgs[-1].drive.steering_angle == pytest.approx(-0.2)  # steering is back
 
 
 def test_a_lowered_slider_caps_a_held_command(pp, node, params):

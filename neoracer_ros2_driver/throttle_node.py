@@ -8,8 +8,11 @@ the m/s it is sent, with no floor. While /autonomy/status reports mode
 'mapping', speed is also clipped to mapping_speed_cap and steering to
 mapping_steering_cap (1.0, off, by default). The caps lift when the status
 reports another mode. With nothing publishing /autonomy/status, the mapping
-caps stay off. The steering trim lives in the ESP32 firmware (`trim set`), not
-here.
+caps stay off. speed_cap clips speed for every source at all times (1.0, off,
+by default); the lowest active cap wins. A NaN or infinite speed or steering
+reads as 0, each field on its own, so a bad command stops the car in place of
+driving it at full speed. The steering trim lives in the ESP32 firmware
+(`trim set`), not here.
 """
 
 from ackermann_msgs.msg import AckermannDriveStamped
@@ -19,11 +22,13 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
 
-from .limits import clamp
+from .limits import clamp, finite
+from .params import declare_positive_param
+from .spin import spin
 
 
 def scale_speed(speed: float, max_fwd: float, max_back: float) -> float:
-    speed = clamp(speed)
+    speed = clamp(finite(speed))
     return speed * (max_fwd if speed >= 0 else max_back)
 
 
@@ -37,7 +42,7 @@ def status_mode(msg: DiagnosticStatus) -> str:
 
 
 def scale_steering(angle: float, max_steer: float, cap: float = 1.0) -> float:
-    steer = clamp(angle) * max_steer
+    steer = clamp(finite(angle)) * max_steer
     return max(-cap, min(cap, steer))
 
 
@@ -46,17 +51,20 @@ class ThrottleNode(Node):
         super().__init__('throttle_node')
 
         # Conservative fallbacks for a missing YAML; throttle.yaml ships 1.0.
-        self.declare_parameter('max_speed_forward', 0.17)
-        self.declare_parameter('max_speed_backward', 0.24)
-        self.declare_parameter('max_steering', 0.625)
-        self.declare_parameter('mapping_speed_cap', 0.083)
-        self.declare_parameter('mapping_steering_cap', 1.0)
-
-        self._max_fwd = self.get_parameter('max_speed_forward').value
-        self._max_back = self.get_parameter('max_speed_backward').value
-        self._max_steer = self.get_parameter('max_steering').value
-        self._mapping_cap = self._positive_param('mapping_speed_cap', 0.083)
-        self._mapping_steer = self._positive_param('mapping_steering_cap', 1.0)
+        # Each value must be a finite number above 0, else it is logged and
+        # replaced by the fallback: a negative cap would turn every command,
+        # a stop included, into the positive cap; a cap of 0 would hold the
+        # car still; a NaN cap would turn every command into NaN, which the
+        # controller reads as a stop; an infinite cap is no cap; a NaN scale
+        # would turn every command, a stop included, into NaN, which
+        # cap_speed() turns into the cap. An integer value, such as
+        # speed_cap: 1, is read as a number.
+        self._max_fwd = declare_positive_param(self, 'max_speed_forward', 0.17)
+        self._max_back = declare_positive_param(self, 'max_speed_backward', 0.24)
+        self._max_steer = declare_positive_param(self, 'max_steering', 0.625)
+        self._mapping_cap = declare_positive_param(self, 'mapping_speed_cap', 0.083)
+        self._mapping_steer = declare_positive_param(self, 'mapping_steering_cap', 1.0)
+        self._speed_cap = declare_positive_param(self, 'speed_cap', 1.0)
         self._mapping = False
 
         qos = QoSProfile(
@@ -77,27 +85,16 @@ class ThrottleNode(Node):
         self.get_logger().info(
             f'Throttle ready: max_fwd={self._max_fwd}, max_back={self._max_back}, '
             f'max_steer={self._max_steer}, mapping_speed_cap={self._mapping_cap:g}, '
-            f'mapping_steering_cap={self._mapping_steer:g} '
+            f'mapping_steering_cap={self._mapping_steer:g}, speed_cap={self._speed_cap:g} '
             '(fractions of /motor, which the controller maps to m/s and degrees)'
         )
-
-    def _positive_param(self, name: str, default: float) -> float:
-        """
-        Return a cap parameter, or its default when it is not above 0.
-
-        A negative cap would turn every command, a stop included, into the
-        positive cap while mapping; a cap of 0 would hold the car still.
-        """
-        value = float(self.get_parameter(name).value)
-        if value > 0.0:
-            return value
-        self.get_logger().error(f'{name} must be above 0, got {value:g}; using {default:g}')
-        return default
 
     def _drive_cb(self, msg: AckermannDriveStamped) -> None:
         out = AckermannDriveStamped()
         out.header = msg.header
-        out.drive.speed = scale_speed(msg.drive.speed, self._max_fwd, self._max_back)
+        out.drive.speed = cap_speed(
+            scale_speed(msg.drive.speed, self._max_fwd, self._max_back), self._speed_cap
+        )
         if self._mapping:
             out.drive.speed = cap_speed(out.drive.speed, self._mapping_cap)
         out.drive.steering_angle = scale_steering(
@@ -121,7 +118,7 @@ def main(args: list[str] | None = None) -> None:
     rclpy.init(args=args)
     node = ThrottleNode()
     try:
-        rclpy.spin(node)
+        spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:

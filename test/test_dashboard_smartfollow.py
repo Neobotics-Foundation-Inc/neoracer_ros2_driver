@@ -7,10 +7,11 @@ callbacks are driven with hand-built messages. Scans follow the LakiBeam's
 pattern: 1440 points over 360 degrees, scan zero at the nose.
 """
 
+import copy
 import math
 import time
 
-from conftest import load_script
+from conftest import load_script, post_json
 import pytest
 from sensor_msgs.msg import LaserScan
 from vision_msgs.msg import (
@@ -156,6 +157,17 @@ def test_update_group_clamps_speed(params):
     assert params['car']['speed'] == sf.MAX_SPEED
 
 
+def test_a_posted_value_that_is_not_a_finite_number_is_skipped(params):
+    # The clamp alone would turn a NaN speed into MAX_SPEED.
+    before = copy.deepcopy(params)
+    wall, car = {'speed': math.inf, 'kp': 0.9}, {'speed': math.nan}
+    body = {'target_hold': math.nan, 'wall': wall, 'car': car}
+    assert post_json(sf.Handler, '/params', body) == b'ok'
+    assert params['wall']['kp'] == 0.9
+    params['wall']['kp'] = before['wall']['kp']
+    assert params == before
+
+
 # ---- wall following ----
 
 
@@ -264,6 +276,35 @@ def test_wall_follower_drives_when_nothing_was_ever_detected(node, params):
     assert msg.drive.steering_angle == pytest.approx(-0.4)  # negated on the wire
 
 
+def test_a_wall_slider_at_zero_publishes_steering_zero(node, params):
+    # The servo holds still until the car is asked to move; the page keeps
+    # the controller's own command.
+    params['wall']['speed'], params['car']['speed'] = 0.0, 1.0
+    node._wall_steer_cmd, node._wall_speed_cmd = 0.4, 0.3
+    node._actuate()
+    msg = node._pub.msgs[-1]
+    assert msg.drive.speed == 0.0 and msg.drive.steering_angle == 0.0
+    assert sf._state['steer'] == 0.4
+
+
+def test_the_car_slider_governs_the_steering_while_following_the_car(node, params):
+    node._wall_steer_cmd, node._wall_speed_cmd = 0.4, 0.3
+    node._car_steer_cmd, node._car_speed_cmd = -0.9, 0.8
+    # The car slider at 0 holds the steering while the car follower is active.
+    params['wall']['speed'], params['car']['speed'] = 1.0, 0.0
+    node._last_target_stamp = time.monotonic()
+    node._actuate()
+    msg = node._pub.msgs[-1]
+    assert msg.drive.speed == 0.0 and msg.drive.steering_angle == 0.0
+    # The wall slider at 0 does not, while the car follower is active.
+    params['wall']['speed'], params['car']['speed'] = 0.0, 1.0
+    node._car_speed_cmd = 0.8
+    node._last_target_stamp = time.monotonic()
+    node._actuate()
+    msg = node._pub.msgs[-1]
+    assert msg.drive.speed == 0.8 and msg.drive.steering_angle == pytest.approx(0.9)
+
+
 def test_a_fresh_target_hands_over_to_car_following(node, params):
     params['wall']['speed'] = params['car']['speed'] = 1.0
     node._wall_steer_cmd, node._wall_speed_cmd = 0.4, 0.3
@@ -332,6 +373,16 @@ def test_the_model_name_takes_the_profile_override(tmp_path, car_profile_dir):
         'inference_node:\n  ros__parameters:\n    model_path: cars.engine\n'
     )
     assert sf.read_model_name(tmp_path) == 'cars.engine'
+
+
+def test_the_profile_skips_a_value_that_is_not_a_finite_number(params):
+    shipped = copy.deepcopy(params)
+    sf.YAML_PATH.parent.mkdir(parents=True)
+    sf.YAML_PATH.write_text('wall:\n  speed: .nan\n  kp: 0.9\ntarget_hold: .inf\n')
+    sf.load_params()
+    assert sf._params['wall']['speed'] == shipped['wall']['speed'] == 0.0
+    assert sf._params['wall']['kp'] == 0.9
+    assert sf._params['target_hold'] == shipped['target_hold']
 
 
 def test_an_empty_block_in_the_profile_keeps_the_shipped_one(params):
