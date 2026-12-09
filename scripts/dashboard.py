@@ -910,7 +910,10 @@ def app_ready(port: int, timeout: float = READY_TIMEOUT_SEC) -> bool:
     conn = http.client.HTTPConnection('127.0.0.1', port, timeout=timeout)
     try:
         conn.request('GET', '/')
-        conn.getresponse().read(0)
+        # The whole answer, so the app finishes its write. A connection closed
+        # with the page unread cuts the app off mid-write, and Python's
+        # http.server prints a traceback in the app's journal for it.
+        conn.getresponse().read()
         return True
     except (OSError, http.client.HTTPException):
         return False

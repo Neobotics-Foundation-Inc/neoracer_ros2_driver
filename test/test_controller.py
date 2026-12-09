@@ -704,6 +704,35 @@ def test_an_integer_value_is_read_as_a_number(controller):
     assert node.log.lines == []
 
 
+@pytest.mark.parametrize('bad', [True, 'abc', '0.5'])
+def test_a_bool_or_a_string_is_not_a_number(controller, bad):
+    # float(True) is 1.0, so a YAML `max_speed_forward: true` would read as
+    # full scale; a quoted number is a string.
+    node = _ParamNode(bad)
+    assert controller.declare_float_param(node, 'max_speed_forward', 0.17) == 0.17
+    assert node.log.lines == [
+        f"parameter 'max_speed_forward' must be a number, got {bad!r}; using the default 0.17"
+    ]
+
+
+@pytest.mark.parametrize('value', [1, 0.5])
+def test_an_int_or_a_float_is_kept_without_an_error(controller, value):
+    node = _ParamNode(value)
+    result = controller.declare_float_param(node, 'max_speed_forward', 0.17)
+    assert result == value and isinstance(result, float)
+    assert node.log.lines == []
+
+
+def test_the_positive_guard_falls_back_once_on_a_bool(controller):
+    # The float guard replaces the bool by the default, and the positive
+    # guard reads the default, so one error line names the value.
+    node = _ParamNode(True)
+    assert controller.declare_positive_param(node, 'max_speed_forward', 0.17) == 0.17
+    assert node.log.lines == [
+        "parameter 'max_speed_forward' must be a number, got True; using the default 0.17"
+    ]
+
+
 def test_the_reopen_wait_is_under_the_watchdogs_freshness_window():
     # The watchdog restarts the controller when /imu/fused is stale past its
     # freshness window; the reopen must land first (plan D8).

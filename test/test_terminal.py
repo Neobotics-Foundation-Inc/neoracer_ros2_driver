@@ -1,8 +1,9 @@
 """Unit tests for scripts/terminal.py: sessions, login, network, proxy rules, ttyd command."""
 
 import http.client
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -76,6 +77,32 @@ class TestLoginGuard:
         g.settle(IP, True, 0.0)
         _fail(g, IP, 0.0)
         assert not g.locked(IP, 0.0)
+
+    @pytest.mark.parametrize('later', [60.0, 3600.0])
+    def test_a_wrong_password_a_minute_old_no_longer_counts(self, later):
+        # Four mistyped passwords from an hour ago leave the address a fresh
+        # five tries, not one.
+        g = term.LoginGuard()
+        _fail(g, IP, 0.0, 4)
+        assert g.begin(IP, later)
+        g.settle(IP, False, later)
+        assert g._clients[IP].failures == 1 and not g.locked(IP, later)
+
+    @pytest.mark.parametrize('later', [30.0, 59.9])
+    def test_five_wrong_passwords_within_a_minute_lock(self, later):
+        g = term.LoginGuard()
+        _fail(g, IP, 0.0, 4)
+        _fail(g, IP, later)
+        assert g.locked(IP, later) and not g.begin(IP, later)
+
+    def test_the_prune_drops_an_entry_whose_last_failure_is_a_minute_old(self):
+        g = term.LoginGuard()
+        _fail(g, IP, 0.0, 4)
+        assert len(g) == 1
+        assert g.begin(OTHER, 59.0)
+        assert IP in g._clients  # its failures still count
+        assert g.begin('10.42.0.7', 60.0)
+        assert IP not in g._clients
 
     def test_an_attempt_counts_before_it_settles(self):
         # Ten wrong passwords at once from one address: five reach PAM.
@@ -337,7 +364,7 @@ def client(tmp_path):
         exports=lambda: tmp_path,
         fail_delay=0,
     )
-    srv = ThreadingHTTPServer(('127.0.0.1', 0), term.make_handler(ctx))
+    srv = term.Server(('127.0.0.1', 0), term.make_handler(ctx))
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
@@ -463,6 +490,57 @@ def _split(a, b, d='row', ratio=0.5):
 
 def _pane(i, title=''):
     return {'type': 'pane', 'id': i, 'title': title}
+
+
+class TestDroppedConnections:
+    """A connection the client dropped leaves one log line; another error keeps its traceback."""
+
+    @staticmethod
+    def _serve(exc):
+        """Serve one request with a handler that raises `exc`, and wait for its thread."""
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                raise exc
+
+            def log_message(self, fmt, *args):
+                pass
+
+        srv = term.Server(('127.0.0.1', 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        conn = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=5)
+        try:
+            conn.request('GET', '/')
+            conn.getresponse()
+        except (http.client.HTTPException, OSError):
+            pass
+        finally:
+            conn.close()
+        srv.shutdown()
+        srv.server_close()  # joins the request thread, so its log line is in by now
+
+    @pytest.mark.parametrize('exc', [ConnectionResetError(), BrokenPipeError()])
+    def test_a_dropped_connection_is_one_log_line(self, caplog, capsys, monkeypatch, exc):
+        # On the car, ROS's launch logging replaces Python's logger class and
+        # new loggers do not propagate, so pytest's capture misses the line
+        # without this.
+        monkeypatch.setattr(term.log, 'propagate', True)
+        with caplog.at_level(logging.INFO, logger='terminal'):
+            self._serve(exc)
+        assert [r.getMessage() for r in caplog.records] == ['Connection dropped by 127.0.0.1']
+        assert capsys.readouterr().err == ''
+
+    def test_another_error_keeps_its_traceback(self, caplog, capsys, monkeypatch):
+        monkeypatch.setattr(term.log, 'propagate', True)
+        with caplog.at_level(logging.INFO, logger='terminal'):
+            self._serve(RuntimeError('boom'))
+        assert caplog.records == []
+        err = capsys.readouterr().err
+        assert 'Traceback' in err and 'RuntimeError: boom' in err
+
+    def test_main_serves_through_this_server(self):
+        source = Path(term.__file__).read_text()
+        assert "server = Server(('', PORT), make_handler(Context(sock)))" in source
 
 
 class TestLayout:

@@ -166,8 +166,9 @@ root, never in the tree, so a driver update keeps both. Before the dashboards
 moved in-tree, setup cloned each one's repository to
 `scripts/dashboards/<repo>_dashboard/` and the tuning lived in the checkout;
 `checkouts.py` carries a car across, as [docs/dashboards.md](dashboards.md)
-describes. `racecar service restart` acts only on enabled units, so a field
-update never brings a dashboard up on its own.
+describes. `racecar service restart` acts only on enabled units, and
+`racecar update` restarts a disabled dashboard only while it is running, so a
+field update never brings a dashboard up on its own.
 
 ## Battery guard
 
@@ -249,6 +250,11 @@ does for every other unit). Standard library only, plus `pam` from
   `?arg=rcn-<id>`, so a client cannot pass tmux arguments, then copies bytes
   both ways without parsing frames. Reads block; a watcher thread closes
   both sockets when the session ends.
+- A connection the browser dropped mid-request is one line in the journal,
+  `Connection dropped by <address>`, not a traceback; any other error in a
+  request keeps its traceback. The 8080 page's readiness probe reads the
+  whole login page, so the app is not cut off mid-write at a Terminal tile
+  start.
 - Each terminal is a tmux session `rcn-<id>` on the socket `neoracer-terminal`
   (`config/terminal.tmux.conf`, read from the source tree), started in
   `~/jupyter_ws`. The tmux server runs in the unit's cgroup
@@ -260,11 +266,13 @@ does for every other unit). Standard library only, plus `pam` from
   `neoracer-terminal` (`scripts/pam.d-neoracer-terminal`, installed to
   `/etc/pam.d/` by `setup_user_env.sh`). `terminal.py` answers a wrong
   password after at least 3 s, in the request's own thread; PAM adds its own
-  fail delay when the system has one. Five wrong passwords in a row from one
-  address lock that address for 60 s, and twenty from any addresses within 60
-  s lock the login for every address for 60 s. An attempt is counted before
-  the password check, so attempts in flight at once from one address are held
-  to five checks. Sessions are in memory and end after 30 minutes without
+  fail delay when the system has one. Five wrong passwords from one address,
+  each within 60 s of the one before, lock that address for 60 s, and 60 s
+  without a wrong password clears the count; twenty from any addresses
+  within 60 s lock the login for every address for 60 s. An attempt is
+  counted before the password check, so
+  attempts in flight at once from one address are held to five checks.
+  Sessions are in memory and end after 30 minutes without
   requests or traffic. Logins come from the access point subnet (10.42.0.0/24,
   the hotspot of `scripts/setup_networking.sh`), the router link's subnet
   (192.168.10.0/24) and the car only, unless the profile's `car.yaml` sets

@@ -76,6 +76,19 @@ _rc_enabled_units() {
     done
 }
 
+# Units started on demand that are running now and not enabled: the terminal
+# app, a lab dashboard, or a core unit this car has disabled. `racecar update`
+# restarts these after the enabled ones, so a unit left running does not keep
+# the old code until someone stops it. neoracer-autonomy is not listed: it is
+# PartOf teleop, so teleop's restart restarts it.
+_rc_running_disabled_units() {
+    local u
+    for u in "${_RC_CORE_UNITS[@]}" "${_RC_DASH_UNITS[@]}" "${_RC_APP_UNITS[@]}"; do
+        systemctl is-enabled --quiet "$u" 2>/dev/null && continue
+        _rc_unit_running "$u" && echo "$u"
+    done
+}
+
 _rc_unit_installed() {
     [[ -n "$(systemctl list-unit-files "$1.service" --no-legend 2>/dev/null)" ]]
 }
@@ -285,13 +298,21 @@ racecar() {
             echo "Updating $pkg_dir to latest origin/main..."
             ( cd "$pkg_dir" && git fetch origin && git reset --hard origin/main ) || return 1
             RACECAR_LABS_REFRESH="$labs" bash "$pkg_dir/scripts/setup_all.sh" || return 1
-            # Restart only what was already enabled, so a field update brings
-            # back the services this car runs without starting a lab dashboard
-            # nobody asked for.
+            # Restart what was already enabled, so a field update brings back
+            # the services this car runs without starting a lab dashboard
+            # nobody asked for. Then restart the units started on demand that
+            # are running, named on a line of their own: one left running
+            # would keep the old code. The terminal app's restart ends the
+            # shells in it (KillMode=control-group).
             echo "Restarting services..."
-            local -a live
+            local -a live running
             mapfile -t live < <(_rc_enabled_units)
             [[ ${#live[@]} -gt 0 ]] && _rc_systemctl restart "${live[@]}"
+            mapfile -t running < <(_rc_running_disabled_units)
+            if [[ ${#running[@]} -gt 0 ]]; then
+                echo "Restarting the running on-demand units: ${running[*]}"
+                _rc_systemctl restart "${running[@]}"
+            fi
             echo "Update complete. Open a new terminal (or run: racecar source)"
             echo "so this shell picks up the new environment and racecar tool."
             ;;
@@ -1194,8 +1215,14 @@ Commands:
                         Poses are in the map frame: meters, meters, radians.
     update [--labs]     Field update in one command: repo to latest origin/main
                         (discards local repo edits), full `setup all`, restart
-                        the enabled services. Needs internet. The labs in
-                        ~/jupyter_ws/neoracer-os/labs stay as they are.
+                        the enabled services, then the on-demand units that
+                        are running (the terminal app, a lab dashboard), named
+                        on their own line. The terminal app's restart ends the
+                        shells in it. Run it from SSH or the console: a shell
+                        in a unit the update restarts (a JupyterLab terminal,
+                        the terminal app) ends with that restart. Needs
+                        internet. The labs in ~/jupyter_ws/neoracer-os/labs
+                        stay as they are.
                           --labs   refresh the labs too; setup first copies
                                    the labs folder to labs-backup-<date>-<time>
                                    beside it
