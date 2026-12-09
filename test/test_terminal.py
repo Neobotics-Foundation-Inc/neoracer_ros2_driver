@@ -520,13 +520,18 @@ class TestDroppedConnections:
         srv.server_close()  # joins the request thread, so its log line is in by now
 
     @pytest.mark.parametrize('exc', [ConnectionResetError(), BrokenPipeError()])
-    def test_a_dropped_connection_is_one_log_line(self, caplog, capsys, exc):
+    def test_a_dropped_connection_is_one_log_line(self, caplog, capsys, monkeypatch, exc):
+        # On the car, ROS's launch logging replaces Python's logger class and
+        # new loggers do not propagate, so pytest's capture misses the line
+        # without this.
+        monkeypatch.setattr(term.log, 'propagate', True)
         with caplog.at_level(logging.INFO, logger='terminal'):
             self._serve(exc)
         assert [r.getMessage() for r in caplog.records] == ['Connection dropped by 127.0.0.1']
         assert capsys.readouterr().err == ''
 
-    def test_another_error_keeps_its_traceback(self, caplog, capsys):
+    def test_another_error_keeps_its_traceback(self, caplog, capsys, monkeypatch):
+        monkeypatch.setattr(term.log, 'propagate', True)
         with caplog.at_level(logging.INFO, logger='terminal'):
             self._serve(RuntimeError('boom'))
         assert caplog.records == []
