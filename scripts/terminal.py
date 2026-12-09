@@ -9,10 +9,10 @@ terminal outlives a reload or a dropped link (from SSH:
 terminal on a Unix socket in a 0700 folder; this server is the only TCP listener.
 
 - Login: the password of the account running the server, checked through
-  PAM (service `neoracer-terminal`). Five wrong passwords within a minute
-  from one address lock that address for 60 s, twenty from any addresses
-  lock the login for every address, and a wrong password is answered after
-  at least 3 s.
+  PAM (service `neoracer-terminal`). Five wrong passwords from one address,
+  each within a minute of the one before, lock that address for 60 s;
+  twenty from any addresses within 60 s lock the login for every address;
+  and a wrong password is answered after at least 3 s.
 - Session: a random cookie (HttpOnly, SameSite=Strict) kept in memory, ended
   after 30 minutes without requests or terminal traffic.
 - Network: logins only from the car's own networks, the access point and the
@@ -150,9 +150,10 @@ class LoginGuard:
     """
     Locks the login after wrong passwords, per client address and for all.
 
-    An address with LOCK_FAILURES wrong passwords within LOCK_SEC is locked
-    for LOCK_SEC; a correct one clears its count, and a wrong one LOCK_SEC or
-    more old no longer counts, so the address starts at 0 again.
+    An address with LOCK_FAILURES wrong passwords, each within LOCK_SEC of
+    the one before, is locked for LOCK_SEC; a correct one clears its count,
+    and so does LOCK_SEC without a wrong one, so the address starts at 0
+    again.
     GLOBAL_LOCK_FAILURES wrong passwords from any addresses within LOCK_SEC
     lock the login for every address for LOCK_SEC. An attempt counts as a
     failure from begin(), before the password is checked, until settle()

@@ -1218,8 +1218,11 @@ Commands:
                         the enabled services, then the on-demand units that
                         are running (the terminal app, a lab dashboard), named
                         on their own line. The terminal app's restart ends the
-                        shells in it. Needs internet. The labs in
-                        ~/jupyter_ws/neoracer-os/labs stay as they are.
+                        shells in it. Run it from SSH or the console: a shell
+                        in a unit the update restarts (a JupyterLab terminal,
+                        the terminal app) ends with that restart. Needs
+                        internet. The labs in ~/jupyter_ws/neoracer-os/labs
+                        stay as they are.
                           --labs   refresh the labs too; setup first copies
                                    the labs folder to labs-backup-<date>-<time>
                                    beside it

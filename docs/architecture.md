@@ -266,10 +266,11 @@ does for every other unit). Standard library only, plus `pam` from
   `neoracer-terminal` (`scripts/pam.d-neoracer-terminal`, installed to
   `/etc/pam.d/` by `setup_user_env.sh`). `terminal.py` answers a wrong
   password after at least 3 s, in the request's own thread; PAM adds its own
-  fail delay when the system has one. Five wrong passwords within a minute
-  from one address lock that address for 60 s, and a wrong password 60 s old
-  no longer counts; twenty from any addresses within 60 s lock the login for
-  every address for 60 s. An attempt is counted before the password check, so
+  fail delay when the system has one. Five wrong passwords from one address,
+  each within 60 s of the one before, lock that address for 60 s, and 60 s
+  without a wrong password clears the count; twenty from any addresses
+  within 60 s lock the login for every address for 60 s. An attempt is
+  counted before the password check, so
   attempts in flight at once from one address are held to five checks.
   Sessions are in memory and end after 30 minutes without
   requests or traffic. Logins come from the access point subnet (10.42.0.0/24,
