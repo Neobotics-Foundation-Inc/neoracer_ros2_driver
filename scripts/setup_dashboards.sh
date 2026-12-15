@@ -1,10 +1,10 @@
 #!/bin/bash
 # Install the lab dashboards as neoracer-* systemd units.
 #
-# Seven dashboards ship in scripts/dashboards/: wallfollow (8081), camlabel
-# (8082), pursuit (8083), eps (8084), smartfollow (8085), linefollow (8086),
-# webteleop (8087). Units are rendered from each dashboard's .service.in. See
-# docs/dashboards.md.
+# The dashboards are the apps in config/apps.yaml with a `dir` under
+# scripts/dashboards/ (neoracer_ros2_driver/apps.py). Each unit is rendered
+# from scripts/dashboards/neoracer-app.service.in with the app's name, port,
+# folder and script. See docs/dashboards.md.
 #
 # Usage:
 #   setup_dashboards.sh                render and install the units, then
@@ -40,19 +40,11 @@ set -eo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_DIR="$(dirname "$SCRIPT_DIR")"
 DASH_DIR="${RACECAR_DASHBOARDS_DIR:-$SCRIPT_DIR/dashboards}"
+TEMPLATE="$SCRIPT_DIR/dashboards/neoracer-app.service.in"
+APPS_PY="$PKG_DIR/neoracer_ros2_driver/apps.py"
 SYSTEMD_DIR="${RACECAR_SYSTEMD_DIR:-/etc/systemd/system}"
 SUDO="${RACECAR_SUDO-sudo}"
 SYSTEMCTL="$SUDO ${RACECAR_SYSTEMCTL:-systemctl}"
-
-DASHBOARDS=(
-    wallfollow
-    camlabel
-    pursuit
-    eps
-    smartfollow
-    linefollow
-    webteleop
-)
 
 case "${1:-}" in
     "") ;;
@@ -71,42 +63,47 @@ if [[ "${RACECAR_DASHBOARDS:-1}" == "0" ]]; then
     exit 0
 fi
 
+# unit, name, port, dir, script; one tab-separated line per dashboard.
+mapfile -t DASHBOARDS < <(python3 "$APPS_PY" list --where dir --fields unit,name,port,dir,script)
+if [[ ${#DASHBOARDS[@]} -eq 0 ]]; then
+    echo "  no dashboards listed by $APPS_PY" >&2
+    exit 1
+fi
+
 failed=()
 changed=0
 updated=()
 
-# Render a template for this platform. @DIR@ and Environment=HOME= are required
-# anchors; a template missing either is not installed.
+# Render the template for one app. Every token and Environment=HOME= are
+# required anchors; a template missing one is not installed.
 render_unit() {
-    local src="$1" dir="$2" token
-    for token in '@DIR@' 'Environment=HOME='; do
-        if ! grep -qF -- "$token" "$src"; then
-            echo "  $(basename "$src"): expected '$token' not found; template changed" >&2
+    local name="$1" port="$2" dir="$3" script="$4" token
+    for token in '@NAME@' '@PORT@' '@DIR@' '@SCRIPT@' 'Environment=HOME='; do
+        if ! grep -qF -- "$token" "$TEMPLATE"; then
+            echo "  $(basename "$TEMPLATE"): expected '$token' not found; template changed" >&2
             return 1
         fi
     done
-    sed -e "s|@DIR@|$dir|g" "$src"
+    sed -e "s|@NAME@|$name|g" -e "s|@PORT@|$port|g" \
+        -e "s|@DIR@|$dir|g" -e "s|@SCRIPT@|$script|g" \
+        "$TEMPLATE"
 }
 
+# One registry line: unit, name, port, dir, script.
 install_unit() {
-    # Two statements: bash expands every word of a `local` before any of its
-    # assignments take effect, so a single one would build dir from the
-    # caller's name rather than from $1.
-    local name="$1"
-    local dir="$DASH_DIR/$name"
-    local src="$dir/neoracer-$name.service.in"
-    local unit="neoracer-$name.service"
-    local rendered
-    if [[ ! -f "$src" ]]; then
-        echo "  $name: no $(basename "$src"); skipping" >&2
-        failed+=("$name (no unit template)")
+    local unit_name name port dir script unit rendered
+    IFS=$'\t' read -r unit_name name port dir script <<<"$1"
+    unit="$unit_name.service"
+    if [[ ! -f "$DASH_DIR/$dir/$script" ]]; then
+        echo "  $unit: $dir/$script not found; skipping" >&2
+        failed+=("$unit_name (no script)")
         return 1
     fi
 
     rendered="$(mktemp)"
-    if ! render_unit "$src" "$dir" >"$rendered"; then
+    if ! render_unit "$name" "$port" "$DASH_DIR/$dir" "$script" >"$rendered"; then
         rm -f "$rendered"
-        failed+=("$name (render)")
+        failed+=("$unit_name (render)")
         return 1
     fi
 
@@ -120,7 +117,7 @@ install_unit() {
         # Called under `|| true`, so errexit is off here; test the install
         # explicitly.
         echo "  $unit: install failed (sudo?)" >&2
-        failed+=("$name (install)")
+        failed+=("$unit_name (install)")
         rm -f "$rendered"
         return 1
     fi
@@ -128,8 +125,8 @@ install_unit() {
 }
 
 echo "==> Rendering and installing units"
-for name in "${DASHBOARDS[@]}"; do
-    install_unit "$name" || true
+for line in "${DASHBOARDS[@]}"; do
+    install_unit "$line" || true
 done
 
 echo "==> Old dashboard checkouts"
@@ -186,11 +183,10 @@ fi
 if [[ ${#failed[@]} -eq 0 ]]; then
     echo
     echo "Dashboards installed. A new one is stopped and disabled. One driving dashboard at a time:"
-    for name in "${DASHBOARDS[@]}"; do
-        src="$DASH_DIR/$name/neoracer-$name.service.in"
-        port="$(sed -n 's/.*(port \([0-9]*\)).*/\1/p' "$src" | head -1)"
+    for line in "${DASHBOARDS[@]}"; do
+        IFS=$'\t' read -r unit _ port _ _ <<<"$line"
         printf '  racecar service start %-12s http://%s:%s\n' \
-            "$name" "$(hostname).local" "${port:-?}"
+            "${unit#neoracer-}" "$(hostname).local" "$port"
     done
 fi
 

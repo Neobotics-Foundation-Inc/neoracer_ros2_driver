@@ -16,6 +16,7 @@ import shlex
 import subprocess
 import sys
 
+from neoracer_ros2_driver import apps
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -196,15 +197,34 @@ def car(tmp_path):
     return Car(tmp_path)
 
 
+def _rendered_units():
+    """Return {file name: body} for the dashboard units, rendered from the registry."""
+    template = (ROOT / 'scripts' / 'dashboards' / 'neoracer-app.service.in').read_text()
+    units = {}
+    for a in apps.all_apps():
+        if not a.get('dir'):
+            continue
+        body = template
+        for token, value in (
+            ('@NAME@', a['name']),
+            ('@PORT@', str(a['port'])),
+            ('@DIR@', str(ROOT / 'scripts' / 'dashboards' / a['dir'])),
+            ('@SCRIPT@', a['script']),
+        ):
+            body = body.replace(token, value)
+        units[f"{a['unit']}.service"] = body
+    return units
+
+
 def _unit_ports():
     """Return {name: port} from each unit file's Description, as setup installs them."""
     ports = {}
-    files = [*(ROOT / 'scripts').glob('neoracer-*.service')]
-    files += (ROOT / 'scripts' / 'dashboards').glob('*/neoracer-*.service.in')
-    for path in files:
-        found = re.search(r'^Description=.*\(port (\d+)\)', path.read_text(), re.M)
+    units = {p.name: p.read_text() for p in (ROOT / 'scripts').glob('neoracer-*.service')}
+    units.update(_rendered_units())
+    for file_name, body in units.items():
+        found = re.search(r'^Description=.*\(port (\d+)\)', body, re.M)
         if found:
-            name = path.name.split('.')[0].removeprefix('neoracer-')
+            name = file_name.split('.')[0].removeprefix('neoracer-')
             ports[name] = int(found.group(1))
     return ports
 
@@ -375,8 +395,8 @@ class TestService:
     def test_status_gives_every_page_its_address(self, car):
         for path in (ROOT / 'scripts').glob('neoracer-*.service'):
             (car.units / path.name).write_text(path.read_text())
-        for path in (ROOT / 'scripts' / 'dashboards').glob('*/neoracer-*.service.in'):
-            (car.units / path.name.removesuffix('.in')).write_text(path.read_text())
+        for file_name, body in _rendered_units().items():
+            (car.units / file_name).write_text(body)
         lines = car.run('service', 'status').stdout.splitlines()
         ports = _unit_ports()
         assert {'dashboard', 'jupyter', 'mapview', *APPS, *LABS} == set(ports)
