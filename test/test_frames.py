@@ -1,11 +1,11 @@
 """Unit tests for the frame tree: frames.yaml loading, xacro render, transforms."""
 
 import ast
-import importlib.util
 import math
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
+from conftest import load_launch
 from neoracer_ros2_driver import frames
 from neoracer_ros2_driver.frames import load_frames, xacro_mappings
 import numpy as np
@@ -50,13 +50,6 @@ def _spec_to_base_link_mm(p: tuple[float, float, float]) -> list[float]:
         p[1] * 1e3,
         (p[2] + SPEC_WHEEL_RADIUS) * 1e3,
     ]
-
-
-def _load_launch(name: str):
-    spec = importlib.util.spec_from_file_location(name, LAUNCH / f'{name}.launch.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _launch_ast(name: str) -> ast.Module:
@@ -214,7 +207,7 @@ class TestFrameTree:
 class TestLaunch:
     def test_robot_description_renders_from_package_layout(self):
         pytest.importorskip('launch_ros')
-        module = _load_launch('frames')
+        module = load_launch('frames')
         description = module.robot_description(str(ROOT))
         assert '<robot name="neoracer"' in description
 

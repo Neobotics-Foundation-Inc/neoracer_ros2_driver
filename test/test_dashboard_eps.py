@@ -9,7 +9,7 @@ Node.__init__ and the create_* factories stubbed.
 import json
 import math
 
-from conftest import load_script, post_json
+from conftest import load_dashboard, post_json
 import pytest
 from sensor_msgs.msg import LaserScan
 import yaml
@@ -27,7 +27,7 @@ class Recorder:
 
 @pytest.fixture(scope='module')
 def eps():
-    return load_script('eps')
+    return load_dashboard('eps')
 
 
 @pytest.fixture

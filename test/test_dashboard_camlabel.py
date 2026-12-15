@@ -12,7 +12,7 @@ import threading
 import urllib.error
 import urllib.request
 
-from conftest import load_script
+from conftest import load_dashboard
 import cv2
 import numpy as np
 import pytest
@@ -21,7 +21,7 @@ from sensor_msgs.msg import Image
 
 @pytest.fixture(scope='module')
 def cl():
-    return load_script('camlabel')
+    return load_dashboard('camlabel')
 
 
 @pytest.fixture

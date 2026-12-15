@@ -5,6 +5,9 @@ All notable changes to this project. Format: Keep a Changelog
 
 ## [Unreleased]
 
+### Changed
+- `racecar status` reads `~/.config/racecar/networking.env` through the shared KEY=VALUE reader, which also accepts single quotes and spaces around the equals sign.
+
 ### Fixed
 - With `odometry.source: integrated`, the integrator behind `/odom/integrated` drops a sample whose speed or yaw rate is not a finite number, keeps the pose and the clock, counts the drop and logs a warning at most once every 5 s. Before, one `nan` token in a state frame held the pose at NaN until the controller restarted. The default `firmware` source is unchanged.
 
