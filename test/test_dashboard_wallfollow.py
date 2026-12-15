@@ -9,7 +9,7 @@ angle mapping is exercised on both.
 
 import math
 
-from conftest import load_script, post_json
+from conftest import load_dashboard, post_json
 import pytest
 from sensor_msgs.msg import LaserScan
 import yaml
@@ -19,7 +19,7 @@ LAKIBEAM_POINTS = 1440
 
 @pytest.fixture(scope='module')
 def wf():
-    return load_script('wallfollow')
+    return load_dashboard('wallfollow')
 
 
 @pytest.fixture

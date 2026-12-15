@@ -12,7 +12,7 @@ import json
 import math
 from pathlib import Path
 
-from conftest import load_script
+from conftest import load_dashboard
 import cv2
 import numpy as np
 import pytest
@@ -48,7 +48,7 @@ class Recorder:
 @pytest.fixture(scope='module', autouse=True)
 def _teleop():
     global tp
-    tp = load_script('teleop')
+    tp = load_dashboard('webteleop', 'teleop.py')
     return tp
 
 

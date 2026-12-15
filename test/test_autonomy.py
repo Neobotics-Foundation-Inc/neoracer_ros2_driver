@@ -6,11 +6,11 @@ they run where ROS is installed (on the car) and are skipped elsewhere.
 """
 
 import ast
-import importlib.util
 import json
 from pathlib import Path
 import re
 
+from conftest import load_launch
 from neoracer_ros2_driver import maps
 import pytest
 import test_topic_contract as contract
@@ -33,12 +33,7 @@ CAR_WALL_RANGE = 0.306
 @pytest.fixture(scope='module')
 def autonomy():
     pytest.importorskip('launch_ros')
-    spec = importlib.util.spec_from_file_location(
-        'autonomy_launch', ROOT / 'launch' / 'autonomy.launch.py'
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_launch('autonomy')
 
 
 def _dicts(spec):
