@@ -1,8 +1,9 @@
 """
 Unit tests for odometry.py and its use in controller.py: integration, bias, config.
 
-The integrator tests need no ROS. The controller tests import controller.py,
-which imports rclpy and the message packages, so they run on the car.
+The integrator tests need no ROS. The controller tests import controller.py
+through conftest.load_controller: it imports rclpy and the message packages,
+so they run on the car, or off it with the stand-in modules.
 """
 
 import math
@@ -10,6 +11,7 @@ from pathlib import Path
 import re
 from types import SimpleNamespace
 
+from conftest import load_controller
 from neoracer_ros2_driver import controller_lib
 from neoracer_ros2_driver.odometry import OdomIntegrator, OdomState, yaw_quaternion
 import pytest
@@ -38,6 +40,28 @@ class TestIntegration:
         integ = OdomIntegrator()
         assert integ.step(1.0, 0.5, 0.0) is False
         assert (integ.state.x, integ.state.t) == (0.0, 1.0)
+
+    @pytest.mark.parametrize('bad', [math.nan, math.inf, -math.inf])
+    @pytest.mark.parametrize('field', ['v', 'omega'])
+    def test_non_finite_sample_leaves_the_pose(self, bad, field):
+        integ = OdomIntegrator()
+        integ.step(0.0, 0.0, 0.0)
+        t = _drive(integ, 0.5, 0.5, 0.2)
+        before = (integ.state.x, integ.state.y, integ.state.theta, integ.state.t)
+        v, omega = (bad, 0.2) if field == 'v' else (0.5, bad)
+        assert integ.step(t + DT, v, omega) is False
+        assert (integ.state.x, integ.state.y, integ.state.theta, integ.state.t) == before
+        assert integ.rejected == 1
+        _drive(integ, 0.5, 0.5, 0.2, t0=t + DT)
+        s = integ.state
+        assert all(math.isfinite(x) for x in (s.x, s.y, s.theta))
+        assert s.x > before[0]
+
+    def test_non_finite_time_is_dropped(self):
+        integ = OdomIntegrator()
+        integ.step(0.0, 0.0, 0.0)
+        assert integ.step(math.nan, 0.5, 0.0) is False
+        assert integ.state.t == 0.0 and integ.rejected == 1
 
     def test_straight_line(self):
         integ = OdomIntegrator()
@@ -147,7 +171,7 @@ class TestQuaternion:
 @pytest.fixture(scope='module')
 def controller():
     """Import controller.py, or skip off the car where rclpy is missing."""
-    return pytest.importorskip('neoracer_ros2_driver.controller')
+    return load_controller()
 
 
 def _odom_controller(controller, source='integrated'):
@@ -177,6 +201,7 @@ def _odom_controller(controller, source='integrated'):
             self._yaw_gain = 1.0
             self._speed_scale = 1.0
             self._odom_gaps_logged = 0
+            self._odom_rejected_logged = 0
             self._odom_bias_logged = 0.0
             self.logged = []
             self.imu_frame = 'imu_link'
@@ -188,7 +213,11 @@ def _odom_controller(controller, source='integrated'):
             self.now_ns = 1_000_000_000
 
         def get_logger(self):
-            return SimpleNamespace(info=self.logged.append, warn=self.logged.append)
+            return SimpleNamespace(info=self.log, warn=self.log)
+
+        def log(self, msg, **kwargs):
+            # The dropped-sample warn passes throttle_duration_sec.
+            self.logged.append(msg)
 
         def get_clock(self):
             from rclpy.time import Time
@@ -250,6 +279,16 @@ class TestControllerOdometry:
         node._integrate_odometry(1_000_000_000, 0.5, [0.0, 0.0, 0.0])
         node._integrate_odometry(2_000_000_000, 0.5, [0.0, 0.0, 0.0])
         assert sum('gap' in m for m in node.logged) == 1
+
+    def test_a_dropped_sample_is_logged_once(self, controller):
+        node = _odom_controller(controller)
+        node._integrate_odometry(1_000_000_000, 0.5, [0.0, 0.0, 0.0])
+        node._integrate_odometry(1_005_000_000, math.nan, [0.0, 0.0, 0.0])
+        node._integrate_odometry(1_010_000_000, 0.5, [0.0, 0.0, 0.0])
+        assert node.logged == [
+            'Odometry sample with a non-finite speed or yaw rate dropped (1 so far)'
+        ]
+        assert node._odometry.state.t == pytest.approx(1.010)  # the clock moved past the drop
 
     def test_publishes_at_the_configured_rate_from_the_reader_thread(self, controller):
         node = _odom_controller(controller)
