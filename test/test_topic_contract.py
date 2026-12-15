@@ -662,7 +662,7 @@ TABLE = (
     Row(
         '/odom/integrated',
         'nav_msgs/msg/Odometry',
-        publishers=(End('controller_node', f'{CONTROLLER}:357', BE),),
+        publishers=(End('controller_node', f'{CONTROLLER}:358', BE),),
         subscribers=(
             End(
                 'calibrate_odom (F37)',
@@ -699,7 +699,7 @@ TABLE = (
         publishers=(
             End(
                 'TransformBroadcaster (controller_node, odom -> base_link)',
-                f'{CONTROLLER}:359',
+                f'{CONTROLLER}:360',
                 REL,
             ),
             End('slam_toolbox (map -> odom)', f'{AUTONOMY} mode:=mapping', REL),
