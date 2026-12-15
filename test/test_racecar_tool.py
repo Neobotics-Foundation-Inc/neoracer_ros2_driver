@@ -511,12 +511,18 @@ class TestService:
         car.run('service', 'start', 'linefollow', RC_ACTIVE='neoracer-terminal')
         assert car.calls() == ['sudo systemctl start neoracer-linefollow.service']
 
-    def test_terminal_is_an_app_unit_and_not_a_core_or_drive_unit(self):
-        apps = re.search(r'_RC_APP_UNITS=\(([^)]*)\)', TEXT).group(1).split()
-        assert apps == ['neoracer-terminal']
-        for name in ('_RC_CORE_UNITS', '_RC_DASH_UNITS', '_RC_DRIVE_UNITS'):
-            listed = re.search(rf'{name}=\(([^)]*)\)', TEXT).group(1).split()
-            assert 'neoracer-terminal' not in listed, name
+    def test_unit_lists_come_from_the_app_registry(self):
+        # One list, config/apps.yaml, serves the status view, the update's
+        # restarts and the one-at-a-time rule; test/test_apps.py checks what
+        # it holds. The core stack stays a hand list: it is more than the apps.
+        assert 'list --where dir --fields unit' in TEXT
+        assert 'list --where exclusive=true --fields unit' in TEXT
+        assert '--where dir= --fields unit' in TEXT
+        for name in ('_RC_DASH_UNITS', '_RC_DRIVE_UNITS', '_RC_APP_UNITS'):
+            assert not re.search(rf'^{name}=\(', TEXT, re.M), name
+        core = re.search(r'^_RC_CORE_UNITS=\(([^)]*)\)', TEXT, re.M).group(1).split()
+        assert core == [f'neoracer-{u}' for u in CORE]
+        assert 'drive_units' not in TEXT.replace('_RC_DRIVE_UNITS', '')
 
     def test_both_help_texts_name_the_terminal_app(self, car):
         service_help = ' '.join(car.run('service', 'help').stdout.split())
@@ -614,24 +620,20 @@ class TestService:
         assert result.returncode == 2
         assert 'unknown action' in result.stderr
 
-    def test_drive_units_match_the_apps_map_control_stops(self):
-        drive = TEXT.split('_RC_DRIVE_UNITS=(', 1)[1].split(')', 1)[0].split()
-        assert drive == [f'neoracer-{u}' for u in DRIVE]
-        map_control = (ROOT / 'scripts' / 'map_control.py').read_text()
-        apps = map_control.split('DRIVING_APPS = (', 1)[1].split('\n)', 1)[0]
-        assert re.findall(r"'(neoracer-[a-z]+)\.service'", apps) == drive
-
 
 class TestUpdate:
     """`racecar update [--labs]`: reset to origin/main, run setup, restart what was enabled."""
 
     def _update(self, tmp_path, *args, **env):
         # The stub setup logs the RACECAR_LABS_REFRESH value it received.
+        # The registry is this tree's: the restarts read it.
         package = tmp_path / 'package'
         (package / 'scripts').mkdir(parents=True)
         (package / 'scripts' / 'setup_all.sh').write_text(
             'echo "setup_all.sh labs=${RACECAR_LABS_REFRESH-unset}" >> "$RC_LOG"\n'
         )
+        for folder in (PKG, 'config'):
+            (package / folder).symlink_to(ROOT / folder)
         car = Car(tmp_path, package=package)
         return car, car.run('update', *args, **env)
 

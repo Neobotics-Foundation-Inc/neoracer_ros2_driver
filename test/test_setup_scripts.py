@@ -1001,9 +1001,10 @@ class TestSetupScript:
         assert not list(DASH.glob('*/neoracer-*.service.in'))
 
     @pytest.mark.parametrize('name', list(TABLE))
-    def test_each_script_carries_the_shared_port(self, name):
+    def test_each_script_reads_its_port_from_the_registry(self, name):
         script = (DASH / name / f'{STEMS[name]}.py').read_text()
-        assert re.search(rf'^PORT = {TABLE[name]}$', script, re.M)
+        assert re.search(rf"^PORT = apps\.port\('{name}'\)$", script, re.M)
+        assert apps.port(name) == TABLE[name]
 
     def test_installs_rendered_units_and_reruns_quietly(self, tmp_path):
         units = tmp_path / 'units'

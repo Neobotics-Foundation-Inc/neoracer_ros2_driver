@@ -31,7 +31,7 @@ import subprocess
 import time
 from typing import Any
 
-from neoracer_ros2_driver import autonomy as au, data_root, fileio
+from neoracer_ros2_driver import apps, autonomy as au, data_root, fileio
 from neoracer_ros2_driver.maps import map_root, parse_pose, ROOT_ENV, valid_name
 
 UNIT = 'neoracer-autonomy.service'
@@ -373,20 +373,13 @@ def _control(action: str) -> None:
         raise MapError(f'sudo systemctl {action} {UNIT} failed: {detail}.{sudo_hint(detail)}')
 
 
-# Lab apps that publish /drive, in port order (8081 to 8087). Autonomy and
-# these run one at a time, as the apps page keeps them: together they leave no
-# CPU for the localizer or slam_toolbox. Starting mapping or localization stops
-# them; the map viewer and the apps page ask first. Camera Label (8082) only
-# reads the camera, so it is not here. /etc/sudoers.d/neoracer allows stopping
-# them.
-DRIVING_APPS = (
-    ('neoracer-wallfollow.service', 'Wall Follow'),
-    ('neoracer-pursuit.service', 'Pure Pursuit'),
-    ('neoracer-eps.service', 'Policy Search'),
-    ('neoracer-smartfollow.service', 'Smart Follow'),
-    ('neoracer-linefollow.service', 'Line Follow'),
-    ('neoracer-webteleop.service', 'Web Teleop'),
-)
+# Lab apps that publish /drive, the `exclusive` ones in config/apps.yaml.
+# Autonomy and these run one at a time, as the apps page keeps them: together
+# they leave no CPU for the localizer or slam_toolbox. Starting mapping or
+# localization stops them; the map viewer and the apps page ask first. Camera
+# Label only reads the camera, so it is not among them. /etc/sudoers.d/neoracer
+# allows stopping them.
+DRIVING_APPS = tuple((f"{a['unit']}.service", a['name']) for a in apps.driving_apps())
 
 
 def running_driving_apps() -> list[str]:

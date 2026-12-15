@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
+from neoracer_ros2_driver import apps
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
@@ -40,47 +41,17 @@ import webui  # noqa: E402
 # Configuration
 # ---------------------------------------------------------------------------
 
-PORT = 8080
+PORT = apps.home_port()
 
-# Home page apps. Core apps start at boot, except Terminal, which starts when
-# opened. The lab dashboards start when opened and stop with Clear apps, through
+# Home page apps, from config/apps.yaml (neoracer_ros2_driver/apps.py). Core
+# apps start at boot, except Terminal, which starts when opened. The lab
+# dashboards start when opened and stop with Clear apps, through
 # `sudo -n systemctl` and the sudoers drop-in /etc/sudoers.d/neoracer.
 # `exclusive` apps publish /drive, so one runs at a time. `needs` names what an
 # app reads: the camera, or inference, which turns the camera on too.
-# fmt: off
-APPS: list[dict[str, Any]] = [
-    {'id': 'terminal', 'name': 'Terminal', 'icon': 'terminal', 'port': 8091,
-     'group': 'core', 'unit': 'neoracer-terminal', 'exclusive': False, 'startable': True,
-     'desc': 'Open a terminal'},
-    {'id': 'jupyter', 'name': 'JupyterLab', 'icon': 'notebook', 'port': 8888,
-     'group': 'core', 'unit': 'neoracer-jupyter', 'exclusive': False, 'startable': False,
-     'desc': 'Notebooks and code'},
-    {'id': 'mapview', 'name': 'Map Viewer', 'icon': 'map', 'port': 8088,
-     'group': 'core', 'unit': 'neoracer-mapview', 'exclusive': False, 'startable': False,
-     'desc': 'Build and load maps'},
-    {'id': 'wallfollow', 'name': 'Wall Follow', 'icon': 'wall', 'port': 8081,
-     'group': 'apps', 'unit': 'neoracer-wallfollow', 'exclusive': True, 'startable': True,
-     'desc': 'Follow walls with the lidar'},
-    {'id': 'camlabel', 'name': 'Camera Label', 'icon': 'tag', 'port': 8082,
-     'group': 'apps', 'unit': 'neoracer-camlabel', 'exclusive': False, 'startable': True,
-     'desc': 'Capture camera frames and label them for training', 'needs': 'camera'},
-    {'id': 'pursuit', 'name': 'Pure Pursuit', 'icon': 'target', 'port': 8083,
-     'group': 'apps', 'unit': 'neoracer-pursuit', 'exclusive': True, 'startable': True,
-     'desc': 'Follow a detected target with the camera', 'needs': 'inference'},
-    {'id': 'eps', 'name': 'Policy Search', 'icon': 'refresh', 'port': 8084,
-     'group': 'apps', 'unit': 'neoracer-eps', 'exclusive': True, 'startable': True,
-     'desc': 'Tune a gap follower from the result of each run'},
-    {'id': 'smartfollow', 'name': 'Smart Follow', 'icon': 'merge', 'port': 8085,
-     'group': 'apps', 'unit': 'neoracer-smartfollow', 'exclusive': True, 'startable': True,
-     'desc': 'Follow a detected car, or the walls when none is in view', 'needs': 'inference'},
-    {'id': 'linefollow', 'name': 'Line Follow', 'icon': 'line', 'port': 8086,
-     'group': 'apps', 'unit': 'neoracer-linefollow', 'exclusive': True, 'startable': True,
-     'desc': 'Follow a colored line with the camera', 'needs': 'camera'},
-    {'id': 'webteleop', 'name': 'Web Teleop', 'icon': 'gamepad', 'port': 8087,
-     'group': 'apps', 'unit': 'neoracer-webteleop', 'exclusive': True, 'startable': True,
-     'desc': 'Drive from the browser with camera and lidar'},
-]
+APPS: list[dict[str, Any]] = apps.all_apps()
 
+# fmt: off
 # Features: parts of the car that cost CPU and can be turned off. The camera
 # and detections are teleop subsystems (scripts/features.py); changing one
 # restarts teleop. Autonomy is its own unit, started from the map viewer.
@@ -103,7 +74,7 @@ TELEOP_SETTLE_SEC = 10.0
 READY_TIMEOUT_SEC = 1.0
 SYSTEMCTL_TIMEOUT_SEC = 30.0
 RATE_WINDOW_SEC = 3.0
-MAPVIEW_PORT = 8088
+MAPVIEW_PORT = apps.port('mapview')
 # /autonomy/status arrives at 1 Hz; older than this, the node has stopped.
 AUTONOMY_STALE_SEC = 5.0
 # The Data, Junction and Throttling chips.

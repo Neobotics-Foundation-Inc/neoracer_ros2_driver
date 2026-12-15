@@ -21,23 +21,28 @@ fi
 _RC_CORE_UNITS=(neoracer-teleop neoracer-watchdog neoracer-dashboard
                 neoracer-jupyter neoracer-mapview neoracer-battery-guard)
 
-# Lab dashboards, installed disabled and started per session. Each holds the
-# camera or the GPU for its whole run, so they are opt-in rather than part of
-# the stack that comes up on boot.
-_RC_DASH_UNITS=(neoracer-camlabel neoracer-wallfollow neoracer-pursuit
-                neoracer-eps neoracer-smartfollow neoracer-linefollow
-                neoracer-webteleop)
-# The lab dashboards that publish /drive, as DRIVING_APPS in
+# The on-demand units come from config/apps.yaml. _rc_load_app_units fills
+# these three arrays once per racecar command, before anything reads them.
+# _RC_DASH_UNITS: the lab dashboards, installed disabled and started per
+# session. Each holds the camera or the GPU for its whole run, so they are
+# opt-in rather than part of the stack that comes up on boot.
+# _RC_DRIVE_UNITS: the dashboards that publish /drive, as DRIVING_APPS in
 # scripts/map_control.py. Two of them running would both send commands to the
 # mux, so starting or restarting one stops the others first. camlabel runs
 # alongside them.
-_RC_DRIVE_UNITS=(neoracer-wallfollow neoracer-pursuit neoracer-eps
-                 neoracer-smartfollow neoracer-linefollow neoracer-webteleop)
-
-# Apps that drive nothing and run alongside every other unit. The terminal
-# app (port 8091) is installed but not enabled: the Terminal tile on the 8080
-# page starts it, and stopping it ends every terminal in it.
-_RC_APP_UNITS=(neoracer-terminal)
+# _RC_APP_UNITS: apps that drive nothing and run alongside every other unit.
+# The terminal app (port 8091) is installed but not enabled: the Terminal tile
+# on the 8080 page starts it, and stopping it ends every terminal in it.
+_rc_load_app_units() {
+    [[ "${_rc_app_units_loaded:-0}" == 1 ]] && return 0
+    # apps.py has no package imports, so it runs before the workspace is built.
+    local apps_py="$HOME/ros2_ws/src/neoracer_ros2_driver/neoracer_ros2_driver/apps.py"
+    mapfile -t _RC_DASH_UNITS < <(python3 "$apps_py" list --where dir --fields unit)
+    mapfile -t _RC_DRIVE_UNITS < <(python3 "$apps_py" list --where exclusive=true --fields unit)
+    mapfile -t _RC_APP_UNITS < <(python3 "$apps_py" list --where startable=true \
+                                 --where dir= --fields unit)
+    _rc_app_units_loaded=1
+}
 
 # Running as the apps page and scripts/map_control.py count it: a unit that is
 # activating, such as one waiting to restart after a crash, comes back on its
@@ -57,6 +62,7 @@ _rc_unit_running() {
 # enabled one. Another enabled one stays stopped, and a line on stderr says so.
 _rc_enabled_units() {
     local u drive=""
+    _rc_load_app_units
     for u in "${_RC_DRIVE_UNITS[@]}"; do
         if _rc_unit_running "$u"; then
             drive="$u"
@@ -83,6 +89,7 @@ _rc_enabled_units() {
 # PartOf teleop, so teleop's restart restarts it.
 _rc_running_disabled_units() {
     local u
+    _rc_load_app_units
     for u in "${_RC_CORE_UNITS[@]}" "${_RC_DASH_UNITS[@]}" "${_RC_APP_UNITS[@]}"; do
         systemctl is-enabled --quiet "$u" 2>/dev/null && continue
         _rc_unit_running "$u" && echo "$u"
@@ -127,6 +134,9 @@ racecar() {
     local pkg_dir="$ws/src/$pkg"
     local cmd="${1:-help}"
     shift || true
+    # The registry's unit lists, read once per command by _rc_load_app_units.
+    local -a _RC_DASH_UNITS=() _RC_DRIVE_UNITS=() _RC_APP_UNITS=()
+    local _rc_app_units_loaded=0
 
     case "$cmd" in
         build)
@@ -497,6 +507,7 @@ __RC_COMPILE__
         service)
             local action="${1:-status}"
             shift || true
+            _rc_load_app_units
             local -a units=("${_RC_CORE_UNITS[@]}")
             case "$action" in
                 install)
@@ -645,8 +656,8 @@ __RC_SVC_HELP__
                     bash "$pkg_dir/scripts/setup_all.sh" "$@"
                     ;;
                 dashboards)
-                    # Installs the seven lab dashboards' units, stopped and
-                    # disabled; setup_services.sh also runs it.
+                    # Installs a unit per lab dashboard in config/apps.yaml,
+                    # stopped and disabled; setup_services.sh also runs it.
                     bash "$pkg_dir/scripts/setup_dashboards.sh" "$@"
                     ;;
                 ml|gpu)
