@@ -5,6 +5,9 @@ All notable changes to this project. Format: Keep a Changelog
 
 ## [Unreleased]
 
+### Changed
+- `racecar status` reads `~/.config/racecar/networking.env` the way systemd reads an `EnvironmentFile`: a comment line is skipped and one pair of quotes around a value is removed.
+
 ## [0.9.1] - 2026-12-08
 
 This release adds a warning-only battery guard, with its words on the terminals, the 8x8 display and every page the car serves, a speed cap, the ESP32 link report, a terminal app on port 8091, `racecar health`, and a clock and network pill on the 8080 page. It drops the old `/battery` topic.
