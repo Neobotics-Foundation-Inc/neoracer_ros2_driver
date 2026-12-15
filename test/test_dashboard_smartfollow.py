@@ -11,7 +11,7 @@ import copy
 import math
 import time
 
-from conftest import load_script, post_json
+from conftest import load_dashboard, post_json
 import pytest
 from sensor_msgs.msg import LaserScan
 from vision_msgs.msg import (
@@ -32,7 +32,7 @@ sf = None
 @pytest.fixture(scope='module', autouse=True)
 def _smartfollow():
     global sf
-    sf = load_script('smartfollow')
+    sf = load_dashboard('smartfollow')
     return sf
 
 

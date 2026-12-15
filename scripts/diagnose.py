@@ -570,12 +570,11 @@ def networking_setting(key: str, default: str) -> str:
     value = os.environ.get(key, '')
     if value:
         return value
+    from neoracer_ros2_driver import fileio
+
+    # Written by the networking setup under the real user's home, often through sudo.
     cfg = Path.home() / '.config' / 'racecar' / 'networking.env'
-    try:
-        m = re.search(rf'^{key}="?([^"\n]*)"?', cfg.read_text(), re.MULTILINE)
-    except OSError:
-        m = None
-    return m.group(1) if m and m.group(1) else default
+    return fileio.read_keyvals(cfg).get(key) or default
 
 
 def check_network() -> list[Check]:

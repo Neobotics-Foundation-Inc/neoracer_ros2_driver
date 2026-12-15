@@ -8,7 +8,7 @@ detection callback and the timer are driven by hand.
 
 import math
 
-from conftest import load_script, post_json
+from conftest import load_dashboard, post_json
 import pytest
 from vision_msgs.msg import (
     BoundingBox2D,
@@ -34,7 +34,7 @@ class Recorder:
 
 @pytest.fixture(scope='module')
 def pp():
-    return load_script('pursuit')
+    return load_dashboard('pursuit')
 
 
 @pytest.fixture

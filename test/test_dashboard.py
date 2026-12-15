@@ -10,7 +10,7 @@ import threading
 import time
 from types import SimpleNamespace
 
-from conftest import load_script
+from conftest import completed, load_script
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parent.parent / 'scripts'
@@ -448,13 +448,13 @@ class FakeRun:
         self.calls.append(argv)
         if argv[:2] == ['systemctl', 'is-active']:
             out = '\n'.join(self.states.get(_short(u), 'inactive') for u in argv[2:])
-            return SimpleNamespace(stdout=out, returncode=0, stderr='')
+            return completed(stdout=out, returncode=0, stderr='')
         assert argv[:3] == ['sudo', '-n', 'systemctl'], argv
         verb, unit = argv[3], argv[4]
         if self.fail == verb:
-            return SimpleNamespace(stdout='', returncode=1, stderr=self.stderr)
+            return completed(stdout='', returncode=1, stderr=self.stderr)
         self.states[_short(unit)] = 'inactive' if verb == 'stop' else 'active'
-        return SimpleNamespace(stdout='', returncode=0, stderr='')
+        return completed(stdout='', returncode=0, stderr='')
 
     def sent(self):
         """Return (verb, unit) for every unit command, in order."""
@@ -827,7 +827,7 @@ class _ToolRun(FakeRun):
             if action == 'resume':
                 self.states[_short(AUTONOMY)] = 'active'
             code = self.codes.get(action, 0)
-            return SimpleNamespace(stdout=f'{action} done\n', stderr='', returncode=code)
+            return completed(stdout=f'{action} done\n', stderr='', returncode=code)
         return super().__call__(argv, **kw)
 
 
@@ -1305,7 +1305,7 @@ def _fake_network(devices=NMCLI_DEVICES):
             out = 'infrastructure\nDuck\n'
         else:
             out = devices
-        return SimpleNamespace(returncode=0, stdout=out)
+        return completed(returncode=0, stdout=out)
 
     return run
 

@@ -10,7 +10,7 @@ as JPEG the way the NeoRacer's camera node sends them.
 import math
 from pathlib import Path
 
-from conftest import load_script
+from conftest import load_dashboard
 import cv2
 import numpy as np
 import pytest
@@ -42,7 +42,7 @@ class Recorder:
 @pytest.fixture(scope='module', autouse=True)
 def _linefollow():
     global lf
-    lf = load_script('linefollow')
+    lf = load_dashboard('linefollow')
     return lf
 
 

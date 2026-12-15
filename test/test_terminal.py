@@ -10,9 +10,8 @@ import shutil
 import socket
 import tempfile
 import threading
-from types import SimpleNamespace
 
-from conftest import load_script
+from conftest import completed, load_script
 import pytest
 
 term = load_script('terminal')
@@ -227,7 +226,7 @@ class TestRules:
     def test_writable_flag_follows_the_installed_ttyd(self):
         # The car's ttyd 1.6 (jammy) has -R and no -W; ttyd 1.7 has -W.
         def help_text(text):
-            return lambda *a, **k: SimpleNamespace(stdout='', stderr=text, returncode=0)
+            return lambda *a, **k: completed(stdout='', stderr=text, returncode=0)
 
         old = '  -R, --readonly          Do not allow clients to write to the TTY\n'
         new = '  -W, --writable          Allow clients to write to the TTY (readonly by default)\n'
@@ -595,7 +594,7 @@ class TestLayout:
 
         def run(argv, **kwargs):
             calls.append(argv)
-            return SimpleNamespace(returncode=0)
+            return completed(returncode=0)
 
         assert term.close_pane('b', run)
         assert calls == [['tmux', '-L', 'neoracer-terminal', 'kill-session', '-t', 'rcn-b']]
@@ -724,7 +723,7 @@ class TestPresets:
 
         def run(argv, **kwargs):
             calls.append(argv)
-            return SimpleNamespace(returncode=0, stdout='line 1\nline 2\n\n\n')
+            return completed(returncode=0, stdout='line 1\nline 2\n\n\n')
 
         assert term.scrollback('a', run) == 'line 1\nline 2\n'
         assert calls[0][-2:] == ['-t', 'rcn-a'] and '-S' in calls[0]

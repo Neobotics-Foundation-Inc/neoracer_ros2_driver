@@ -9,9 +9,8 @@ checks, and the link rows read the controller's ESP32 report.
 
 import json
 import math
-from types import SimpleNamespace
 
-from conftest import load_script
+from conftest import completed, load_script
 import pytest
 
 health = load_script('health')
@@ -207,7 +206,7 @@ class TestNvme:
         monkeypatch.setattr(data_root, 'current', lambda: (tmp_path, ''))
         disk = {'total': 115, 'used': 25, 'free': 84, 'percent_used': 22}
         monkeypatch.setattr(health.sysinfo, 'read_disk', lambda path: disk)
-        run = lambda argv, **kw: SimpleNamespace(returncode=0, stdout='')  # noqa: E731
+        run = lambda argv, **kw: completed(returncode=0, stdout='')  # noqa: E731
         checks, _ = health.run_nvme(run=run, test=lambda f: (400.0, 400.0))
         return checks
 
@@ -231,7 +230,7 @@ class TestNvme:
         monkeypatch.setattr(health.sysinfo, 'NVME_SYS', tmp_path)
         monkeypatch.setattr(health.sysinfo, 'read_nvme_temp', lambda: None)
         monkeypatch.setattr(data_root, 'current', lambda: (tmp_path / 'gone', ''))
-        run = lambda argv, **kw: SimpleNamespace(returncode=1, stdout='')  # noqa: E731
+        run = lambda argv, **kw: completed(returncode=1, stdout='')  # noqa: E731
         rows = {c.name: c for c in health.run_nvme(run=run, test=lambda f: (1.0, 1.0))[0]}
         assert rows['speed'].status == 'SKIP' and rows['free space'].status == 'FAIL'
         assert rows['kernel log'].status == 'SKIP'
