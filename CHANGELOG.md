@@ -6,7 +6,7 @@ All notable changes to this project. Format: Keep a Changelog
 ## [Unreleased]
 
 ### Fixed
-- With `odometry.source: integrated`, the integrator behind `/odom/integrated` drops a state frame whose speed, yaw rate or sample time is not a finite number, keeps the pose and the clock, counts the drop and logs a warning at most once every 5 s. Before, one `nan` token in a state frame held the pose at NaN until the controller restarted. The default `firmware` source is unchanged.
+- With `odometry.source: integrated`, the integrator behind `/odom/integrated` drops a sample whose speed or yaw rate is not a finite number, keeps the pose and the clock, counts the drop and logs a warning at most once every 5 s. Before, one `nan` token in a state frame held the pose at NaN until the controller restarted. The default `firmware` source is unchanged.
 
 ## [0.9.1] - 2026-12-08
 
