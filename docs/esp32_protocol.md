@@ -146,7 +146,9 @@ the car profile, `params/odom.yaml`. `odometry.source` picks the pose:
   `odometry.yaw_rate_scale`), with a gyro bias estimate while the wheels are
   stopped and an optional turn correction (`odometry.turn_gain`, with the
   spec's 287.64 mm wheelbase). `vx` already carries the firmware's
-  `odom scale set` factor.
+  `odom scale set` factor. A sample whose speed, yaw rate or time is not a
+  finite number is dropped and counted, the pose and the clock are kept, and
+  the controller logs a warning with the count, at most one every 5 s.
 
 Both sources stamp the message with the `/imu/fused` stamp of the frame. The
 controller also publishes this topic's `odom -> base_link` transform with the

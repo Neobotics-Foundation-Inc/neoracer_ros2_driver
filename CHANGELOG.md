@@ -5,6 +5,9 @@ All notable changes to this project. Format: Keep a Changelog
 
 ## [Unreleased]
 
+### Fixed
+- With `odometry.source: integrated`, the integrator behind `/odom/integrated` drops a state frame whose speed, yaw rate or sample time is not a finite number, keeps the pose and the clock, counts the drop and logs a warning at most once every 5 s. Before, one `nan` token in a state frame held the pose at NaN until the controller restarted. The default `firmware` source is unchanged.
+
 ## [0.9.1] - 2026-12-08
 
 This release adds a warning-only battery guard, with its words on the terminals, the 8x8 display and every page the car serves, a speed cap, the ESP32 link report, a terminal app on port 8091, `racecar health`, and a clock and network pill on the 8080 page. It drops the old `/battery` topic.
