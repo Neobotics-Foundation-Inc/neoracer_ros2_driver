@@ -24,11 +24,11 @@ one student library serves both cars; see [Topic contract](#topic-contract).
 | `autonomy` (neoracer_ros2_driver/autonomy.py) | pure localized test, scan fit and map files (unit-tested) | numpy, scipy |
 | autonomy launch (launch/autonomy.launch.py) | SLAM on top of teleop: slam_toolbox while mapping; map_server and AMCL under the Nav2 lifecycle manager, or the slam_toolbox localizer, in localization; `autonomy_node` in every mode. Configs `slam_mapping.yaml`, `slam_localization.yaml`, `amcl.yaml` and `autonomy.yaml`, each followed by its car profile override. With `foxglove:=true` it also starts `foxglove_bridge` with `foxglove.yaml` (port 8765, view only); `foxglove_layout.json` is a Lichtblick layout, imported by hand. Run by `racecar launch autonomy` or `neoracer-autonomy.service` (scripts/launch_autonomy.sh, autonomy_args.py, autonomy_stop.py) | slam_toolbox, nav2_amcl, nav2_map_server, nav2_lifecycle_manager, foxglove_bridge |
 | validation (scripts/validation/) | test tools on top of the autonomy launch, run from the source tree: `slam_session.py` runs a mapping or localization session (teleop, the launch, foxglove_bridge, an MCAP bag, a load record of the Jetson) and replays its bag through slam_toolbox or AMCL offline; `slam_eval.py`, `scan_fit.py`, `live_fit.py` and `compare_maps.py` measure loads, poses, scan fits and maps. Records go under the data root's `slam_eval/` | the autonomy launch, sysinfo, numpy, SciPy, Pillow |
-| `racecar map` (scripts/neoracer_map.py, scripts/map_control.py) | the operator front end for mapping and localization: checks the request, writes the mode file `~/.config/racecar/autonomy.conf`, stops and starts `neoracer-autonomy.service` through `sudo -n systemctl`, and waits for `/autonomy/status`. A mapping start reads the speed switch on `/rc/channels` and goes ahead only with it UP; `racecar service start|restart autonomy` runs the same check for a mapping run through the hidden `start-check` action. A start or load stops the lab apps that publish `/drive` | autonomy, maps, rclpy |
-| map viewer (scripts/mapview.py, scripts/mapview.html, neoracer-mapview.service) | the web front end of `racecar map` on port 8088: the live map, the car's pose and trail, the scan, and the autonomy status. Its buttons run `racecar map` as a child process, one at a time. Set pose publishes `/initialpose` and Find me calls `/autonomy/global_localization`; it publishes no `/drive`. It subscribes to `/autonomy/status`, `/autonomy/pose`, `/map` and `/scan` only while a browser polls, and reads the map list and thumbnails from the map folder. Its warnings use the Jetson readers in scripts/sysinfo.py. Setup installs the unit and enables it at boot | map_control, autonomy, maps, sysinfo, webui, rclpy, Pillow |
+| `racecar map` (scripts/neoracer_map.py, scripts/map_control.py) | the operator front end for mapping and localization: checks the request, writes the mode file `~/.config/racecar/autonomy.conf`, stops and starts `neoracer-autonomy.service` through `sudo -n systemctl`, and waits for `/autonomy/status`. A mapping start reads the speed switch on `/rc/channels` and goes ahead only with it UP; `racecar service start|restart autonomy` runs the same check for a mapping run through the hidden `start-check` action. A start or load stops the lab apps that publish `/drive` | apps, autonomy, maps, rclpy |
+| map viewer (scripts/mapview.py, scripts/mapview.html, neoracer-mapview.service) | the web front end of `racecar map` on port 8088: the live map, the car's pose and trail, the scan, and the autonomy status. Its buttons run `racecar map` as a child process, one at a time. Set pose publishes `/initialpose` and Find me calls `/autonomy/global_localization`; it publishes no `/drive`. It subscribes to `/autonomy/status`, `/autonomy/pose`, `/map` and `/scan` only while a browser polls, and reads the map list and thumbnails from the map folder. Its warnings use the Jetson readers in scripts/sysinfo.py. Setup installs the unit and enables it at boot | apps, map_control, autonomy, maps, sysinfo, webui, rclpy, Pillow |
 | battery guard (scripts/battery_guard.py, scripts/battery_alert.py, neoracer_ros2_driver/battery.py, neoracer-battery-guard.service) | the low-battery warning, from boot and apart from teleop: the 30 s median of `/battery/state` against two per-cell levels sets a level (`ok`, `warn`, `floor`) on `/battery/estimate` (latched, 1 Hz), which the 8080 page reads for its badge and its banner, writes a yellow line (first level) or a red line (stronger level) on the user's terminals and in the tmux status bar, sends the level's word to the 8x8 display on `/dotmatrix/alert` (`battery_display.py`), and appends each reading to a CSV under the data root's `health/battery/`. It warns only; the board stops the motor below 10.8 V ([Battery guard](#battery-guard)) | battery, battery_alert, battery_display, car_profile, data_root, rclpy |
 | `racecar health` (scripts/health.py, scripts/health_watch.py) | hardware checks over time with a saved report under the data root's `health/<time>/`: the Jetson's input rail from the INA3221 for 30 s with the SoC's over-current counters before and after, the ARM clock and the battery against the guard's two levels; the controller's ESP32 link report for 30 s; the drive's model, a 256 MB write and read-back in the data root with O_DIRECT, free space, the hwmon temperature when the kernel exposes it, and this boot's kernel log for NVMe, PCIe and USB errors. `shake` and `poke` run timed steps (the car shaken on each axis, each connector in `config/health.yaml` pressed) while the input rail, the over-current counters, the kernel log, a data-root write, the ESP32 link and the scan rate are watched, and charge each event to its step. It reuses `diagnose.Check`, its status words and `nvme_check` ([Hardware health](#hardware-health)) | diagnose, sysinfo, battery, car_profile, data_root, controller_link, rclpy |
-| terminal app (scripts/terminal.py, scripts/terminal.html, scripts/terminal_login.html, neoracer-terminal.service) | shells on the car in the browser on port 8091, behind the racecar user's password through PAM (service `neoracer-terminal`). One `ttyd` child on a Unix socket draws every terminal; each terminal is a tmux session `rcn-<id>` on the socket `neoracer-terminal`, so it outlives a reload. The layout and the car's presets live in the profile's `terminal/`, exports under the data root's `terminal/`. Installed, not enabled: the 8080 Terminal tile starts the unit through `sudo -n systemctl` ([Terminal app](#terminal-app)) | webui, car_profile, data_root, ttyd, tmux, python3-pampy |
+| terminal app (scripts/terminal.py, scripts/terminal.html, scripts/terminal_login.html, neoracer-terminal.service) | shells on the car in the browser on port 8091, behind the racecar user's password through PAM (service `neoracer-terminal`). One `ttyd` child on a Unix socket draws every terminal; each terminal is a tmux session `rcn-<id>` on the socket `neoracer-terminal`, so it outlives a reload. The layout and the car's presets live in the profile's `terminal/`, exports under the data root's `terminal/`. Installed, not enabled: the 8080 Terminal tile starts the unit through `sudo -n systemctl` ([Terminal app](#terminal-app)) | apps, webui, car_profile, data_root, ttyd, tmux, python3-pampy |
 | `camera` (neoracer_ros2_driver/camera.py) | USB webcam to `/camera/color` (JPEG-in-Image) | opencv, numpy |
 | `inference_node` (neoracer_ros2_driver/inference_node.py) | YOLO on `/camera/color` frames to `/edgetpu/inference` (Detection2DArray), paused while `/autonomy/status` reports mapping | inference_lib, ultralytics, torch, vision_msgs |
 | `inference_lib` (neoracer_ros2_driver/inference_lib.py) | pure frame decode + box geometry (unit-tested) | opencv, numpy |
@@ -121,6 +121,32 @@ committed one covers the fleet's stock configuration (SM 8.7, TensorRT
 10.3.0.30, JetPack L4T R36.4.3). A car outside it falls back to the `.pt`
 rather than failing, and logs that it did.
 
+## App registry
+
+`config/apps.yaml` lists every app the car serves in a browser: id, name,
+icon, port, group, unit, whether it publishes `/drive` (`exclusive`), whether
+8080 may start it, what it needs (the camera, or inference), and for lab
+dashboards the folder and script. `neoracer_ros2_driver/apps.py` reads it,
+and runs as a plain script for the shell side.
+
+```
+config/apps.yaml ──▶ apps.py ─┬─▶ dashboard.py   tiles, open_app, Clear apps, CORS ports
+                              ├─▶ map_control.py DRIVING_APPS (stopped by mapping)
+                              ├─▶ each app       its PORT
+                              ├─▶ checkouts.py   the old checkouts' names
+                              └─▶ apps.py list ─┬─▶ setup_dashboards.sh  units from
+                                                │   scripts/dashboards/neoracer-app.service.in
+                                                └─▶ racecar service      one-at-a-time rule,
+                                                    racecar update       the restarts
+```
+
+A new app is one entry, its unit, and for 8080 start and stop its lines in
+`scripts/sudoers.d-neoracer`; `test/test_apps.py` checks that the drop-in
+grants start, stop and restart of every startable app. The boot stack is not
+an app list: `setup_services.sh`, `diagnose.py` and the core units in
+`racecar-tool.sh` keep their own, and `test_apps.py` checks that the
+registry's core group agrees with them.
+
 ## Lab dashboards
 
 Seven lab tools ship in the driver, one folder each in `scripts/dashboards/`,
@@ -141,9 +167,9 @@ setup_services.sh
               |-- dashboards/checkouts.py: old checkouts' tuning -> car profile,
               |                            the checkouts -> dashboards/.migrated/
               |
-              `-- scripts/dashboards/<id>/neoracer-<id>.service.in
-                      -> rendered with its folder -> /etc/systemd/system/
-                      -> installed disabled
+              `-- scripts/dashboards/neoracer-app.service.in
+                      -> rendered once per dashboard in config/apps.yaml
+                      -> /etc/systemd/system/ -> installed disabled
 ```
 
 Each dashboard is a single process that subscribes to driver topics and serves
