@@ -6,7 +6,7 @@ All notable changes to this project. Format: Keep a Changelog
 ## [Unreleased]
 
 ### Changed
-- `racecar status` reads `~/.config/racecar/networking.env` the way systemd reads an `EnvironmentFile`: a comment line is skipped and one pair of quotes around a value is removed.
+- `racecar status` reads `~/.config/racecar/networking.env` through the shared KEY=VALUE reader, which also accepts single quotes and spaces around the equals sign.
 
 ## [0.9.1] - 2026-12-08
 
