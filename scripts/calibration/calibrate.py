@@ -71,7 +71,7 @@ STEERING_SETUP = (
     'Use a clear area of about 3 by 3 meters surrounded by walls or furniture.\n' + DEADMAN
 )
 DYNAMICS_SETUP = (
-    'Use a clear straight path of about 4 meters with walls or furniture nearby.\n'
+    'Use a clear straight path of about 5 meters with walls or furniture nearby.\n'
     'Three runs drive the car backward along the path. Keep 5 meters clear behind the car.\n'
     'Use a clear area of about 3 by 3 meters for driving circles.\n' + DEADMAN
 )

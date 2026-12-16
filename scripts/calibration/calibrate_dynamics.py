@@ -158,7 +158,7 @@ STRAIGHT_MPS = {
     'rev10': -1.0,
 }
 CIRCLE_MPS = 0.62
-# A commanded speed this close (m/s) to a straight run's names that run.
+# A commanded speed this close (m/s) to a straight or reverse run's names that run.
 TAG_TOLERANCE_MPS = 0.05
 # (m/s, steering, seconds); steering +1 is full left.
 RUNS: dict[str, list[tuple[float, float, float]]] = {

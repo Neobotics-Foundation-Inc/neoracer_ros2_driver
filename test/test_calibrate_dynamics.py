@@ -439,7 +439,10 @@ class TestSession:
             bag = tmp_path / 'run'
 
         def analyze(bag):
-            raise ValueError('0.50 m/s is not one of the straight or reverse runs (0.62 m/s)')
+            raise ValueError(
+                '0.50 m/s is not one of the straight or reverse runs '
+                '(0.62, 0.75, 0.875, 1, -0.62, -0.75, -1 m/s)'
+            )
 
         monkeypatch.setattr(md, 'Driver', Driver)
         monkeypatch.setattr(md, 'file_limits', lambda: {})
