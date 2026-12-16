@@ -120,6 +120,20 @@ def test_icons_parse_and_have_ids(webui):
     assert {'power', 'wifi'} <= ids
 
 
+SHARED = (
+    'neoracer.css',
+    'charts.js',
+    'theme.js',
+    'lost.js',
+    'battery.js',
+    'lidar.js',
+    'ui.js',
+    'api.js',
+    'tune.js',
+    'logs.js',
+)
+
+
 def test_pages_link_shared_files_with_the_asset_version(webui):
     # A browser keeps /ui/ files for CACHE_CONTROL; the version query, filled
     # in when the page is sent, makes it fetch a changed neoracer.css or
@@ -136,9 +150,29 @@ def test_pages_link_shared_files_with_the_asset_version(webui):
     assert len(pages) == 13
     for page in (SCRIPTS / n for n in pages):
         text = page.read_text()
-        for name in ('neoracer.css', 'charts.js', 'theme.js', 'lost.js', 'battery.js'):
+        for name in SHARED:
             for link in re.findall(rf'"/ui/{re.escape(name)}[^"]*"', text):
                 assert link == f'"/ui/{name}?v={{{{asset}}}}"', (page.name, link)
+
+
+@pytest.mark.parametrize(
+    'name, global_name',
+    [('ui.js', 'NrUi'), ('api.js', 'NrApi'), ('tune.js', 'NrTune'), ('logs.js', 'NrLogs')],
+)
+def test_kit_scripts_carry_the_tree_names(webui, name, global_name):
+    # Upstream's RcnUi, RcnApi, RcnTune and RcnLogs, under the names the
+    # tree's charts.js and lidar.js set (NrCharts, NrLidar).
+    body, kind = webui.static_file(f'/ui/{name}')
+    text = body.decode()
+    assert kind.startswith('text/javascript')
+    assert f'window.{global_name} = ' in text and 'Rcn' not in text and 'rcn-' not in text
+    # The kit's markup and tokens are the NeoRacer's.
+    assert 'Barlow' not in text and '--rcn-' not in text
+
+
+def test_charts_count_seconds_from_a_saved_log_start(webui):
+    body, _ = webui.static_file('/ui/charts.js')
+    assert b'elapsedTicks' in body and b'recentTicks, elapsedTicks, COLOR' in body
 
 
 def test_app_pages_show_the_low_battery_banner(webui):
@@ -512,3 +546,4 @@ class TestIdleGate:
         gate.touch()
         t[0] += 16.0
         assert not gate.check()
+
