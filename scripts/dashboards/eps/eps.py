@@ -28,12 +28,10 @@ gate. Steering is negated on publish: wire positive turns this car left
 (REP-103).
 """
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 from pathlib import Path
 import random
-import signal
 import sys
 import threading
 import time
@@ -42,7 +40,6 @@ from ackermann_msgs.msg import AckermannDriveStamped
 from nav_msgs.msg import Odometry
 from neoracer_ros2_driver import apps, car_profile, data_root, limits
 import rclpy
-from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
@@ -565,23 +562,15 @@ def write_init_to_yaml(nominal, start_speed, plant):
     car_profile.write_text(YAML_PATH, text)
 
 
-class Handler(BaseHTTPRequestHandler):
-    protocol_version = 'HTTP/1.1'
+class Handler(webui.AppHandler):
 
     def do_GET(self):
-        asset = webui.static_file(self.path)
-        if asset is not None:
-            self.send_response(200)
-            self.send_header('Content-Type', asset[1])
-            self.send_header('Content-Length', str(len(asset[0])))
-            self.send_header('Cache-Control', webui.CACHE_CONTROL)
-            self.end_headers()
-            self.wfile.write(asset[0])
+        if self.serve_asset():
             return
         # The page also answers with a query string. theme.js reads ?theme=,
         # which a link from another port can carry: each port keeps its own storage.
         if self.path.split('?', 1)[0] == '/':
-            self._send((BASE / 'eps.html').read_bytes(), 'text/html; charset=utf-8')
+            self.page(BASE / 'eps.html')
         elif self.path == '/state':
             ln = session.learner
             recent = [h for h in session.history if h['outcome'] != 'discard'][-20:]
@@ -616,16 +605,15 @@ class Handler(BaseHTTPRequestHandler):
                     'init_locked': init_locked(),
                 }
             )
-            self._send(body.encode(), 'application/json')
+            self.send(200, body.encode(), 'application/json')
         elif self.path == '/ledger':
             data = LEDGER.read_bytes() if LEDGER.exists() else b''
-            self._send(data, 'application/jsonl')
+            self.send(200, data, 'application/jsonl')
         else:
             self.send_error(404)
 
     def do_POST(self):
-        length = int(self.headers.get('Content-Length') or 0)
-        data = limits.drop_non_finite(json.loads(self.rfile.read(length))) if length else {}
+        data = limits.drop_non_finite(self.read_json())
         with _lock:
             cfg = dict(_cfg)
         ok = False
@@ -698,7 +686,7 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 applied = {k: _cfg[k] for k in HYPER_KEYS}
             body = json.dumps({'ok': True, 'hyper': applied}).encode()
-            self._send(body, 'application/json')
+            self.send(200, body, 'application/json')
             return
         elif self.path == '/save':
             save_cfg()
@@ -710,24 +698,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         body = json.dumps({'ok': ok}).encode()
-        self._send(body, 'application/json')
-
-    def _send(self, body, ctype):
-        self.send_response(200)
-        self.send_header('Content-Type', ctype)
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, fmt, *args):
-        pass
-
-
-def _spin(node):
-    try:
-        rclpy.spin(node)
-    except ExternalShutdownException:
-        pass
+        self.send(200, body, 'application/json')
 
 
 def main():
@@ -736,31 +707,11 @@ def main():
     session = Session(dict(_cfg))
     rclpy.init()
     node = EpsNode(session)
-    spin = threading.Thread(target=_spin, args=(node,), daemon=True)
-    spin.start()
-    server = ThreadingHTTPServer(('0.0.0.0', PORT), Handler)
-
-    # rclpy.init() installs SIGINT/SIGTERM handlers that shut the ROS context
-    # down but leave serve_forever() blocked, so the process outlives the
-    # signal until systemd's TimeoutStopSec expires and SIGKILLs it. Take the
-    # signals back. shutdown() has to run off the serving thread or it
-    # deadlocks waiting for the loop it is called from.
-    def stop(*_):
-        threading.Thread(target=server.shutdown, daemon=True).start()
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
-
     print(
         f'EPS dashboard on http://0.0.0.0:{PORT} '
         f'(resumed at episode {session.learner.episode})'
     )
-    server.serve_forever()
-
-    # Unwind the ROS wait before the interpreter tears the context down;
-    # otherwise the spin thread aborts the process from C++.
-    rclpy.shutdown()
-    spin.join(timeout=2)
+    webui.serve(PORT, Handler, spin=webui.ros_spinner(node), cleanup=webui.ros_shutdown)
 
 
 if __name__ == '__main__':

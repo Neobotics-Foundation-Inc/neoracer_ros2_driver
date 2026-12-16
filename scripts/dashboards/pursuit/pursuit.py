@@ -22,11 +22,9 @@ live frame rate. Saved tuning goes to the car profile
 (dashboards/pursuit.yaml) over the shipped pursuit.yaml.
 """
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
-import signal
 import sys
 import threading
 import time
@@ -36,7 +34,6 @@ import cv2
 from neoracer_ros2_driver import apps, car_profile, limits
 import numpy as np
 import rclpy
-from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
@@ -241,41 +238,32 @@ class PursuitNode(Node):
             )
 
 
-class Handler(BaseHTTPRequestHandler):
-    protocol_version = 'HTTP/1.1'
+class Handler(webui.AppHandler):
 
     def do_GET(self):
-        asset = webui.static_file(self.path)
-        if asset is not None:
-            self.send_response(200)
-            self.send_header('Content-Type', asset[1])
-            self.send_header('Content-Length', str(len(asset[0])))
-            self.send_header('Cache-Control', webui.CACHE_CONTROL)
-            self.end_headers()
-            self.wfile.write(asset[0])
+        if self.serve_asset():
             return
         # The page also answers with a query string. theme.js reads ?theme=,
         # which a link from another port can carry: each port keeps its own storage.
         if self.path.split('?', 1)[0] == '/':
-            self._send((BASE / 'pursuit.html').read_bytes(), 'text/html; charset=utf-8')
+            self.page(BASE / 'pursuit.html')
         elif self.path.startswith('/frame'):
             with _lock:
                 data = _preview
             if data:
-                self._send(data, 'image/jpeg', cache='no-store')
+                self.send(200, data, 'image/jpeg', cache='no-store')
             else:
                 self.send_error(503)
         elif self.path == '/state':
             with _lock:
                 body = json.dumps({**_state, 'params': _params})
-            self._send(body.encode(), 'application/json')
+            self.send(200, body.encode(), 'application/json')
         else:
             self.send_error(404)
 
     def do_POST(self):
         if self.path == '/params':
-            body = self.rfile.read(int(self.headers['Content-Length']))
-            data = limits.drop_non_finite(json.loads(body))
+            data = limits.drop_non_finite(self.read_json())
             with _lock:
                 for k in (
                     'speed',
@@ -297,54 +285,15 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
             return
-        self._send(b'ok', 'text/plain')
-
-    def _send(self, body, ctype, cache=None):
-        self.send_response(200)
-        self.send_header('Content-Type', ctype)
-        self.send_header('Content-Length', str(len(body)))
-        if cache:
-            self.send_header('Cache-Control', cache)
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, fmt, *args):
-        pass
-
-
-def _spin(node):
-    try:
-        rclpy.spin(node)
-    except ExternalShutdownException:
-        pass
+        self.send(200, b'ok', 'text/plain')
 
 
 def main():
     load_params()
     rclpy.init()
     node = PursuitNode()
-    spin = threading.Thread(target=_spin, args=(node,), daemon=True)
-    spin.start()
-    server = ThreadingHTTPServer(('0.0.0.0', PORT), Handler)
-
-    # rclpy.init() installs SIGINT/SIGTERM handlers that shut the ROS context
-    # down but leave serve_forever() blocked, so the process outlives the
-    # signal until systemd's TimeoutStopSec expires and SIGKILLs it. Take the
-    # signals back. shutdown() has to run off the serving thread or it
-    # deadlocks waiting for the loop it is called from.
-    def stop(*_):
-        threading.Thread(target=server.shutdown, daemon=True).start()
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
-
     print(f'Pure pursuit dashboard on http://0.0.0.0:{PORT}')
-    server.serve_forever()
-
-    # Unwind the ROS wait before the interpreter tears the context down;
-    # otherwise the spin thread aborts the process from C++.
-    rclpy.shutdown()
-    spin.join(timeout=2)
+    webui.serve(PORT, Handler, spin=webui.ros_spinner(node), cleanup=webui.ros_shutdown)
 
 
 if __name__ == '__main__':
