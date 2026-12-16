@@ -159,7 +159,9 @@ from each message's `angle_min` and `angle_increment`, so nothing assumes a
 sweep width; the blank rear rays read as open space. webteleop, wallfollow
 and smartfollow read the lidar and draw it with `scripts/web/lidar.js`; eps
 reads it through the same helpers and draws no scan; linefollow,
-camlabel and pursuit do not read the lidar.
+camlabel and pursuit do not read the lidar. The student library's
+`LidarReal` turns its samples by the same yaw, read from the base_link to
+laser transform on `/tf_static`.
 
 ## Units
 
