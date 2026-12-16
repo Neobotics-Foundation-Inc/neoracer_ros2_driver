@@ -124,7 +124,7 @@ SCAN_READERS = (
     _overview(61),
     End(
         'racecar health shake and poke',
-        'scripts/health_watch.py:244 (qos_profile_sensor_data)',
+        'scripts/health_watch.py:249 (qos_profile_sensor_data)',
         BE,
     ),
     End('autonomy_node', f'{AUTONOMY_NODE}:188 (raw)', BE),
@@ -223,7 +223,7 @@ TABLE = (
             _dash('webteleop', 'teleop', 327, 'qos_profile_sensor_data, raw'),
             End(
                 'racecar health shake and poke',
-                'scripts/health_watch.py:243 (qos_profile_sensor_data)',
+                'scripts/health_watch.py:248 (qos_profile_sensor_data)',
                 BE,
             ),
         ),
@@ -268,7 +268,7 @@ TABLE = (
             _dash('webteleop', 'teleop', 331, 'depth 10', REL),
             End('8080 dashboard', 'scripts/dashboard.py:205 (depth 10)', REL),
             End('battery guard', 'scripts/battery_guard.py:374 (depth 10)', REL),
-            End('racecar health', 'scripts/health.py:288 (depth 10)', REL),
+            End('racecar health', 'scripts/health.py:283 (depth 10)', REL),
         ),
         evidence=(
             (CONTROLLER, "create_publisher(BatteryState, '/battery/state', 10)"),
@@ -346,8 +346,8 @@ TABLE = (
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
             End('racecar status', 'scripts/diagnose.py:917 (best effort)', BE),
             End('8080 dashboard', 'scripts/dashboard.py:183 (depth 10)', REL),
-            End('racecar health', 'scripts/health.py:342 (depth 10)', REL),
-            End('racecar health shake and poke', 'scripts/health_watch.py:250 (depth 10)', REL),
+            End('racecar health', 'scripts/health.py:337 (depth 10)', REL),
+            End('racecar health shake and poke', 'scripts/health_watch.py:255 (depth 10)', REL),
         ),
         evidence=(
             (

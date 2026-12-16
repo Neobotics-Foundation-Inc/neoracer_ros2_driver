@@ -63,6 +63,17 @@ WRITE_FILE = '.racecar-health-write'
 LINK_TOPIC = '/imu/fused'
 SCAN_TOPIC = '/scan'
 
+# Kernel log lines that mean the drive or its PCIe link misbehaved; health.py
+# checks a whole boot against the same patterns.
+NVME_ERROR = re.compile(
+    r'nvme\S*:?\s.*(timeout|I/O error|resetting controller|controller is down|abort|failed)'
+    r'|Buffer I/O error on dev nvme',
+    re.IGNORECASE,
+)
+PCIE_ERROR = re.compile(
+    r'PCIe Bus Error|AER: (Corrected|Uncorrected|Multiple)|link down|link reset',
+    re.IGNORECASE,
+)
 KERNEL_EVENTS = (
     # A loose lead shows as a disconnect or a reset; a short on a port trips
     # the Jetson's over-current protection.
@@ -70,14 +81,8 @@ KERNEL_EVENTS = (
         'usb',
         re.compile(r'USB disconnect|reset \S+ USB device|over-current condition', re.IGNORECASE),
     ),
-    (
-        'nvme',
-        re.compile(
-            r'nvme\S*:?\s.*(timeout|I/O error|resetting controller|controller is down|abort)',
-            re.IGNORECASE,
-        ),
-    ),
-    ('pcie', re.compile(r'PCIe Bus Error|AER: (Corrected|Uncorrected|Multiple)|link down', re.I)),
+    ('nvme', NVME_ERROR),
+    ('pcie', PCIE_ERROR),
 )
 
 
