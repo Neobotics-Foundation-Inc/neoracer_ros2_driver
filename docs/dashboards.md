@@ -70,11 +70,13 @@ too, so the handset stays on while a dashboard drives.
 
 The handler is a `webui.AppHandler` and `main` ends in `webui.serve()`
 (`scripts/webui.py`, the same for every app): HTTP/1.1 keep-alive, the
-request body read before `do_POST`, `/ui/` assets, pages with `{{asset}}`
-and `{{home}}` filled in, a threaded server, and a ROS spin thread that
-survives an error. Three threads share the state: the ROS executor, the HTTP
-request threads, and the main thread in `serve_forever`. Everything shared
-sits behind one `_lock`, never held across an encode or a network write.
+request body read before `do_POST`, a `do_POST` that starts with
+`self.refuse_cross_site()` (a POST from another site's page gets 403), `/ui/`
+assets, pages with `{{asset}}` and `{{home}}` filled in, a threaded server,
+and a ROS spin thread that survives an error. Three threads share the state:
+the ROS executor, the HTTP request threads, and the main thread in
+`serve_forever`. Everything shared sits behind one `_lock`, never held
+across an encode or a network write.
 
 ## Tuning and logs
 
@@ -169,7 +171,9 @@ a hard-coded port or unit list is a bug.
    lines in `scripts/sudoers.d-neoracer` (`test/test_apps.py` fails until it
    does).
 3. Server: `PORT = apps.port('<id>')`; the page and the handler follow the
-   shared structure above.
+   shared structure above, and `do_POST` starts with
+   `if self.refuse_cross_site(): return` (`test/test_webui.py` checks every
+   app in the registry for the call).
 4. Tests: a `test/test_dashboard_<id>.py` for the app's own logic; the
    registry tests in `test_apps.py` cover the rest.
 5. A lab dashboard: `labkit.Tuning` and `labkit.RunLog` with the app's lock,
