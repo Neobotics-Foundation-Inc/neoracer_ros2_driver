@@ -680,3 +680,50 @@ class TestPageKit:
         for name in ('teleop', 'wallfollow'):
             text = _lab_page(name)
             assert text.index('/ui/ui.js') < text.index('/ui/lidar.js'), name
+
+
+def test_every_app_refuses_cross_site_posts():
+    """Every app with a POST handler calls refuse_cross_site: 8080, the map viewer, the labs."""
+    import yaml
+
+    registry = yaml.safe_load((SCRIPTS.parent / 'config' / 'apps.yaml').read_text())
+    labs = [
+        SCRIPTS / 'dashboards' / a['dir'] / a['script'] for a in registry['apps'] if 'dir' in a
+    ]
+    assert labs
+    for path in [SCRIPTS / 'dashboard.py', SCRIPTS / 'mapview.py', *labs]:
+        text = path.read_text()
+        if 'def do_POST' in text:
+            assert 'self.refuse_cross_site()' in text, path.name
+
+
+def test_refuse_cross_site(webui):
+    import http.client
+    from http.server import ThreadingHTTPServer
+    import threading
+
+    class Handler(webui.AppHandler):
+        def do_POST(self):
+            if self.refuse_cross_site():
+                return
+            self.send(200, b'ok', 'text/plain')
+
+    srv = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+
+    def post(headers):
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+        conn.request('POST', '/x', body=b'{}', headers=headers)
+        res = conn.getresponse()
+        body = res.read()
+        conn.close()
+        return res.status, body
+
+    try:
+        assert post({'Origin': 'http://evil.example'}) == (403, b'Not allowed from this page.')
+        assert post({'Origin': f'http://127.0.0.1:{port}'}) == (200, b'ok')
+        assert post({}) == (200, b'ok')
+    finally:
+        srv.shutdown()
+        srv.server_close()

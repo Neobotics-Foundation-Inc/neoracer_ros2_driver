@@ -10,6 +10,7 @@ pattern: 1440 points over 360 degrees, scan zero at the nose.
 import copy
 import math
 import time
+import urllib.error
 
 from conftest import load_dashboard, post_json
 import pytest
@@ -165,6 +166,14 @@ def test_a_posted_value_that_is_not_a_finite_number_is_skipped(params):
     assert post_json(sf.Handler, '/params', body) == b'ok'
     assert params['wall']['kp'] == 0.9
     params['wall']['kp'] = before['wall']['kp']
+    assert params == before
+
+
+def test_a_post_from_another_site_is_refused(params):
+    before, foreign = copy.deepcopy(params), {'Origin': 'http://evil.example'}
+    with pytest.raises(urllib.error.HTTPError) as err:
+        post_json(sf.Handler, '/params', {'wall': {'kp': 0.9}}, headers=foreign)
+    assert err.value.code == 403
     assert params == before
 
 

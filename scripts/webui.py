@@ -206,6 +206,19 @@ class AppHandler(BaseHTTPRequestHandler):
     def page(self, path: Path) -> None:
         self.send(200, read_page(path).encode(), 'text/html; charset=utf-8')
 
+    def refuse_cross_site(self) -> bool:
+        """
+        Send 403 to a POST from another site's page; return True when sent.
+
+        Pages on the car drive it and change its files, so a page elsewhere
+        must not post to them from a visitor's browser. A request with no
+        Origin (curl on the car, a script) is allowed.
+        """
+        if same_origin(self.headers.get('Origin'), self.headers.get('Host'), allow_missing=True):
+            return False
+        self.send(403, b'Not allowed from this page.', 'text/plain')
+        return True
+
     def serve_asset(self) -> bool:
         """Send a /ui/ file and return True, or return False for any other path."""
         asset = static_file(self.path)
