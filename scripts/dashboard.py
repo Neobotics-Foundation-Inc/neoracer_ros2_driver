@@ -23,6 +23,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
 from sensor_msgs.msg import BatteryState
+from std_msgs.msg import String
 
 # The shared web assets and the host readings live beside this file. It is run
 # by path, so its folder goes on the path before they are imported.
@@ -200,6 +201,13 @@ class _RateSampler(Node):
         self._battery_sub = self.create_subscription(
             BatteryState, '/battery/state', self._record_battery, 10
         )
+        # Latched as the controller publishes it, so this server reads the
+        # board's firmware version even when it starts after teleop. None
+        # until the board has answered; the footer draws nothing until then.
+        self._firmware: str | None = None
+        self._firmware_sub = self.create_subscription(
+            String, '/controller/firmware', self._record_firmware, latched
+        )
 
     def _record(self, topic: str) -> None:
         now = time.monotonic()
@@ -236,6 +244,15 @@ class _RateSampler(Node):
             return None
         volts, stamp = self._battery
         return volts, time.monotonic() - stamp
+
+    def _record_firmware(self, msg: String) -> None:
+        with self._lock:
+            self._firmware = msg.data or None
+
+    def firmware(self) -> str | None:
+        """Return the board's firmware payload as the controller latched it, or None."""
+        with self._lock:
+            return self._firmware
 
     def _record_autonomy(self, msg: DiagnosticStatus) -> None:
         values = {kv.key: kv.value for kv in msg.values}
@@ -606,6 +623,17 @@ def current_battery() -> dict[str, Any] | None:
     return _battery_host(estimate)
 
 
+def about_view(firmware: str | None) -> dict[str, Any]:
+    """
+    Return the page footer's versions: the driver, and the firmware the controller read.
+
+    `firmware` is the payload on /controller/firmware (`ProjectVer=<build>,
+    Proto=<version>`), passed through as a string; the footer derives its
+    short form. None, never a word, until the board has answered.
+    """
+    return {'driver': webui.driver_version(), 'firmware': firmware or None}
+
+
 NETWORK_KINDS = {'ethernet': 'Ethernet', 'wifi': 'Wi-Fi'}
 
 
@@ -671,7 +699,11 @@ def clock_view(now: float) -> dict[str, Any]:
 
 
 def lab_origin(origin: str | None, host: str | None) -> str | None:
-    """Return `origin` when an app page on this car (its own port) may read /api/battery."""
+    """
+    Return `origin` when an app page on this car (its own port) may read this server's JSON.
+
+    /api/battery and /api/about answer such a page with the CORS header.
+    """
     return webui.sibling_origin(origin, host, (a['port'] for a in APPS))
 
 
@@ -1268,8 +1300,8 @@ class DashboardHandler(webui.AppHandler):
     Serve the pages, their JSON, the camera's latest frame, and /ui/ (shared files).
 
     GET: /, /launch and /health are HTML; /api/status, /api/ready, /api/host,
-    /api/battery, /api/overview and /api/history are JSON; /api/overview/color.jpg
-    is the camera frame. POST: /api/open, /api/feature, /api/clear-apps and
+    /api/battery, /api/about, /api/overview and /api/history are JSON;
+    /api/overview/color.jpg is the camera frame. POST: /api/open, /api/feature, /api/clear-apps and
     /api/clear-log.
     """
 
@@ -1316,6 +1348,10 @@ class DashboardHandler(webui.AppHandler):
             origin = lab_origin(self.headers.get('Origin'), self.headers.get('Host'))
             cors = {'Access-Control-Allow-Origin': origin, 'Vary': 'Origin'} if origin else {}
             self.send_json({'battery': current_battery()}, 200, cors)
+        elif route == '/api/about':
+            origin = lab_origin(self.headers.get('Origin'), self.headers.get('Host'))
+            cors = {'Access-Control-Allow-Origin': origin, 'Vary': 'Origin'} if origin else {}
+            self.send_json(about_view(_sampler.firmware() if _sampler else None), 200, cors)
         elif route == '/api/overview':
             self._serve_overview()
         elif route == '/api/overview/color.jpg':

@@ -266,7 +266,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
             _dash('webteleop', 'teleop', 222, 'depth 10', REL),
-            End('8080 dashboard', 'scripts/dashboard.py:200 (depth 10)', REL),
+            End('8080 dashboard', 'scripts/dashboard.py:201 (depth 10)', REL),
             End('battery guard', 'scripts/battery_guard.py:389 (depth 10)', REL),
             End('racecar health', 'scripts/health.py:281 (depth 10)', REL),
         ),
@@ -345,7 +345,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
             End('racecar status', 'scripts/diagnose.py:917 (best effort)', BE),
-            End('8080 dashboard', 'scripts/dashboard.py:178 (depth 10)', REL),
+            End('8080 dashboard', 'scripts/dashboard.py:179 (depth 10)', REL),
             End('racecar health', 'scripts/health.py:335 (depth 10)', REL),
             End('racecar health shake and poke', 'scripts/health_watch.py:255 (depth 10)', REL),
         ),
@@ -373,11 +373,18 @@ TABLE = (
         '/controller/firmware',
         'std_msgs/msg/String',
         publishers=(End('controller_node', f'{CONTROLLER}:1065 (latched)', REL, TL),),
-        subscribers=(End('user code', 'ros2 topic echo (latched)', REL, TL),),
-        evidence=((CONTROLLER, "create_publisher(String, '/controller/firmware', latched)"),),
+        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:208 (latched)', REL, TL),),
+        evidence=(
+            (CONTROLLER, "create_publisher(String, '/controller/firmware', latched)"),
+            (
+                'scripts/dashboard.py',
+                "create_subscription(String, '/controller/firmware', self._record_firmware, "
+                'latched)',
+            ),
+        ),
         note=(
             "the board's answer to `fw version`, read once after the port opens and after "
-            'each reopen; the 8080 page reads it later for /api/about and the footer'
+            'each reopen; the 8080 page latches it for /api/about and the footer on every page'
         ),
     ),
     Row(
@@ -387,7 +394,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/slam_real.py:50 (latched)', REL, TL),
             End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:83 (latched)', REL, TL),
-            End('8080 dashboard', 'scripts/dashboard.py:188 (latched)', REL, TL),
+            End('8080 dashboard', 'scripts/dashboard.py:189 (latched)', REL, TL),
             _viewer(400, 'latched', REL, TL),
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:159 (latched)', REL, TL),
         ),
@@ -613,7 +620,7 @@ TABLE = (
         '/battery/estimate',
         'diagnostic_msgs/msg/DiagnosticStatus',
         publishers=(End('battery guard', 'scripts/battery_guard.py:388 (latched)', REL, TL),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:193 (latched)', REL, TL),),
+        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:194 (latched)', REL, TL),),
         evidence=(
             (
                 'scripts/battery_guard.py',

@@ -235,6 +235,10 @@ class TestFill:
     def test_unreadable_page_is_an_error_page(self, webui, tmp_path):
         assert 'unreadable' in webui.read_page(tmp_path / 'absent.html')
 
+    def test_driver_version_is_the_package_version(self, webui):
+        xml = webui.PACKAGE_XML.read_text()
+        assert webui.driver_version() == re.search(r'<version>([^<]+)<', xml).group(1)
+
     @pytest.mark.parametrize('name', ['battery.js', 'lost.js'])
     def test_shared_scripts_reach_the_home_page(self, webui, name):
         raw = (webui.WEB_DIR / name).read_text()

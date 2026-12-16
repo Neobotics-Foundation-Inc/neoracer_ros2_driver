@@ -17,10 +17,12 @@ No ROS import at module level; the terminal app runs without ROS.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 from pathlib import Path
+import re
 import signal
 import sys
 import threading
@@ -47,6 +49,7 @@ TYPES = {
     '.woff2': 'font/woff2',
     '.txt': 'text/plain; charset=utf-8',
 }
+PACKAGE_XML = Path(__file__).resolve().parent.parent / 'package.xml'
 # Shared files whose text gets the placeholders filled.
 FILLED = ('.js',)
 # Larger request bodies are refused; no app takes more than a few KiB.
@@ -60,6 +63,16 @@ def home_port() -> int:
     from neoracer_ros2_driver import apps
 
     return apps.home_port()
+
+
+@cache
+def driver_version() -> str:
+    """Return the driver version from package.xml, or 'unknown'."""
+    try:
+        found = re.search(r'<version>([^<]+)</version>', PACKAGE_XML.read_text(encoding='utf-8'))
+    except OSError:
+        return 'unknown'
+    return found.group(1).strip() if found else 'unknown'
 
 
 def fill(text: str) -> str:

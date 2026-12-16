@@ -15,6 +15,8 @@ from neoracer_ros2_driver import apps
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parent.parent / 'scripts'
+# The payload on /controller/firmware: the board's reply after its prefix.
+FIRMWARE = 'ProjectVer=NEORACER_V1.2-20260714-gab06ac4, Proto=1.1'
 
 
 @pytest.fixture(scope='module')
@@ -99,6 +101,7 @@ def sampler(dashboard, monkeypatch):
     s._battery = None
     s._autonomy = None
     s._estimate = None
+    s._firmware = None
     s._diagnostic_rates = {}
     s._diagnostic_last_update = {}
     s._link = None
@@ -317,6 +320,34 @@ class TestBattery:
         assert "'/battery'" not in source
         controller = (SCRIPTS.parent / 'neoracer_ros2_driver' / 'controller.py').read_text()
         assert "'/battery'" not in controller and 'battery_pub' not in controller
+
+
+class TestFirmwareLatch:
+    def test_keeps_the_boards_payload(self, sampler):
+        s, _ = sampler
+        assert s.firmware() is None
+        s._record_firmware(SimpleNamespace(data=FIRMWARE))
+        assert s.firmware() == FIRMWARE
+
+    def test_an_empty_message_reads_as_no_answer(self, sampler):
+        s, _ = sampler
+        s._record_firmware(SimpleNamespace(data=''))
+        assert s.firmware() is None
+
+    def test_the_page_reads_the_topic_latched(self):
+        # The controller publishes once, RELIABLE and TRANSIENT_LOCAL; a server
+        # started after teleop only hears it with the same durability.
+        source = re.sub(r'\s+', '', (SCRIPTS / 'dashboard.py').read_text())
+        call = (
+            "create_subscription(String, '/controller/firmware', self._record_firmware, latched)"
+        )
+        assert call.replace(' ', '') in source
+        latched = (
+            'latched = QoSProfile(depth=1, reliability=QoSReliabilityPolicy.RELIABLE, '
+            'durability=QoSDurabilityPolicy.TRANSIENT_LOCAL,)'
+        )
+        assert latched.replace(' ', '') in source
+        assert 'from std_msgs.msg import String' in (SCRIPTS / 'dashboard.py').read_text()
 
     def test_the_card_keeps_the_voltage_and_the_percent(self, dashboard):
         # The 3S card stays beside the guard's words; CHARGE NOW is
@@ -1185,7 +1216,11 @@ class TestBatteryEndpoints:
         monkeypatch.setattr(
             dashboard,
             '_sampler',
-            SimpleNamespace(battery=lambda: (11.05, 1.0), estimate=lambda: (GUARD_VALUES, 0.5)),
+            SimpleNamespace(
+                battery=lambda: (11.05, 1.0),
+                estimate=lambda: (GUARD_VALUES, 0.5),
+                firmware=lambda: FIRMWARE,
+            ),
         )
         srv = ThreadingHTTPServer(('127.0.0.1', 0), dashboard.DashboardHandler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -1233,6 +1268,39 @@ class TestBatteryEndpoints:
         # The Jetson has no power-off privilege, and the guard only warns.
         assert server('POST', '/api/shutdown')[0] == 404
         assert server('POST', '/api/battery/cancel')[0] == 404
+
+    def test_about_for_a_lab_page(self, server, dashboard):
+        # The footer on every other port asks this page for the versions.
+        status, body = server('GET', '/api/about', {'Origin': 'http://127.0.0.1:8081'})
+        assert status == 200 and server.cors == 'http://127.0.0.1:8081'
+        assert body == {'driver': dashboard.webui.driver_version(), 'firmware': FIRMWARE}
+
+    def test_about_for_another_site_gets_no_cors_header(self, server):
+        status, body = server('GET', '/api/about', {'Origin': 'http://evil.example'})
+        assert status == 200 and server.cors is None and body['firmware'] == FIRMWARE
+
+    def test_about_before_the_board_answers(self, server, dashboard, monkeypatch):
+        monkeypatch.setattr(dashboard._sampler, 'firmware', lambda: None)
+        status, body = server('GET', '/api/about')
+        assert status == 200 and body['firmware'] is None
+        assert body['driver'] == dashboard.webui.driver_version()
+
+
+class TestAbout:
+    def test_footer_versions(self, dashboard):
+        about = dashboard.about_view(FIRMWARE)
+        assert about == {'driver': dashboard.webui.driver_version(), 'firmware': FIRMWARE}
+        # The payload passes through whole; the footer derives the short form.
+        assert about['firmware'].startswith('ProjectVer=') and ', Proto=' in about['firmware']
+        assert dashboard.about_view(None)['firmware'] is None
+        assert dashboard.about_view('')['firmware'] is None
+
+    def test_without_a_sampler_the_firmware_is_unknown(self, dashboard, monkeypatch):
+        monkeypatch.setattr(dashboard, '_sampler', None)
+        assert dashboard.about_view(None) == {
+            'driver': dashboard.webui.driver_version(),
+            'firmware': None,
+        }
 
 
 class TestBatteryPage:
