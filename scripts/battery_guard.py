@@ -248,7 +248,13 @@ def csv_name(stamp: str, bench: bool) -> str:
 
 
 class CsvLog:
-    """Append rows to a CSV, flushed and synced per row so a power cut loses at most one."""
+    """
+    Append rows to a CSV from a writer thread, flushed and synced per row.
+
+    write() only queues the row. A data drive that stalls (an NVMe sync can
+    block for 30 s) then holds up the log, never the guard's tick or its
+    /battery/estimate. A power cut loses at most the rows still queued.
+    """
 
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -256,16 +262,27 @@ class CsvLog:
         self.path = path
         self._file: IO[str] = open(path, 'a', newline='', buffering=1)
         self._writer = csv.writer(self._file, lineterminator='\n')
+        self._rows: queue.Queue[list[Any] | None] = queue.Queue()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
         if new:
             self.write(CSV_FIELDS)
 
     def write(self, row: Sequence[Any]) -> None:
-        self._writer.writerow(row)
-        self._file.flush()
-        os.fsync(self._file.fileno())
+        self._rows.put(list(row))
 
-    def close(self) -> None:
-        self._file.close()
+    def _run(self) -> None:
+        while (row := self._rows.get()) is not None:
+            self._writer.writerow(row)
+            self._file.flush()
+            os.fsync(self._file.fileno())
+
+    def close(self, timeout: float = 5.0) -> None:
+        """Write what is queued, waiting at most `timeout`, then close the file."""
+        self._rows.put(None)
+        self._thread.join(timeout)
+        if not self._thread.is_alive():
+            self._file.close()
 
 
 def csv_row(sample: Sample | None, guard: Guard, event: str) -> list[str]:
