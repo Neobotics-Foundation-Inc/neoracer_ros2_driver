@@ -9,7 +9,7 @@ import time
 from types import SimpleNamespace
 
 from conftest import load_script
-from neoracer_ros2_driver import autonomy as au, controller_lib as cl
+from neoracer_ros2_driver import apps, autonomy as au, controller_lib as cl
 import pytest
 import yaml
 
@@ -697,10 +697,10 @@ class TestNeoracerUnits:
         assert all(u.startswith('neoracer-') and u.endswith('.service') for u in units)
 
     def test_driving_apps_are_the_drive_publishers(self, mc):
-        tool = (Path(__file__).resolve().parent.parent / 'scripts' / 'racecar-tool.sh').read_text()
-        listed = tool.split('_RC_DASH_UNITS=(', 1)[1].split(')', 1)[0].split()
-        driving = [unit.removesuffix('.service') for unit, _ in mc.DRIVING_APPS]
-        assert driving == [u for u in listed if u != 'neoracer-camlabel']
+        # The registry's exclusive apps, by unit and tile name.
+        assert mc.DRIVING_APPS == tuple(
+            (f"{a['unit']}.service", a['name']) for a in apps.driving_apps()
+        )
         assert [name for _, name in mc.DRIVING_APPS] == [
             'Wall Follow',
             'Pure Pursuit',

@@ -49,7 +49,7 @@ from typing import Any
 from ackermann_msgs.msg import AckermannDriveStamped
 import cv2
 from nav_msgs.msg import Odometry
-from neoracer_ros2_driver import car_profile, data_root, limits
+from neoracer_ros2_driver import apps, car_profile, data_root, limits
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -58,7 +58,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 import yaml
 
-PORT = 8086
+PORT = apps.port('linefollow')
 BASE = Path(__file__).resolve().parent
 # The shared styles, fonts and logos are served from scripts/web/ (webui.py).
 sys.path.insert(0, str(BASE.parents[1]))

@@ -52,10 +52,10 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from neoracer_ros2_driver import fileio  # noqa: E402
+from neoracer_ros2_driver import apps, fileio  # noqa: E402
 import webui  # noqa: E402
 
-PORT = 8091
+PORT = apps.port('terminal')
 SCRIPT_DIR = Path(__file__).resolve().parent
 CONFIG_DIR = SCRIPT_DIR.parent / 'config'
 TMUX_SOCKET = 'neoracer-terminal'

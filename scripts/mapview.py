@@ -35,15 +35,14 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import map_control as mc
-from neoracer_ros2_driver import autonomy as au
+from neoracer_ros2_driver import apps, autonomy as au
 from neoracer_ros2_driver.maps import map_root, valid_name
 import numpy as np
 import sysinfo
 import webui
 import yaml
 
-# 8084 is the eps lab dashboard on the NeoRacer; the lab dashboards use 8081 to 8087.
-PORT = 8088
+PORT = apps.port('mapview')
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / 'mapview.html'
 RACECAR_MAP = HERE / 'neoracer_map.py'

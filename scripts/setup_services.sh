@@ -25,14 +25,8 @@
 # It is checked with `visudo -cf` before it is installed.
 #
 # Lab dashboards, shipped in scripts/dashboards/ and installed disabled by
-# setup_dashboards.sh:
-#   neoracer-wallfollow.service  - wall following (port 8081)
-#   neoracer-camlabel.service    - image capture and labeling (port 8082)
-#   neoracer-pursuit.service     - target following (port 8083)
-#   neoracer-eps.service         - episodic policy search (port 8084)
-#   neoracer-smartfollow.service - wall and car following (port 8085)
-#   neoracer-linefollow.service  - line following (port 8086)
-#   neoracer-webteleop.service   - manual driving from a browser (port 8087)
+# setup_dashboards.sh: one neoracer-<id>.service per dashboard listed in
+# config/apps.yaml, rendered from scripts/dashboards/neoracer-app.service.in.
 #
 # A dashboard holds the GPU or the camera for its whole run and only one lab
 # is used at a time, so none of them start on boot:

@@ -1,5 +1,7 @@
 [Unit]
-Description=NeoRacer Smart Follow Dashboard (port 8085)
+Description=NeoRacer @NAME@ Dashboard (port @PORT@)
+Wants=neoracer-data.service
+After=neoracer-data.service
 After=neoracer-teleop.service
 
 [Service]
@@ -9,10 +11,12 @@ Group=racecar
 ExecStart=/bin/bash -c '\
     source /opt/ros/humble/setup.bash && \
     source /home/racecar/ros2_ws/install/setup.bash && \
-    exec python3 @DIR@/smartfollow.py'
+    exec python3 @DIR@/@SCRIPT@'
 Restart=on-failure
 RestartSec=5
 Environment=HOME=/home/racecar
+# RACECAR_DATA_DIR, from neoracer-data.service.
+EnvironmentFile=-/run/racecar/environment
 WorkingDirectory=@DIR@
 
 [Install]

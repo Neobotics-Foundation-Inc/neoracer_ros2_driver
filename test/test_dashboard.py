@@ -11,6 +11,7 @@ import time
 from types import SimpleNamespace
 
 from conftest import completed, load_script
+from neoracer_ros2_driver import apps
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parent.parent / 'scripts'
@@ -466,8 +467,13 @@ LABS = ['wallfollow', 'camlabel', 'pursuit', 'eps', 'smartfollow', 'linefollow',
 
 
 class TestHome:
+    def test_apps_and_ports_come_from_the_registry(self, dashboard):
+        assert dashboard.APPS == apps.all_apps()
+        assert dashboard.PORT == apps.home_port()
+        assert dashboard.MAPVIEW_PORT == apps.port('mapview')
+
     def test_apps_are_the_core_and_the_seven_lab_dashboards(self, dashboard):
-        apps = {a['id']: a for a in dashboard.APPS}
+        by_id = {a['id']: a for a in dashboard.APPS}
         core = [a['id'] for a in dashboard.APPS if a['group'] == 'core']
         assert core == ['terminal', 'jupyter', 'mapview']
         assert [a['id'] for a in dashboard.APPS if a['group'] == 'apps'] == LABS
@@ -477,7 +483,7 @@ class TestHome:
             'camlabel': 8082, 'pursuit': 8083, 'eps': 8084, 'smartfollow': 8085,
             'linefollow': 8086, 'webteleop': 8087,
         }  # fmt: skip
-        for app_id, app in apps.items():
+        for app_id, app in by_id.items():
             assert app['unit'] == f'neoracer-{app_id}'
         exclusive = [a['id'] for a in dashboard.APPS if a['exclusive']]
         assert exclusive == [
@@ -504,10 +510,12 @@ class TestHome:
         assert run.states['neoracer-camlabel'] == 'inactive'
 
     def test_lab_names_match_racecar_service(self):
-        # The tile units are the ones `racecar service` and setup install.
+        # The tile units are the ones `racecar service` and setup install:
+        # the registry's dashboards, which the tool reads by their `dir`.
         tool = (SCRIPTS / 'racecar-tool.sh').read_text()
-        listed = re.search(r'_RC_DASH_UNITS=\(([^)]*)\)', tool).group(1).split()
-        assert sorted(listed) == sorted(f'neoracer-{lab}' for lab in LABS)
+        assert 'list --where dir --fields unit' in tool
+        listed = [a['unit'] for a in apps.all_apps() if a.get('dir')]
+        assert listed == [f'neoracer-{lab}' for lab in LABS]
 
     def test_no_override_or_placeholder_tile(self, dashboard):
         html = dashboard._load_dashboard_html()

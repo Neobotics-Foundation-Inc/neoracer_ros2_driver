@@ -33,7 +33,7 @@ import time
 
 from ackermann_msgs.msg import AckermannDriveStamped
 import cv2
-from neoracer_ros2_driver import car_profile, limits
+from neoracer_ros2_driver import apps, car_profile, limits
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -43,7 +43,7 @@ from sensor_msgs.msg import Image
 from vision_msgs.msg import Detection2DArray
 import yaml
 
-PORT = 8083
+PORT = apps.port('pursuit')
 BASE = Path(__file__).resolve().parent
 # The shared styles, fonts and logos are served from scripts/web/ (webui.py).
 sys.path.insert(0, str(BASE.parents[1]))
