@@ -78,6 +78,22 @@ survives an error. Three threads share the state: the ROS executor, the HTTP
 request threads, and the main thread in `serve_forever`. Everything shared
 sits behind one `_lock`, never held across an encode or a network write.
 
+The page side is shared too (`scripts/web/`): the app-page section of
+`neoracer.css` (`nr-panel`, `nr-actions`, `nr-frame`, `nr-lidar`, `nr-zoom`,
+`nr-readout`, `nr-slider`, the `#nr-toast` element), `ui.js` (`NrUi`:
+element, escape, icons, pills, canvas colors from the CSS tokens, live camera
+frames, toasts), `api.js` (`NrApi`: POST JSON, and a `/state` poll with one
+request in flight that stops while the tab is hidden), `tune.js`
+(`NrTune.sliders`: live sliders that send at most one `POST /params` per
+60 ms and follow what the app clamped) and `logs.js` (`NrLogs.mount`: the
+Logs section). Web teleop, line follow, wall follow and camera label run on
+it; pursuit, eps and smart follow keep their own copies of the same pieces.
+A page keeps its grid columns and what only it draws. Every page also gets
+the footer (`footer.js`: NeoRacer OS, the driver version, and the board's
+firmware version from the 8080 page's `/api/about` once the controller has
+read it) and the home shortcut (`home.js`: the logo closes the tab, or loads
+the 8080 page) from `webui.read_page`, so no page links them.
+
 ## Tuning and logs
 
 webteleop, linefollow and wallfollow take both from `scripts/labkit.py`: each
@@ -175,9 +191,17 @@ a hard-coded port or unit list is a bug.
 3. Server: `PORT = apps.port('<id>')`; the page and the handler follow the
    shared structure above.
 4. Tests: a `test/test_dashboard_<id>.py` for the app's own logic; the
-   registry tests in `test_apps.py` cover the rest.
+   registry tests in `test_apps.py` and the asset and page-kit tests in
+   `test_webui.py` cover the rest.
 5. A lab dashboard: `labkit.Tuning` and `labkit.RunLog` with the app's lock,
    `labkit.drive_msg` for every `/drive` message.
+6. Page: link `neoracer.css`, `theme.js`, `ui.js`, `api.js` and what it uses
+   of `charts.js`, `tune.js`, `logs.js`, `lidar.js`, `lost.js` and
+   `battery.js` as `/ui/<file>?v={{asset}}`; set `data-app` on `<html>`;
+   lay out with `nr-main` and `nr-panel`; poll with `NrApi.poll`; draw
+   canvas colors from `NrUi.token`. Keep in the page only its grid and what
+   only it draws. The footer and the home shortcut arrive through
+   `webui.read_page`; a page links neither.
 
 ## Cars set up before the move
 

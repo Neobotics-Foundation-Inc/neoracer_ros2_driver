@@ -352,6 +352,10 @@ With `neoracer-dashboard` running, browse to `http://neoracer.local:8080`:
 
 The page starts and stops services with `sudo -n systemctl`, so it needs the sudoers drop-in `/etc/sudoers.d/neoracer`, which lets the `racecar` user start, stop and restart each `neoracer-*` unit with no password. Setup installs it from `scripts/sudoers.d-neoracer` once `visudo -c` passes. Without it, a tile reports that it has no permission.
 
+**Footer.** Every page the car serves shows "NeoRacer OS", the driver version and the board's firmware version at the bottom of the screen. The firmware reads as its version, `Firmware V1.2`; hovering over it or clicking it shows the board's whole answer (`ProjectVer=<firmware build>, Proto=<protocol version>`). The span appears once the controller has read the version from the board; before that the footer shows the driver version alone. The pages on the other ports ask this page for both through `/api/about`.
+
+**Home shortcut.** On every app page, the NeoRacer logo in the header goes home. It closes the tab and leaves the 8080 page in front. A tab opened from a bookmark loads the 8080 page instead.
+
 ## Lab dashboards
 
 Seven lab tools ship in the driver, one folder each in `scripts/dashboards/` and one entry each in `config/apps.yaml`, the app registry that the 8080 page, `racecar service` and `racecar map` read; phase 8 installs their units with `scripts/setup_dashboards.sh`:
