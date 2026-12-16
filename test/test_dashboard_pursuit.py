@@ -127,6 +127,16 @@ def test_a_posted_value_that_is_not_a_finite_number_is_skipped(pp, params):
     assert params == {**before, 'angle_kd': 0.2}
 
 
+def test_a_posted_value_out_of_range_is_clamped(pp, params):
+    # _clean runs inside Tuning.update: the speed never passes 1.0 and at
+    # least one detection is kept, as a whole number.
+    assert post_json(pp.Handler, '/params', {'speed': 1.5, 'max_detections': 0}) == b'ok'
+    assert params['speed'] == 1.0
+    assert params['max_detections'] == 1 and isinstance(params['max_detections'], int)
+    post_json(pp.Handler, '/params', {'max_detections': 2.7})
+    assert params['max_detections'] == 2
+
+
 def test_a_post_from_another_site_is_refused(pp, params):
     before, foreign = dict(params), {'Origin': 'http://evil.example'}
     with pytest.raises(urllib.error.HTTPError) as err:
