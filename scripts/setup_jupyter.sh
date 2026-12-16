@@ -148,9 +148,9 @@ done
 # run `RACECAR_LABS_REFRESH=1 racecar setup all`. A fetch failure stops setup
 # and leaves the library and the labs as they were.
 LIB_REPO="${LIB_REPO:-https://github.com/Neobotics-Foundation-Inc/racecar-neo-library}"
-LIB_PIN="${LIB_PIN:-v0.9.0-neobotics}"
+LIB_PIN="${LIB_PIN:-v0.9.2-neobotics}"
 LABS_REPO="${LABS_REPO:-https://github.com/Neobotics-Foundation-Inc/neoracer-labs}"
-LABS_PIN="${LABS_PIN:-v0.9.0-neobotics}"
+LABS_PIN="${LABS_PIN:-v0.9.2-neobotics}"
 NEO_OS="$JUPYTER_WS/neoracer-os"
 LABS="$NEO_OS/labs"
 

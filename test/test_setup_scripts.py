@@ -566,8 +566,8 @@ class TestStudentLibraryAndLabs:
         assert result.returncode == 0, result.stdout + result.stderr
         clones = [c for c in calls if c.startswith('git clone') and 'neoracer-labs' in c]
         assert len(clones) == 1
-        assert f'--branch {pin or "v0.9.0-neobotics"} ' in clones[0]
-        assert f'Fetching labs ({pin or "v0.9.0-neobotics"})...' in result.stdout
+        assert f'--branch {pin or "v0.9.2-neobotics"} ' in clones[0]
+        assert f'Fetching labs ({pin or "v0.9.2-neobotics"})...' in result.stdout
 
     @pytest.mark.parametrize('refresh', [None, '0'])
     def test_a_rerun_leaves_the_labs_alone_and_does_not_fetch_them(self, tmp_path, refresh):
