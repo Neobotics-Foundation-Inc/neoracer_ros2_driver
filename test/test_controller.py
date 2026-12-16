@@ -448,6 +448,7 @@ def test_a_version_reply_missing_a_field_gives_what_it_has():
         'FW_VERSION:',
         'FW_VERSION: ProjectVer',  # a field without an equals sign
         'FW_VERSION: =1.1',  # a field without a key
+        'FW_VERSION: ProjectVer=X-1, Proto',  # one good field beside a malformed one
         'FW NEORACER banner',
         "ERROR: unknown command. Type 'help'",
         TRIM_GET_REPLY,

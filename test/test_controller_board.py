@@ -296,6 +296,19 @@ def test_the_start_reads_wait_while_the_car_drives():
     assert node._board_timer.cancels == 0
 
 
+def test_the_version_read_waits_while_the_car_drives_once_the_trim_is_known():
+    board = Board()
+    node = _node(board)  # the trim is known: only the version is due
+    node._last_motion = time.monotonic()
+    node._read_board_at_start()
+    assert board.sent == [] and node._version_tries == 0
+    assert node._board_timer.cancels == 0
+    node._last_motion = -math.inf
+    node._read_board_at_start()
+    assert board.sent == ['fw version'] and node._version_tries == 1
+    assert node._board_timer.cancels == 1
+
+
 def test_a_reopened_port_reads_the_version_again_and_the_trim_not():
     board = Board()
     node = _node(board)
