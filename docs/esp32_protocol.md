@@ -123,8 +123,9 @@ after the prefix on `/controller/firmware` (`std_msgs/String`, latched, so a
 reader that starts later gets it): `ProjectVer=..., Proto=...`. The link
 report on `/diagnostics` carries the two values as `firmware` and `protocol`,
 empty until the board answers. A board that does not answer is logged once,
-and nothing else changes. No version is hard-coded, so an older board shows
-what it answers, or nothing. The driver sends no other `fw` line.
+and nothing else changes. The topic carries nothing until the board answers;
+there is no placeholder value. No version is hard-coded, so an older board
+shows what it answers, or nothing. The driver sends no other `fw` line.
 
 ## IMU axes
 

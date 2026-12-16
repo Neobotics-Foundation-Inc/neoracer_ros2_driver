@@ -1094,7 +1094,11 @@ class ControllerNode(Node):
             )
 
     def _read_board_version_again(self):
-        """Mark the board's firmware version unknown and read it again with the start attempts."""
+        """
+        Start the firmware version read again with the start attempts.
+
+        The last answer stands until the board answers.
+        """
         self._version_known = False
         self._version_tries = 0
         self._board_timer.reset()
