@@ -9,6 +9,9 @@
 <script src="/ui/theme.js?v={{asset}}"></script>
 <script src="/ui/battery.js?v={{asset}}" defer></script>
 <script src="/ui/lost.js?v={{asset}}" defer></script>
+<script src="/ui/ui.js?v={{asset}}"></script>
+<script src="/ui/api.js?v={{asset}}"></script>
+<script src="/ui/tune.js?v={{asset}}"></script>
 <style>
   /* This page only. The shared pieces are in /ui/neoracer.css. */
   .col { display: flex; flex-direction: column; gap: var(--nr-gap); min-width: 0; }
@@ -16,12 +19,13 @@
      script draws these light-on-dark. */
   canvas { background: #09090B; border: 1px solid #26262D; border-radius: 12px; width: 100%; display: block; }
 
-  /* Two-up parameter grids (starting point, hyperparameters). */
-  #init, #hp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
-  #init label, #hp label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; }
-  #hp h3 { grid-column: 1 / -1; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--nr-ink-2); margin-top: 6px; }
-  .rowline { display: flex; align-items: center; gap: 2px; }
-  @media (max-width: 560px) { #init, #hp { grid-template-columns: 1fr; } }
+  /* The starting point: a two-up grid of number fields, set once and locked. */
+  #init { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+  #init label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; }
+  @media (max-width: 560px) { #init { grid-template-columns: 1fr; } }
+  /* The hyperparameter sliders, in their three groups. */
+  #hp h3 { font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--nr-ink-2); margin: 14px 0 8px; }
+  #hp h3:first-child { margin-top: 0; }
 
   /* The run controls: the biggest targets on the page, because they are
      pressed while watching the car rather than the screen. */
@@ -30,21 +34,20 @@
   .hint { text-align: center; font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--nr-ink-3); margin-top: 6px; }
   button:disabled + .hint { opacity: 0.4; }
   .readout { font-size: 13px; color: var(--nr-ink-2); white-space: pre-line; }
-  #eqs, #gains { font-family: var(--nr-font-mono); font-size: 13px; line-height: 1.75; }
   #durrule { font-weight: 700; }
 </style>
 </head>
 <body>
 <header class="nr-header">
-  <a class="nr-logo" id="home" href="/" aria-label="NeoRacer, back to the apps page">
+  <a class="nr-logo" href="/" aria-label="NeoRacer, back to the apps page">
     <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
     <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
   </a>
   <span class="nr-divider"></span>
   <h1 class="nr-title">Episodic Policy Search</h1>
   <div class="nr-meta">
-    <button type="button" class="nr-btn small" onclick="post('/learner', {action:'revert_best'})">Revert to best</button>
-    <button type="button" class="nr-btn danger small" onclick="if(confirm('Reset everything? Gains to nominal, speed to floor, charts and ledger cleared (old ledger is archived on the car).')) post('/learner', {action:'reset'})">Reset learner</button>
+    <button type="button" class="nr-btn small" onclick="send('/learner', {action:'revert_best'})">Revert to best</button>
+    <button type="button" class="nr-btn danger small" onclick="if(confirm('Reset everything? Gains to nominal, speed to floor, charts and ledger cleared (old ledger is archived on the car).')) send('/learner', {action:'reset'})">Reset learner</button>
     <div class="nr-seg" role="group" aria-label="Theme">
       <button type="button" data-theme-pick="dark">Dark</button>
       <button type="button" data-theme-pick="light">Light</button>
@@ -88,7 +91,7 @@
     <section class="nr-panel" aria-label="Run">
       <div class="phase" id="phase">IDLE</div>
       <div>
-        <button type="button" id="b_start" class="nr-btn primary big" onclick="post('/episode/start')">START RUN</button>
+        <button type="button" id="b_start" class="nr-btn primary big" onclick="send('/episode/start')">START RUN</button>
         <div class="hint">space</div>
       </div>
       <div class="runs">
@@ -103,29 +106,32 @@
       </div>
       <div class="nr-actions">
         <button type="button" class="nr-btn small" id="b_disc" onclick="label('discard')">Discard</button>
-        <button type="button" class="nr-btn small" id="b_undo" onclick="post('/episode/undo')">Undo</button>
+        <button type="button" class="nr-btn small" id="b_undo" onclick="send('/episode/undo')">Undo</button>
       </div>
-      <div class="readout" id="gains"></div>
+      <div class="nr-readout" id="gains"></div>
     </section>
 
     <section class="nr-panel" aria-labelledby="t-hyper">
       <h2 class="nr-panel-title" id="t-hyper">Hyperparameters</h2>
-      <div id="hp"></div>
-      <div class="nr-actions">
-        <button type="button" class="nr-btn primary small" onclick="applyHyper()">Apply</button>
-        <button type="button" class="nr-btn small" onclick="post('/save').then(() => { note('Saved to the car profile'); toast('Saved to the car profile'); })">Save</button>
-        <button type="button" class="nr-btn small" onclick="post('/load').then(() => { built = false; note('Loaded'); toast('Loaded'); })">Load</button>
+      <div id="hp">
+        <h3>Learning Rate</h3>
+        <div id="hp_rate"></div>
+        <h3>Speed Staircase</h3>
+        <div id="hp_stair"></div>
+        <h3>Cost Function</h3>
+        <div id="hp_cost"></div>
       </div>
-      <span class="readout" id="hpnote"></span>
-      <p class="nr-note">Press Apply before Save. Save writes the values the tuner is
-      running now, so anything typed but not applied will not be saved.</p>
+      <div class="nr-actions">
+        <button type="button" class="nr-btn primary small" onclick="saveTune()">Save</button>
+        <button type="button" class="nr-btn small" onclick="loadTune()">Load</button>
+      </div>
     </section>
   </div>
 
   <div class="col nr-span-8">
     <section class="nr-panel" aria-labelledby="t-eqs">
       <h2 class="nr-panel-title" id="t-eqs">Policy Equations</h2>
-      <div class="readout" id="eqs"></div>
+      <div class="nr-readout" id="eqs"></div>
     </section>
 
     <section class="nr-panel" aria-labelledby="t-stair">
@@ -149,57 +155,47 @@
     </section>
   </div>
 </main>
-<div id="nr-toast" role="status"></div>
 
 <script>
-const HYPER_GROUPS = [
-  ['Learning Rate', ['sigma0', 'sigma_min', 'sigma_max', 'a_up', 'a_down', 'sigma_kick']],
-  ['Speed Staircase', ['speed_step', 'confirm_runs', 'speed_backoff', 'patience', 'speed_floor', 'speed_max']],
-  ['Cost Function', ['duration_slack']],
+'use strict';
+const { $, setHtml, toast } = NrUi;
+// The hyperparameters, in the three groups the panel shows. Each is a slider
+// that applies while dragging (tune.js posts /params); the app keeps the
+// floors under the ceilings and the sliders follow what it holds.
+const RATE = [
+  { key: 'sigma0', tip: 'Learning rate at the start (after Reset)', min: 0.01, max: 1, step: 0.01 },
+  { key: 'sigma_min', tip: 'Learning rate floor. Raise it if learning feels slow', min: 0.01, max: 0.5, step: 0.01 },
+  { key: 'sigma_max', tip: 'Learning rate ceiling. Lower it if proposals swing too far', min: 0.1, max: 1.5, step: 0.05 },
+  { key: 'a_up', tip: 'Learning rate grows by this on every success', min: 1, max: 2, step: 0.01 },
+  { key: 'a_down', tip: 'Learning rate shrinks by this on every fail. Near 1.0: small steps', min: 0.5, max: 1, step: 0.01 },
+  { key: 'sigma_kick', tip: 'Learning rate bump each time the speed goes up', min: 1, max: 3, step: 0.1 },
 ];
-const HYPER = HYPER_GROUPS.flatMap(([, ks]) => ks);
+const STAIR = [
+  { key: 'speed_step', tip: 'Speed goes up by this after confirm_runs successes in a row', min: 0.01, max: 0.2, step: 0.01 },
+  { key: 'confirm_runs', tip: 'Successes in a row before the speed goes up', min: 1, max: 10, step: 1, int: true },
+  { key: 'speed_backoff', tip: 'Speed goes down by this after patience fails in a row', min: 0.01, max: 0.2, step: 0.01 },
+  { key: 'patience', tip: 'Fails in a row before the speed backs off', min: 1, max: 10, step: 1, int: true },
+  { key: 'speed_floor', tip: 'Lowest speed. Reset starts here', min: 0, max: 1, step: 0.01 },
+  { key: 'speed_max', tip: 'Hard cap. The instructor sets this for the room', min: 0, max: 1, step: 0.01 },
+];
+const COST = [
+  { key: 'duration_slack', tip: 'A pass slower than best lap times this counts as slow and is rejected', min: 1, max: 2, step: 0.01 },
+];
+const forms = [
+  NrTune.sliders($('hp_rate'), RATE),
+  NrTune.sliders($('hp_stair'), STAIR),
+  NrTune.sliders($('hp_cost'), COST),
+];
 const GAIN_COLORS = { kp: '#FF0033', kd: '#FFC847', speed_kp: '#7EC8E3', speed_kd: '#FFFFFF' };
 // The charts are drawn light on the dark instrument surface, in both themes.
-const FONT = '600 11px "Space Grotesk", Arial, sans-serif';
-const TIPS = {
-  sigma0: 'Learning rate at the start (after Reset).',
-  a_up: 'Learning rate grows by this on every success.',
-  a_down: 'Learning rate shrinks by this on every fail. Near 1.0 = small steps.',
-  sigma_min: 'Learning rate floor. Raise if learning feels slow.',
-  sigma_max: 'Learning rate ceiling. Lower if proposals swing too far.',
-  speed_step: 'Speed goes up by this after confirm_runs successes in a row.',
-  speed_backoff: 'Speed goes down by this after patience fails in a row.',
-  patience: 'Fails in a row before the speed backs off.',
-  confirm_runs: 'Successes in a row before the speed goes up.',
-  sigma_kick: 'Learning rate bump each time the speed goes up.',
-  speed_floor: 'Lowest speed. Reset starts here.',
-  speed_max: 'Hard cap. The instructor sets this for the room.',
-  duration_slack: 'A pass slower than best lap times this counts as slow and is rejected.',
-};
-let built = false, last = null;
+const FONT = NrUi.font(11);
+let last = null;
 
-document.getElementById('home').href = `${location.protocol}//${location.hostname}:8080/`;
-
-function post(path, body) {
-  return fetch(path, { method: 'POST', body: body ? JSON.stringify(body) : null })
-    .then(() => update());
-}
-
-// Confirms Save and Load, so an unsaved tune is never a guess.
-function toast(msg) {
-  const t = document.getElementById('nr-toast');
-  t.textContent = msg; t.classList.add('show');
-  clearTimeout(window.toastTimer);
-  window.toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
-}
-
-// One open tip at a time, and a tap outside closes it.
-document.addEventListener('click', (e) => {
-  const hit = e.target.closest ? e.target.closest('.nr-info') : null;
-  document.querySelectorAll('.nr-info.open').forEach((el) => { if (el !== hit) el.classList.remove('open'); });
-  if (hit) hit.classList.toggle('open');
-});
-function label(result) { return post('/episode/label', { result }); }
+// A press shows at once: the poll asks again as soon as the app has answered.
+function send(path, body) { return NrApi.post(path, body).then(() => state.now()); }
+function label(result) { return send('/episode/label', { result }); }
+function saveTune() { send('/save').then(() => toast('Saved to the car profile.')); }
+function loadTune() { send('/load').then(() => toast('Loaded.')); }
 
 const INIT_KEYS = ['kp', 'kd', 'speed_kp', 'speed_kd', 'start_speed',
                    'width', 'window', 'side_weight', 'lookahead'];
@@ -207,54 +203,26 @@ let initFilled = false;
 
 function setInit() {
   const out = {};
-  for (const k of INIT_KEYS) out[k] = parseFloat(document.getElementById('init_' + k).value);
-  post('/init', out).then(() => { built = false; initFilled = false; });
+  for (const k of INIT_KEYS) out[k] = parseFloat($('init_' + k).value);
+  send('/init', out).then(() => { initFilled = false; });
 }
 
 function refreshInit(d) {
   const locked = d.init_locked;
   for (const k of INIT_KEYS) {
-    const el = document.getElementById('init_' + k);
+    const el = $('init_' + k);
     el.disabled = locked;
     if (!initFilled && document.activeElement !== el) el.value = d.init[k];
   }
   if (!locked) initFilled = true;
-  document.getElementById('b_init').disabled = locked;
-  document.getElementById('initnote').textContent = locked
+  $('b_init').disabled = locked;
+  $('initnote').textContent = locked
     ? 'Locked. Reset to change.'
     : 'Set before the first run. Locks once set.';
 }
 
-function note(msg) {
-  document.getElementById('hpnote').textContent = msg + ' at ' + new Date().toLocaleTimeString();
-}
-
-function applyHyper() {
-  const out = {};
-  for (const k of HYPER) out[k] = parseFloat(document.getElementById('hp_' + k).value);
-  fetch('/hyper', { method: 'POST', body: JSON.stringify(out) })
-    .then(r => r.json()).then(d => {
-      const corrected = HYPER.filter(k => d.hyper[k] !== out[k]);
-      built = false;  // re-render with the values the server actually holds
-      note(corrected.length
-        ? 'Applied, corrected: ' + corrected.map(k => `${k}=${d.hyper[k]}`).join(', ')
-        : 'Applied');
-      update();
-    });
-}
-
-function buildHyper(h) {
-  if (built) return;
-  built = true;
-  document.getElementById('hp').innerHTML = HYPER_GROUPS.map(([g, ks]) =>
-    `<h3>${g}</h3>` +
-    ks.map(k =>
-      `<label><span class="rowline">${k}<span class="nr-info" tabindex="0">i<span class="tip">${TIPS[k]}</span></span></span><input id="hp_${k}" class="nr-input" type="number" step="any" value="${h[k]}"></label>`
-    ).join('')).join('');
-}
-
 function drawStaircase(hist) {
-  const c = document.getElementById('stair'), x = c.getContext('2d');
+  const c = $('stair'), x = c.getContext('2d');
   x.clearRect(0, 0, c.width, c.height);
   if (!hist.length) return;
   const eps = hist.map(h => h.ep);
@@ -276,7 +244,7 @@ function drawStaircase(hist) {
 }
 
 function drawGains(hist) {
-  const c = document.getElementById('gainc'), x = c.getContext('2d');
+  const c = $('gainc'), x = c.getContext('2d');
   x.clearRect(0, 0, c.width, c.height);
   if (!hist.length || !last) return;
   const nom = { kp: 0.5, kd: 4.0, speed_kp: 0.18, speed_kd: 0.05 };
@@ -310,7 +278,7 @@ function drawGains(hist) {
 function drawDurations(hist) {
   // Fails surviving longer = steering improving before the first lap.
   // Successes getting faster = pace improving at the held speed.
-  const c = document.getElementById('durc'), x = c.getContext('2d');
+  const c = $('durc'), x = c.getContext('2d');
   x.clearRect(0, 0, c.width, c.height);
   const rows = hist.filter(h => h.duration != null);
   if (!rows.length) return;
@@ -349,79 +317,76 @@ function fmtGains(g) {
   return g ? Object.entries(g).map(([k, v]) => `${k} ${v}`).join('  ') : '';
 }
 
-function update() {
-  return fetch('/state').then(r => r.json()).then(d => {
-    last = d;
-    document.getElementById('phase').textContent = d.phase +
-      (d.phase === 'RUNNING' ? '  (car driving)' : '') +
-      (!d.baselined && (d.phase === 'ARMED' || d.phase === 'RUNNING')
-        ? '  BASELINE RUN: your exact starting gains' : '');
-    document.getElementById('ep').textContent = d.episode;
-    document.getElementById('spd').textContent = d.speed;
-    document.getElementById('sig').textContent = d.sigma;
-    document.getElementById('pstar').textContent = d.pstar ?? '?';
-    document.getElementById('obs').textContent = d.observed ?? 'n/a';
-    document.getElementById('best').textContent = d.best_speed ?? 'none';
-    document.getElementById('bestlap').textContent = d.best_lap ? d.best_lap + 's' : 'none';
-    const p = d.phase;
-    document.getElementById('b_start').disabled = p !== 'IDLE';
-    document.getElementById('b_succ').disabled = !(p === 'RUNNING' || p === 'AWAITING_LABEL');
-    document.getElementById('b_fail').disabled = !(p === 'RUNNING' || p === 'AWAITING_LABEL');
-    document.getElementById('b_disc').disabled = !(p === 'ARMED' || p === 'RUNNING' || p === 'AWAITING_LABEL');
-    document.getElementById('b_undo').disabled = !(p === 'IDLE' && d.can_undo);
-    document.getElementById('gains').textContent =
-      `incumbent:  ${fmtGains(d.incumbent)}` +
-      (d.armed ? `\narmed:      ${fmtGains(d.armed)}  at speed ${d.armed_speed}` : '') +
-      (d.best_lap ? `\nbest lap at this speed: ${d.best_lap}s` : '') +
-      (d.telemetry && d.telemetry.scan_seen
-        ? `\nlive: error ${d.telemetry.error ?? '?'}  steer ${d.telemetry.steer}  throttle ${d.telemetry.speed_cmd}`
-        : '\nlive: no lidar data');
-    buildHyper(d.hyper);
-    refreshInit(d);
-    const g = d.armed || d.incumbent, hy = d.hyper;
-    const src = d.armed ? 'armed proposal' : 'incumbent';
-    const pl = d.plant, tv = d.telemetry || {};
-    const spd = d.armed_speed ?? d.speed;
-    const gate = d.best_lap
-      ? `lap <= ${d.best_lap} * ${hy.duration_slack} = ${(d.best_lap * hy.duration_slack).toFixed(1)}s`
-      : `first pass at this speed sets the bar`;
-    document.getElementById('eqs').textContent =
-      `CONTROLLER (every scan, using the ${src}):\n` +
-      `  steer    = kp*err + kd*derr          = ${g.kp}*err + ${g.kd}*derr\n` +
-      `  target   = speed * max_mps * road/lookahead = ${spd} * ${pl.max_mps} * road/${pl.lookahead}` +
-      `  (target m/s)\n` +
-      `  throttle += speed_kp*(target - v_odom) + speed_kd*dv = ${g.speed_kp}*(...) + ${g.speed_kd}*(...)` +
-      `,  v_odom = ${tv.v ?? '?'} m/s${tv.odom_fresh === false ? '  [ODOM STALE: car will not drive]' : ''}\n` +
-      `\nSEARCH (each episode):\n` +
-      `  propose:  gains_new = gains + sigma*N(0,1),  sigma = ${d.sigma}\n` +
-      `  COST:     success = SUCCESS pressed AND ${gate}\n` +
-      `  win:      keep gains_new,   sigma = min(sigma*${hy.a_up}, ${hy.sigma_max})\n` +
-      `  lose:     keep old gains,   sigma = max(sigma*${hy.a_down}, ${hy.sigma_min})`;
-    const hist = d.history.filter(h => h.outcome !== 'discard');
-    drawStaircase(hist);
-    drawGains(hist);
-    drawDurations(hist);
-    const _thr = d.best_lap ? (d.best_lap * d.hyper.duration_slack).toFixed(1) : null;
-    document.getElementById('durrule').textContent = _thr
-      ? `lap <= ${_thr}s = SUCCESS  |  above ${_thr}s = SLOW   (best ${d.best_lap}s x slack ${d.hyper.duration_slack}; a faster lap auto-updates the best)`
-      : 'no successful lap at this speed yet: the first success sets the bar';
-    document.getElementById('ledger').innerHTML = hist.slice(-12).reverse().map(h =>
-      `<tr><td>${h.ep}</td><td>${h.t ?? ''}</td><td>${h.speed}</td>
-       <td><span class="nr-badge ${h.outcome === 'success' ? 'ok' : h.outcome === 'slow' ? 'warn' : 'err'}">${h.outcome}</span></td>
-       <td>${h.sigma}</td><td>${h.gains.kp}</td><td>${h.gains.kd}</td>
-       <td>${h.gains.speed_kp}</td><td>${h.gains.speed_kd}</td><td>${h.duration ?? ''}</td><td>${h.distance ?? ''}</td></tr>`).join('');
-  }).catch(() => {});
+function render(d) {
+  last = d;
+  $('phase').textContent = d.phase +
+    (d.phase === 'RUNNING' ? '  (car driving)' : '') +
+    (!d.baselined && (d.phase === 'ARMED' || d.phase === 'RUNNING')
+      ? '  BASELINE RUN: your exact starting gains' : '');
+  $('ep').textContent = d.episode;
+  $('spd').textContent = d.speed;
+  $('sig').textContent = d.sigma;
+  $('pstar').textContent = d.pstar ?? '?';
+  $('obs').textContent = d.observed ?? 'n/a';
+  $('best').textContent = d.best_speed ?? 'none';
+  $('bestlap').textContent = d.best_lap ? d.best_lap + 's' : 'none';
+  const p = d.phase;
+  $('b_start').disabled = p !== 'IDLE';
+  $('b_succ').disabled = !(p === 'RUNNING' || p === 'AWAITING_LABEL');
+  $('b_fail').disabled = !(p === 'RUNNING' || p === 'AWAITING_LABEL');
+  $('b_disc').disabled = !(p === 'ARMED' || p === 'RUNNING' || p === 'AWAITING_LABEL');
+  $('b_undo').disabled = !(p === 'IDLE' && d.can_undo);
+  $('gains').textContent =
+    `incumbent:  ${fmtGains(d.incumbent)}` +
+    (d.armed ? `\narmed:      ${fmtGains(d.armed)}  at speed ${d.armed_speed}` : '') +
+    (d.best_lap ? `\nbest lap at this speed: ${d.best_lap}s` : '') +
+    (d.telemetry && d.telemetry.scan_seen
+      ? `\nlive: error ${d.telemetry.error ?? '?'}  steer ${d.telemetry.steer}  throttle ${d.telemetry.speed_cmd}`
+      : '\nlive: no lidar data');
+  for (const form of forms) form.sync(d.hyper);
+  refreshInit(d);
+  const g = d.armed || d.incumbent, hy = d.hyper;
+  const src = d.armed ? 'armed proposal' : 'incumbent';
+  const pl = d.plant, tv = d.telemetry || {};
+  const spd = d.armed_speed ?? d.speed;
+  const gate = d.best_lap
+    ? `lap <= ${d.best_lap} * ${hy.duration_slack} = ${(d.best_lap * hy.duration_slack).toFixed(1)}s`
+    : `first pass at this speed sets the bar`;
+  $('eqs').textContent =
+    `CONTROLLER (every scan, using the ${src}):\n` +
+    `  steer    = kp*err + kd*derr          = ${g.kp}*err + ${g.kd}*derr\n` +
+    `  target   = speed * max_mps * road/lookahead = ${spd} * ${pl.max_mps} * road/${pl.lookahead}` +
+    `  (target m/s)\n` +
+    `  throttle += speed_kp*(target - v_odom) + speed_kd*dv = ${g.speed_kp}*(...) + ${g.speed_kd}*(...)` +
+    `,  v_odom = ${tv.v ?? '?'} m/s${tv.odom_fresh === false ? '  [ODOM STALE: car will not drive]' : ''}\n` +
+    `\nSEARCH (each episode):\n` +
+    `  propose:  gains_new = gains + sigma*N(0,1),  sigma = ${d.sigma}\n` +
+    `  COST:     success = SUCCESS pressed AND ${gate}\n` +
+    `  win:      keep gains_new,   sigma = min(sigma*${hy.a_up}, ${hy.sigma_max})\n` +
+    `  lose:     keep old gains,   sigma = max(sigma*${hy.a_down}, ${hy.sigma_min})`;
+  const hist = d.history.filter(h => h.outcome !== 'discard');
+  drawStaircase(hist);
+  drawGains(hist);
+  drawDurations(hist);
+  const _thr = d.best_lap ? (d.best_lap * d.hyper.duration_slack).toFixed(1) : null;
+  $('durrule').textContent = _thr
+    ? `lap <= ${_thr}s = SUCCESS  |  above ${_thr}s = SLOW   (best ${d.best_lap}s x slack ${d.hyper.duration_slack}; a faster lap auto-updates the best)`
+    : 'no successful lap at this speed yet: the first success sets the bar';
+  setHtml('ledger', hist.slice(-12).reverse().map(h =>
+    `<tr><td>${h.ep}</td><td>${h.t ?? ''}</td><td>${h.speed}</td>
+     <td><span class="nr-badge ${h.outcome === 'success' ? 'ok' : h.outcome === 'slow' ? 'warn' : 'err'}">${h.outcome}</span></td>
+     <td>${h.sigma}</td><td>${h.gains.kp}</td><td>${h.gains.kd}</td>
+     <td>${h.gains.speed_kp}</td><td>${h.gains.speed_kd}</td><td>${h.duration ?? ''}</td><td>${h.distance ?? ''}</td></tr>`).join(''));
 }
 
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
-  if (e.code === 'Space') { e.preventDefault(); post('/episode/start'); }
+  if (e.code === 'Space') { e.preventDefault(); send('/episode/start'); }
   if (e.code === 'KeyS') label('success');
   if (e.code === 'KeyF') label('fail');
 });
 
-update();
-setInterval(update, 500);
+const state = NrApi.poll('/state', 500, render);
 </script>
 </body>
 </html>

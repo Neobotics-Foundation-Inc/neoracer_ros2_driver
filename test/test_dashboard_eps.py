@@ -331,3 +331,35 @@ def test_a_width_of_zero_does_not_stop_the_scan_callback(eps, node, cfg):
     node.session.go()
     node._scan_cb(blind_rear_scan())
     assert node._speed > 0.0
+
+
+def test_the_page_runs_on_the_kit(eps):
+    text = (eps.BASE / 'eps.html').read_text()
+    for script in ('ui.js', 'api.js', 'tune.js'):
+        assert f'/ui/{script}?v={{{{asset}}}}' in text, script
+    # The kit loads after the theme and before the page's own script.
+    assert text.index('/ui/theme.js') < text.index('/ui/ui.js') < text.index('<script>\n')
+    assert 'NrApi.poll(' in text and 'NrApi.post(' in text and 'NrTune.sliders(' in text
+    # No helpers of its own, no logo line (home.js points every logo home),
+    # and no Apply: the sliders apply while dragging.
+    for gone in (
+        'function post(',
+        'function toast(',
+        'setInterval(',
+        'id="home"',
+        "$('home')",
+        ':8080/',
+        'Apply',
+        'nr-info',
+    ):
+        assert gone not in text, gone
+    assert '<a class="nr-logo" href="/"' in text
+
+
+def test_every_slider_is_a_hyperparameter(eps):
+    text = (eps.BASE / 'eps.html').read_text()
+    keys = set(re.findall(r"\{ key: '(\w+)'", text))
+    assert keys == set(eps.HYPER_KEYS)
+    # The two counts are whole numbers on the page as in the tuning.
+    for key in eps.TUNING.int_keys:
+        assert re.search(rf"key: '{key}'.*int: true", text), key
