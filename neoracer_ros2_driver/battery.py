@@ -35,6 +35,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from itertools import pairwise
 from math import isfinite
+from pathlib import Path
 from statistics import median
 from typing import Any
 
@@ -135,6 +136,14 @@ class BatteryConfig:
         return (
             self.plausible_min_cell_volts * cells < volts < self.plausible_max_cell_volts * cells
         )
+
+
+def load_config(directory: Path | None = None) -> BatteryConfig:
+    """Return config/battery.yaml with the car profile's override on top."""
+    from neoracer_ros2_driver import car_profile, paths
+
+    params = car_profile.node_params('battery', 'battery_guard', directory or paths.config_dir())
+    return BatteryConfig.from_params(params)
 
 
 @dataclass(frozen=True)

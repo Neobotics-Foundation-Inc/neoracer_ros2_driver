@@ -40,7 +40,7 @@ import argparse
 from collections import deque
 from collections.abc import Sequence
 import csv
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import logging
 from math import isfinite
 import os
@@ -57,7 +57,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from battery_alert import Announcer  # noqa: E402
 import battery_display  # noqa: E402
-from neoracer_ros2_driver import car_profile, data_root  # noqa: E402
+from neoracer_ros2_driver import battery, data_root  # noqa: E402
 from neoracer_ros2_driver.battery import (  # noqa: E402
     BatteryConfig,
     CapacityLearner,
@@ -305,16 +305,13 @@ def csv_row(sample: Sample | None, guard: Guard, event: str) -> list[str]:
 def load_config(
     warn_cell_volts: float | None = None, floor_cell_volts: float | None = None
 ) -> BatteryConfig:
-    """Return config/battery.yaml with the car profile's override on top."""
-    from ament_index_python.packages import get_package_share_directory
-
-    config_dir = Path(get_package_share_directory('neoracer_ros2_driver')) / 'config'
-    params = car_profile.node_params('battery', 'battery_guard', config_dir)
+    """Return the battery settings, with --warn-cell-volts and --floor-cell-volts on top."""
+    cfg = battery.load_config()
     if warn_cell_volts is not None:
-        params['warn_cell_volts'] = warn_cell_volts
+        cfg = replace(cfg, warn_cell_volts=warn_cell_volts)
     if floor_cell_volts is not None:
-        params['floor_cell_volts'] = floor_cell_volts
-    return BatteryConfig.from_params(params)
+        cfg = replace(cfg, floor_cell_volts=floor_cell_volts)
+    return cfg
 
 
 def main(argv: list[str] | None = None) -> int:
