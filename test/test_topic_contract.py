@@ -130,7 +130,7 @@ SCAN_READERS = (
     End('autonomy_node', f'{AUTONOMY_NODE}:188 (raw)', BE),
     End('slam_toolbox', 'launch/autonomy.launch.py (sensor data QoS)', BE),
     End('AMCL', 'launch/autonomy.launch.py localizer:=amcl (sensor data QoS)', BE),
-    _viewer(415, 'qos_profile_sensor_data', BE),
+    _viewer(413, 'qos_profile_sensor_data', BE),
 )
 DRIVE_WRITERS = (End(LIB, 'library/real/drive_real.py:27 (depth 1)', REL),) + tuple(
     _dash(name, script, line, 'depth 1', REL)
@@ -377,7 +377,7 @@ TABLE = (
             End(LIB, 'library/real/slam_real.py:50 (latched)', REL, TL),
             End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:83 (latched)', REL, TL),
             End('8080 dashboard', 'scripts/dashboard.py:188 (latched)', REL, TL),
-            _viewer(412, 'latched', REL, TL),
+            _viewer(410, 'latched', REL, TL),
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:159 (latched)', REL, TL),
         ),
         evidence=(
@@ -410,7 +410,7 @@ TABLE = (
         publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:208', REL),),
         subscribers=(
             End(LIB, 'library/real/slam_real.py:53 (depth 10)', REL),
-            _viewer(413, 'depth 10'),
+            _viewer(411, 'depth 10'),
         ),
         evidence=(
             (AUTONOMY_NODE, "create_publisher(PoseWithCovarianceStamped, '/autonomy/pose', 10)"),
@@ -428,7 +428,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/slam_real.py:56 (latched)', REL, TL),
             End('autonomy_node', f'{AUTONOMY_NODE}:201 (latched, localization)', REL, TL),
-            _viewer(414, 'latched', REL, TL),
+            _viewer(412, 'latched', REL, TL),
         ),
         evidence=(SLAM_NODE, SLAM_LOCALIZER, MAP_SERVER, ('config/amcl.yaml', 'topic_name: map')),
         note=f'{SLAM}; slam_toolbox and map_server publish it latched, as upstream',
@@ -452,7 +452,7 @@ TABLE = (
         '/autonomy/global_localization',
         'std_srvs/srv/Trigger',
         publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:217 (server)', REL),),
-        subscribers=(_viewer(418, 'client'),),
+        subscribers=(_viewer(416, 'client'),),
         evidence=(
             (
                 AUTONOMY_NODE,
