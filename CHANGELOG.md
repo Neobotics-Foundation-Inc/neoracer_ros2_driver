@@ -7,6 +7,7 @@ All notable changes to this project. Format: Keep a Changelog
 
 ### Changed
 - `racecar status` reads `~/.config/racecar/networking.env` through the shared KEY=VALUE reader, which also accepts single quotes and spaces around the equals sign.
+- `racecar calibrate dynamics` drives nine runs: straight at 0.62, 0.75, 0.875 and 1.0 m/s, in reverse at 0.62, 0.75 and 1.0 m/s (keys `..._rev025`, `..._rev05` and `..._rev10`, with a negative steady speed), and the two circles. A reverse run starts at the far end of the straight path with the car's rear along it and drives backward; the step says to keep 5 m clear behind the car. Each run's bag also records `/encoder/speed`, `/odom`, `/mux_out`, `/battery/voltage` and `/tf`, so the simulator can fit its speed loop to the whole rise and stop.
 
 ### Fixed
 - With `odometry.source: integrated`, the integrator behind `/odom/integrated` drops a sample whose speed or yaw rate is not a finite number, keeps the pose and the clock, counts the drop and logs a warning at most once every 5 s. Before, one `nan` token in a state frame held the pose at NaN until the controller restarted. The default `firmware` source is unchanged.
