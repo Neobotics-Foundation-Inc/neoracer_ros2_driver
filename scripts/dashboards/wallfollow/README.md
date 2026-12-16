@@ -53,7 +53,7 @@ The speed slider is the throttle. At 0 the steering is 0 too, so the servo holds
 
 ## Parameters
 
-wallfollow.yaml. Save rewrites the numbers in place, so the comments in the file survive.
+wallfollow.yaml. Save rewrites the numbers in place, so the comments in the file survive, and appends a setting the saved file lacks. `mode` is never written.
 
 | Key | Notes |
 | --- | --- |

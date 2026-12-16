@@ -98,7 +98,7 @@ linefollow.yaml, flat, in the order the dashboard shows them:
 | detection | min_area, process_width | smallest contour that counts, in pixels at process_width |
 | topics and preview | camera_topic, preview_width, preview_quality | `/camera/color` on the latest driver, `/camera` on older cars |
 
-Save rewrites the numbers in place, so the comments in the yaml survive. The values are the ones a lab passes to `rc_utils.find_contours` and `rc_utils.crop`; copy them straight into a student's line follower.
+Save rewrites the numbers in place, so the comments in the yaml survive, and appends a setting the saved file lacks. The values are the ones a lab passes to `rc_utils.find_contours` and `rc_utils.crop`; copy them straight into a student's line follower.
 
 ## Known conflicts on the car
 
