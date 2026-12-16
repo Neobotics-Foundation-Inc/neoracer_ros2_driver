@@ -1,5 +1,6 @@
 """Tests for scripts/labkit.py: marks, tuning load and save, run logs."""
 
+import math
 import threading
 
 from conftest import load_script
@@ -126,6 +127,22 @@ class TestTuning:
         tuning.update({'kp': 1.5})
         tuning.save()
         assert tuning.path.read_text() == 'speed: 0.2\nkp: 1.5\ncount: 3\n'
+
+    def test_update_skips_a_value_that_is_not_a_finite_number(self, tuning):
+        # The clamp alone would turn a NaN speed into 1.0; int() would stop on
+        # a NaN count.
+        tuning.update({'speed': 0.2})
+        before = dict(tuning.params)
+        assert tuning.update({'speed': math.nan, 'kp': math.inf, 'count': math.nan}) == []
+        assert tuning.params == before
+
+    def test_the_profile_skips_a_value_that_is_not_a_finite_number(self, tuning):
+        tuning.path.parent.mkdir(parents=True)
+        tuning.path.write_text('speed: .nan\nkp: .inf\ncount: 5\n')
+        tuning.load()
+        assert tuning.params['speed'] == 0.0  # the shipped value, which cannot drive
+        assert tuning.params['kp'] == 0.5
+        assert tuning.params['count'] == 5
 
 
 class TestRunLog:

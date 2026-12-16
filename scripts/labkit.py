@@ -22,7 +22,7 @@ import threading
 import time
 from typing import Any
 
-from neoracer_ros2_driver import car_profile, data_root
+from neoracer_ros2_driver import car_profile, data_root, limits
 import yaml
 
 T0 = time.monotonic()
@@ -119,9 +119,14 @@ class Tuning:
         """Read the shipped file, then the profile file on top; mark a reload that changed."""
         with self._lock:
             before = json.dumps(self.params, sort_keys=True)
-            self.params.update(yaml.safe_load(self.defaults.read_text()))
+            # Both files pass through the NeoRacer's guard, so a `.nan` in the
+            # profile file leaves the shipped value, where `clean` would have
+            # clamped it to its top (min(1.0, nan) is 1.0).
+            self.params.update(limits.drop_non_finite(yaml.safe_load(self.defaults.read_text())))
             if self.path.exists():
-                self.params.update(yaml.safe_load(self.path.read_text()) or {})
+                self.params.update(
+                    limits.drop_non_finite(yaml.safe_load(self.path.read_text()) or {})
+                )
             self._clean(self.params)
             if before != '{}' and before != json.dumps(self.params, sort_keys=True):
                 self._marks.add('yaml load')
@@ -137,6 +142,9 @@ class Tuning:
 
     def update(self, data: dict[str, Any]) -> list[str]:
         """Apply a posted subset of the tunables; return the change labels."""
+        # The NeoRacer drops a NaN or infinite value before the casts, so the
+        # old value stays, where `clean` would have clamped it to its top.
+        data = limits.drop_non_finite(data)
         with self._lock:
             before = dict(self.params)
             for k in self.keys:
