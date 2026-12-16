@@ -24,9 +24,10 @@ level, lower under load and higher at rest, does not cycle in and out of
 it. Stale or implausible readings never warn, and an implausible reading
 never counts in the median, so the board's reading on USB power alone,
 about 1 V, never pulls the median down once a pack is connected. Every
-reading is appended to a CSV under <data root>/health/battery/, flushed per
-line so a power cut loses at most one. Runs as neoracer-battery-guard.service,
-independent of teleop.
+reading is appended to a CSV under <data root>/health/battery/ from a writer
+thread, flushed per line, so a drive that stalls never holds up the level and
+a power cut loses at most the rows still queued. Runs as
+neoracer-battery-guard.service, independent of teleop.
 
 Bench check from the driver folder, with the service stopped:
 --warn-cell-volts 4.3 raises the first level above the pack voltage for the
