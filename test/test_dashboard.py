@@ -730,9 +730,10 @@ class TestHttp:
         srv = ThreadingHTTPServer(('127.0.0.1', 0), dashboard.DashboardHandler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
 
-        def request(method, path, body=None):
+        def request(method, path, body=None, headers=None):
             conn = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=5)
-            conn.request(method, path, body=None if body is None else json.dumps(body))
+            body = None if body is None else json.dumps(body)
+            conn.request(method, path, body=body, headers=headers or {})
             resp = conn.getresponse()
             return resp.status, resp.getheader('Content-Type'), resp.read()
 
@@ -757,6 +758,15 @@ class TestHttp:
 
     def test_unknown_post_routes_are_404(self, server):
         assert server('POST', '/api/override', {'action': 'start'})[0] == 404
+
+    def test_a_post_from_another_site_is_refused(self, server, dashboard, monkeypatch):
+        opened = []
+        monkeypatch.setattr(dashboard, 'open_app', lambda target: (opened.append(target), 'ok'))
+        monkeypatch.setattr(dashboard, '_refresh_apps', lambda: None)
+        foreign = {'Origin': 'http://evil.example'}
+        status, _, body = server('POST', '/api/open', {'app': 'wallfollow'}, foreign)
+        assert status == 403 and body == b'Not allowed from this page.'
+        assert opened == []
 
 
 TELEOP, AUTONOMY = 'neoracer-teleop.service', 'neoracer-autonomy.service'

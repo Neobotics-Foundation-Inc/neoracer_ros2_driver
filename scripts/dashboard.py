@@ -1351,6 +1351,8 @@ class DashboardHandler(webui.AppHandler):
         self.send(200, frame, 'image/jpeg', cache='no-store')
 
     def do_POST(self) -> None:  # noqa: N802
+        if self.refuse_cross_site():
+            return
         route = urlparse(self.path).path
         if route == '/api/clear-apps':
             ok, message = clear_apps()

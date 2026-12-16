@@ -514,6 +514,21 @@ class TestIdleGate:
         assert not gate.check()
 
 
+def test_every_app_refuses_cross_site_posts():
+    """Every app with a POST handler calls refuse_cross_site: 8080, the map viewer, the labs."""
+    import yaml
+
+    registry = yaml.safe_load((SCRIPTS.parent / 'config' / 'apps.yaml').read_text())
+    labs = [
+        SCRIPTS / 'dashboards' / a['dir'] / a['script'] for a in registry['apps'] if 'dir' in a
+    ]
+    assert labs
+    for path in [SCRIPTS / 'dashboard.py', SCRIPTS / 'mapview.py', *labs]:
+        text = path.read_text()
+        if 'def do_POST' in text:
+            assert 'self.refuse_cross_site()' in text, path.name
+
+
 def test_refuse_cross_site(webui):
     import http.client
     from http.server import ThreadingHTTPServer

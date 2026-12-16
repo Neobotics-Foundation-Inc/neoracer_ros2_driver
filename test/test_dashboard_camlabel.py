@@ -44,9 +44,9 @@ def server(cl, dataset):
     srv.server_close()
 
 
-def post(url, body=None):
+def post(url, body=None, headers=None):
     data = json.dumps(body).encode() if body is not None else b''
-    req = urllib.request.Request(url, data=data, method='POST')
+    req = urllib.request.Request(url, data=data, method='POST', headers=headers or {})
     with urllib.request.urlopen(req, timeout=5) as r:
         return r.read()
 
@@ -108,6 +108,14 @@ def test_a_snap_with_no_frame_yet_is_refused(cl, server, monkeypatch):
     with pytest.raises(urllib.error.HTTPError) as err:
         post(server + '/snap')
     assert err.value.code == 503
+
+
+def test_a_post_from_another_site_is_refused(cl, server, dataset, monkeypatch):
+    monkeypatch.setattr(cl, '_live', bytes(jpeg_frame().data))
+    with pytest.raises(urllib.error.HTTPError) as err:
+        post(server + '/snap', headers={'Origin': 'http://evil.example'})
+    assert err.value.code == 403
+    assert list((dataset / 'unlabeled').glob('*')) == []
 
 
 def test_unlabeled_numbers_are_never_reused(cl, dataset):

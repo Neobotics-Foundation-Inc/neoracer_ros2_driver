@@ -234,6 +234,8 @@ class Handler(webui.AppHandler):
             self.send_error(404)
 
     def do_POST(self) -> None:
+        if self.refuse_cross_site():
+            return
         if self.path == '/snap':
             with _lock:
                 data = _live

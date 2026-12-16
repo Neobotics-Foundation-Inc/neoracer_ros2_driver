@@ -601,6 +601,8 @@ class Handler(webui.AppHandler):
             self.send(200, png, 'image/png')
 
     def do_POST(self) -> None:  # noqa: N802
+        if self.refuse_cross_site():
+            return
         path = urlparse(self.path).path
         try:
             body = self.read_json()

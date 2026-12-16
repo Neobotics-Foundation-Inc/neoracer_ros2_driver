@@ -7,6 +7,7 @@ detection callback and the timer are driven by hand.
 """
 
 import math
+import urllib.error
 
 from conftest import load_dashboard, post_json
 import pytest
@@ -111,6 +112,14 @@ def test_a_posted_value_that_is_not_a_finite_number_is_skipped(pp, params):
     body = {'speed': math.nan, 'angle_kp': math.inf, 'angle_kd': 0.2}
     assert post_json(pp.Handler, '/params', body) == b'ok'
     assert params == {**before, 'angle_kd': 0.2}
+
+
+def test_a_post_from_another_site_is_refused(pp, params):
+    before, foreign = dict(params), {'Origin': 'http://evil.example'}
+    with pytest.raises(urllib.error.HTTPError) as err:
+        post_json(pp.Handler, '/params', {'angle_kd': 0.2}, headers=foreign)
+    assert err.value.code == 403
+    assert params == before
 
 
 def test_the_largest_confident_box_is_the_target(pp, node):

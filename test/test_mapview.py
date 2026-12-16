@@ -354,9 +354,11 @@ def server(mv, root):
     srv.server_close()
 
 
-def request(srv, method, path, body=None):
+def request(srv, method, path, body=None, headers=None):
     conn = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=5)
-    conn.request(method, path, body=None if body is None else json.dumps(body))
+    conn.request(
+        method, path, body=None if body is None else json.dumps(body), headers=headers or {}
+    )
     res = conn.getresponse()
     data = res.read()
     conn.close()
@@ -416,6 +418,12 @@ class TestHttp:
     def test_clear_trail(self, mv, server):
         res, _ = request(server, 'POST', '/api/trail/clear', {})
         assert res.status == 200 and mv.Handler.viewer.cleared == 1
+
+    def test_a_post_from_another_site_is_refused(self, mv, server):
+        pose, foreign = {'x': 1, 'y': 2, 'yaw': 0.5}, {'Origin': 'http://evil.example'}
+        res, data = request(server, 'POST', '/api/pose', pose, foreign)
+        assert res.status == 403 and data == b'Not allowed from this page.'
+        assert mv.Handler.viewer.poses == []
 
     def test_unknown_path(self, server):
         assert request(server, 'GET', '/nope')[0].status == 404
