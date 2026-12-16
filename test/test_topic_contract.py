@@ -104,7 +104,7 @@ CAMERA_READERS = (
     _dash('linefollow', 'linefollow', 180),
     _dash('pursuit', 'pursuit', 120),
     _dash('smartfollow', 'smartfollow', 254),
-    _dash('webteleop', 'teleop', 209),
+    _dash('webteleop', 'teleop', 207),
     End('inference_node', 'neoracer_ros2_driver/inference_node.py:264', BE),
     _overview(65),
 )
@@ -112,14 +112,14 @@ ODOM_READERS = (
     _dash('eps', 'eps', 398),
     _dash('linefollow', 'linefollow', 181),
     _dash('smartfollow', 'smartfollow', 253),
-    _dash('webteleop', 'teleop', 218),
+    _dash('webteleop', 'teleop', 216),
     _dash('wallfollow', 'wallfollow', 104),
 )
 SCAN_READERS = (
     End(LIB, 'library/real/lidar_real.py:40 (qos_profile_sensor_data)', BE),
     _dash('eps', 'eps', 397),
     _dash('smartfollow', 'smartfollow', 252),
-    _dash('webteleop', 'teleop', 217),
+    _dash('webteleop', 'teleop', 215),
     _dash('wallfollow', 'wallfollow', 103),
     _overview(66),
     End(
@@ -139,7 +139,7 @@ DRIVE_WRITERS = (End(LIB, 'library/real/drive_real.py:27 (depth 1)', REL),) + tu
         ('linefollow', 'linefollow', 179),
         ('pursuit', 'pursuit', 119),
         ('smartfollow', 'smartfollow', 251),
-        ('webteleop', 'teleop', 208),
+        ('webteleop', 'teleop', 206),
         ('wallfollow', 'wallfollow', 102),
     )
 )
@@ -220,7 +220,7 @@ TABLE = (
         subscribers=(
             End(LIB, PHYSICS, BE),
             _overview(67),
-            _dash('webteleop', 'teleop', 220, 'qos_profile_sensor_data, raw'),
+            _dash('webteleop', 'teleop', 218, 'qos_profile_sensor_data, raw'),
             End(
                 'racecar health shake and poke',
                 'scripts/health_watch.py:248 (qos_profile_sensor_data)',
@@ -243,7 +243,7 @@ TABLE = (
         publishers=(End('controller_node', f'{CONTROLLER}:248', BE),),
         subscribers=(
             End(LIB, PHYSICS, BE),
-            _dash('webteleop', 'teleop', 220, 'qos_profile_sensor_data, raw'),
+            _dash('webteleop', 'teleop', 218, 'qos_profile_sensor_data, raw'),
         ),
         evidence=(
             (CONTROLLER, "create_publisher(MagneticField, '/mag', qos_profile_sensor_data)"),
@@ -265,7 +265,7 @@ TABLE = (
         publishers=(End('controller_node', f'{CONTROLLER}:221', REL),),
         subscribers=(
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
-            _dash('webteleop', 'teleop', 224, 'depth 10', REL),
+            _dash('webteleop', 'teleop', 222, 'depth 10', REL),
             End('8080 dashboard', 'scripts/dashboard.py:200 (depth 10)', REL),
             End('battery guard', 'scripts/battery_guard.py:389 (depth 10)', REL),
             End('racecar health', 'scripts/health.py:281 (depth 10)', REL),
@@ -320,7 +320,7 @@ TABLE = (
             End(LIB, 'library/real/vision_real.py:39 (depth 10)', BE),
             _dash('pursuit', 'pursuit', 121, 'depth 10', REL),
             _dash('smartfollow', 'smartfollow', 255, 'depth 10', REL),
-            _dash('webteleop', 'teleop', 214, 'qos_profile_sensor_data'),
+            _dash('webteleop', 'teleop', 212, 'qos_profile_sensor_data'),
         ),
         evidence=(
             (
@@ -482,7 +482,7 @@ TABLE = (
         'std_msgs/msg/String',
         publishers=(
             End(LIB, 'library/real/display_real.py:53 (depth 1)', REL),
-            _dash('webteleop', 'teleop', 225, 'depth 1', REL),
+            _dash('webteleop', 'teleop', 223, 'depth 1', REL),
         ),
         subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:91', REL),),
         evidence=(

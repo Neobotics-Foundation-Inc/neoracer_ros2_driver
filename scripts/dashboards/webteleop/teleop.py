@@ -57,10 +57,8 @@ import time
 from typing import Any
 
 from ackermann_msgs.msg import AckermannDriveStamped
-import cv2
 from nav_msgs.msg import Odometry
-from neoracer_ros2_driver import apps, frames
-import numpy as np
+from neoracer_ros2_driver import apps, frames, imaging
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -318,12 +316,7 @@ class TeleopNode(Node):
         if now - self._last_preview < 1.0 / PREVIEW_RATE_HZ:
             return
         self._last_preview = now
-        if msg.encoding == 'jpeg':
-            arr = cv2.imdecode(np.frombuffer(bytes(msg.data), np.uint8), cv2.IMREAD_COLOR)
-        else:
-            arr = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.width, -1)
-            if msg.encoding == 'rgb8':
-                arr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+        arr = imaging.bgr(msg)
         if arr is None:
             return
         h, w = arr.shape[:2]
@@ -331,10 +324,9 @@ class TeleopNode(Node):
         with _lock:
             p = dict(_params)
         pw = int(p['preview_width'])
-        small = cv2.resize(arr, (pw, max(1, round(pw * h / w))))
-        quality = [cv2.IMWRITE_JPEG_QUALITY, int(p['preview_quality'])]
+        frame = imaging.jpeg(imaging.fit_width(arr, pw), p['preview_quality'])
         with _lock:
-            _preview = cv2.imencode('.jpg', small, quality)[1].tobytes()
+            _preview = frame
             _state['res'] = [w, h]
 
     def _det_cb(self, msg: Any) -> None:

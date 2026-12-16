@@ -74,18 +74,6 @@ def _msg_class(path: str) -> Any:
     return getattr(__import__(f'{pkg}.msg', fromlist=[name]), name)
 
 
-def image_array(msg: Any) -> np.ndarray | None:
-    """Return a raw sensor_msgs/Image as an HxWx3 BGR or HxW mono array, or None."""
-    h, w = msg.height, msg.width
-    buf = np.frombuffer(bytes(msg.data), dtype=np.uint8)
-    if msg.encoding in ('rgb8', 'bgr8'):
-        img = buf.reshape(h, msg.step)[:, : w * 3].reshape(h, w, 3)
-        return img[:, :, ::-1] if msg.encoding == 'rgb8' else img
-    if msg.encoding == 'mono8':
-        return buf.reshape(h, msg.step)[:, :w]
-    return None
-
-
 def scan_points(
     ranges: list[float], angle_min: float, angle_inc: float, mount: tuple[float, float, float]
 ) -> list[list[float]]:
@@ -371,8 +359,8 @@ class Overview:
         Return a JPEG of the latest frame from camera `name`; cached for max_age s.
 
         A JPEG frame, which is what the NeoRacer's camera node publishes, goes
-        through preview_jpeg. A raw frame (rgb8, bgr8, mono8) is scaled to
-        PREVIEW_WIDTH and encoded, as upstream does.
+        through preview_jpeg. A raw frame (rgb8, bgr8, mono8) is decoded by
+        imaging.bgr, scaled to PREVIEW_WIDTH and encoded, as upstream does.
         """
         with self._lock:
             cached = self._jpeg.get(name)
@@ -391,20 +379,12 @@ class Overview:
                 return None
             data = preview
         else:
-            img = image_array(msg)
+            from neoracer_ros2_driver import imaging
+
+            img = imaging.bgr(msg)
             if img is None:
                 return None
-            import cv2
-
-            scale = PREVIEW_WIDTH / img.shape[1]
-            small = cv2.resize(
-                img,
-                (PREVIEW_WIDTH, max(1, int(img.shape[0] * scale))),
-                interpolation=cv2.INTER_AREA,
-            )
-            data = cv2.imencode('.jpg', small, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])[
-                1
-            ].tobytes()
+            data = imaging.jpeg(imaging.fit_width(img, PREVIEW_WIDTH), JPEG_QUALITY)
         with self._lock:
             self._jpeg[name] = (data, time.monotonic())
         return data
