@@ -172,8 +172,8 @@ a hard-coded port or unit list is a bug.
    does).
 3. Server: `PORT = apps.port('<id>')`; the page and the handler follow the
    shared structure above, and `do_POST` starts with
-   `if self.refuse_cross_site(): return` (`test/test_webui.py` checks every
-   app in the registry for the call).
+   `if self.refuse_cross_site(): return` (`test/test_webui.py` checks the
+   8080 page, the map viewer and every lab in the registry for the call).
 4. Tests: a `test/test_dashboard_<id>.py` for the app's own logic; the
    registry tests in `test_apps.py` cover the rest.
 5. A lab dashboard: `labkit.Tuning` and `labkit.RunLog` with the app's lock,
