@@ -297,7 +297,7 @@ class TestFill:
         text = (webui.WEB_DIR / 'footer.js').read_text()
         assert 'unknown' not in text.split('*/', 1)[1] and 'if (about.firmware) show(' in text
         assert "insertAdjacentHTML('beforeend', '<span>Firmware <b></b></span>')" in text
-        assert '/ProjectVer=([^,\\s]+)/' in text and '/V\\d+(?:\\.\\d+)*/i' in text
+        assert '/ProjectVer=([^,\\s]+)/' in text and '/_V(\\d+(?:\\.\\d+)*)/' in text
         assert 'firmware.title = full' in text and "addEventListener('click'" in text
         assert 'NEORACER_V1.2-20260714-gab06ac4' in text and 'reads "V1.2"' in text
 

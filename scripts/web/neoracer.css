@@ -220,7 +220,7 @@ code, pre, .nr-mono { font-family: var(--nr-font-mono); }
 .nr-badge.ok { background: var(--nr-ok); color: var(--nr-ink-on-ok); }
 .nr-badge.warn { background: var(--nr-warn); color: var(--nr-ink-on-warn); }
 .nr-badge.err { background: var(--nr-red); color: var(--nr-ink-on-red); }
-.nr-badge.off { background: var(--nr-surface-2); color: var(--nr-ink-2); }
+.nr-badge.off, .nr-badge.info { background: var(--nr-surface-2); color: var(--nr-ink-2); }
 
 /* ── The summary: the page's numbers in its own ink turned over, no status color ── */
 .nr-summary { container-type: inline-size; background: var(--nr-ink); color: var(--nr-page); border-radius: var(--nr-radius-panel); padding: 24px 28px; }

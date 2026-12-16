@@ -30,8 +30,8 @@
   // two. A build name with no version in it is shown whole.
   function words(payload) {
     const build = (/ProjectVer=([^,\s]+)/.exec(payload) || [])[1] || payload;
-    const version = /V\d+(?:\.\d+)*/i.exec(build);
-    return { short: version ? version[0] : build, full: payload };
+    const version = /_V(\d+(?:\.\d+)*)/.exec(build);
+    return { short: version ? 'V' + version[1] : build, full: payload };
   }
 
   function show(payload) {
@@ -43,9 +43,11 @@
       });
     }
     const { short, full } = words(payload);
+    // A poll keeps the form the last click chose.
+    const expanded = 'short' in firmware.dataset && firmware.textContent !== firmware.dataset.short;
     firmware.dataset.short = short;
     firmware.title = full;
-    firmware.textContent = short;
+    firmware.textContent = expanded ? full : short;
   }
 
   async function poll() {
