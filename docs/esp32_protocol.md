@@ -22,7 +22,8 @@ odometry as separate lines. The driver parses both.
 | `m` | `m x y z` | magnetometer (Gauss) | `/mag` (sensor_msgs/MagneticField) |
 
 The firmware also emits admin chatter (`FW...`, `DIAG...`, `LINK...`, `link`
-acks, `OK`, `ERROR`); the driver ignores it. Any other unknown prefix is
+acks, `OK`, `ERROR`); the driver ignores it, apart from the `FW_VERSION:` reply
+to `fw version` (below), which is a board reply. Any other unknown prefix is
 logged once per tag and counted in the controller's link report on
 `/diagnostics` (`unknown_lines`). If you see "firmware protocol may be newer
 than this driver", the firmware grew a frame this parser does not know yet. A
@@ -106,6 +107,24 @@ board's trim:
 
 The driver's own `steering_trim_deg` stays 0; a car that had one gets it folded
 into the board's trim by `racecar calibrate steering`.
+
+## Board commands: the firmware version
+
+| Command | Reply |
+|---|---|
+| `fw version` | `FW_VERSION: ProjectVer=NEORACER_V1.2-20260714-gab06ac4, Proto=1.1` |
+
+`ProjectVer` names the firmware build and `Proto` the version of the line
+protocol above. The controller sends `fw version` once after the port opens
+and again after each reopen, on the start schedule of `trim get` and under
+the same stillness rule: the version is asked once the trim read is over, on
+the same tick, with its own five attempts 2 s apart. It latches the text
+after the prefix on `/controller/firmware` (`std_msgs/String`, latched, so a
+reader that starts later gets it): `ProjectVer=..., Proto=...`. The link
+report on `/diagnostics` carries the two values as `firmware` and `protocol`,
+empty until the board answers. A board that does not answer is logged once,
+and nothing else changes. No version is hard-coded, so an older board shows
+what it answers, or nothing. The driver sends no other `fw` line.
 
 ## IMU axes
 
