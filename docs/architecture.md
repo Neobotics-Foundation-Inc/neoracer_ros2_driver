@@ -355,10 +355,10 @@ levels through `battery.load_config`, the reader the guard itself uses
 top): under the first warns, under the stronger fails. The link step is
 upstream's over the controller's report (`controller_link`): a parse
 failure stands in for a CRC failure, an unknown line for skipped bytes.
-The nvme step keeps the
-write and read-back, the free space and the kernel log, and leaves out
-upstream's mount, data root placement and SMART rows: the Jetson boots from
-its drive, the data root is in the home folder, and the car has no nvme-cli.
+The nvme step keeps the write and read-back, the free space and the kernel
+log, and leaves out upstream's mount, data root placement and SMART rows:
+the Jetson boots from its drive, the data root is in the home folder, and
+the car has no nvme-cli.
 
 `shake` and `poke` run `health_watch.Watch`: four threads (the input rail
 from the INA3221 about 20 times a second; a 1 s loop for the over-current counters
