@@ -387,7 +387,14 @@ switch in the page, since they read the tune panel differently).
   raised again leaves the car still until a target is seen.
 - eps learns the dynamic gap follower's four gains with a (1+1) evolution
   strategy from one Success or Fail press per run; its ledger resumes a
-  session after a restart.
+  session after a restart. Its hyperparameters are a `labkit.Tuning`
+  (sliders on the page through `/params`, Save and Load through the kit, the
+  `nominal` block merged key by key in its clamp function), its `/drive` goes
+  through `labkit.drive_msg` with zeros in every phase but a run, and its gap
+  follower turns scan angles by the lidar yaw through `frames.raw_rad`. The
+  ledger, the session history and the starting point are its own: the
+  starting point writes the `nominal` block, which the kit's save does not
+  reach, and locks until Reset.
 - smartfollow runs wallfollow's dynamic gap follower and pursuit's car
   follower side by side, with an arbiter that hands the car to the car
   follower while a target was seen within `target_hold`.
