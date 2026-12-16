@@ -547,3 +547,70 @@ class TestIdleGate:
         t[0] += 16.0
         assert not gate.check()
 
+
+# The lab dashboards upstream moved onto the kit, by folder and page.
+LABS = {
+    'teleop': 'webteleop/teleop',
+    'linefollow': 'linefollow/linefollow',
+    'wallfollow': 'wallfollow/wallfollow',
+}
+
+
+def _lab_page(name):
+    return (SCRIPTS / 'dashboards' / f'{LABS[name]}.html').read_text()
+
+
+class TestPageKit:
+    @pytest.mark.parametrize('name', list(LABS))
+    def test_labs_use_the_shared_kit(self, name):
+        text = _lab_page(name)
+        for script in ('ui.js', 'api.js', 'tune.js', 'logs.js'):
+            assert f'/ui/{script}?v=' in text, script
+        for gone in (
+            'function post(',
+            'const $ = (id)',
+            'let busy = false',
+            'function loadLog(',
+            'function toast(',
+            'getComputedStyle(',
+            'label.slider',
+            "'#FF0033'",
+            'Space Grotesk',
+        ):
+            assert gone not in text, gone
+        assert 'NrApi.poll(' in text and 'NrLogs.mount(' in text and 'NrTune.sliders(' in text
+
+    def test_wallfollow_tunes_with_sliders(self):
+        text = _lab_page('wallfollow')
+        assert 'type="number"' not in text and 'Apply' not in text
+
+    @pytest.mark.parametrize('name', list(LABS))
+    def test_every_slider_is_a_setting_the_app_takes(self, name):
+        from conftest import load_dashboard
+
+        folder = LABS[name].split('/')[0]
+        module = load_dashboard(folder, f'{name}.py')
+        keys = set(re.findall(r"\{ key: '(\w+)'", _lab_page(name)))
+        keys |= set(re.findall(r"(?:lo|hi): '(\w+)'", _lab_page(name)))
+        assert keys and keys <= set(module.TUNE_KEYS), keys - set(module.TUNE_KEYS)
+
+    def test_camera_label_and_the_other_pages_share_the_helpers(self):
+        # Camera label has no tuning and no logs; it takes ui.js and api.js,
+        # as do the 8080 page, the launch page, the map viewer and the terminal.
+        for page in (
+            'dashboards/camlabel/camlabel.html',
+            'dashboard.html',
+            'dashboard_launch.html',
+            'mapview.html',
+            'terminal.html',
+        ):
+            text = (SCRIPTS / page).read_text()
+            assert '/ui/ui.js?v={{asset}}' in text and '/ui/api.js?v={{asset}}' in text, page
+            for gone in ('const $ = (id)', "'Lost contact with the car.'", 'localStorage'):
+                assert gone not in text, (page, gone)
+        # lidar.js reads the theme's colors through the kit, so its pages load ui.js first.
+        lidar = (SCRIPTS / 'web' / 'lidar.js').read_text()
+        assert 'NrUi.token' in lidar and 'getComputedStyle' not in lidar
+        for name in ('teleop', 'wallfollow'):
+            text = _lab_page(name)
+            assert text.index('/ui/ui.js') < text.index('/ui/lidar.js'), name

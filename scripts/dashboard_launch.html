@@ -7,6 +7,8 @@
 <link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/ui/neoracer.css?v={{asset}}">
 <script src="/ui/theme.js?v={{asset}}"></script>
+<script src="/ui/ui.js?v={{asset}}"></script>
+<script src="/ui/api.js?v={{asset}}"></script>
 <script src="/ui/battery.js?v={{asset}}" defer></script>
 <style>
   /* This page only: one app opening, its tile in yellow while it starts and a bar that fills. */
@@ -41,7 +43,7 @@
 </main>
 <script>
 'use strict';
-const $ = (id) => document.getElementById(id);
+const { $ } = NrUi;
 const id = new URLSearchParams(location.search).get('app') || '';
 const LIMIT_MS = 60000;
 const POLL_MS = 500;
@@ -78,11 +80,9 @@ async function launch() {
   $('glyph').innerHTML = `<svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg#${app.icon}"/></svg>`;
   $('title').textContent = `Opening ${app.name}...`;
   try {
-    const r = await (await fetch('/api/open', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: id }),
-    })).json();
+    const r = await (await NrApi.post('/api/open', { app: id })).json();
     if (!r.ok) { fail(r.message); return; }
-  } catch (err) { fail('Lost contact with the car.'); return; }
+  } catch (err) { fail(NrApi.LOST); return; }
 
   const t0 = Date.now();
   for (;;) {

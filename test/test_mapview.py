@@ -432,9 +432,11 @@ class TestNeoRacerPage:
     def test_uses_only_icons_the_shared_set_has(self, mv, page):
         icons = (mv.webui.WEB_DIR / 'icons.svg').read_text()
         ids = set(re.findall(r'<symbol id="([\w-]+)"', icons))
-        # Icons in the markup, the status pills' icons, and each button's glyph.
+        # Icons in the markup, the status pills' icons (the kit's STATUS_ICON
+        # in ui.js, which the page's pills draw), and each button's glyph.
+        kit = (mv.webui.WEB_DIR / 'ui.js').read_text()
         used = set(re.findall(r'icons\.svg#([\w-]+)"', page))
-        used |= set(re.findall(r"(?:ok|warn|err|off): '([\w-]+)'", page))
+        used |= set(re.findall(r"(?:ok|warn|err|off|info): '([\w-]+)'", kit))
         used |= set(re.findall(r", '([\w-]+)'\)\);", page))
         assert {'plus', 'check', 'save', 'target', 'layers'} <= used
         assert used <= ids, used - ids

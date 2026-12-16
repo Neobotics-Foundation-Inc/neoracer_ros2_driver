@@ -7,6 +7,8 @@
 <link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/ui/neoracer.css?v={{asset}}">
 <script src="/ui/theme.js?v={{asset}}"></script>
+<script src="/ui/ui.js?v={{asset}}"></script>
+<script src="/ui/api.js?v={{asset}}"></script>
 <script src="/ui/battery.js?v={{asset}}" defer></script>
 <style>
 :root {
@@ -133,14 +135,10 @@ main.maps-open #hint { left: calc(min(340px, 80%) + var(--nr-space-3)); }
 
 <script>
 'use strict';
-const $ = (id) => document.getElementById(id);
+const { $, esc, icon, pill, setHtml } = NrUi;
 const canvas = $('view');
 const ctx = canvas.getContext('2d');
-const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const icon = (name) => `<svg class="nr-icon"><use href="/ui/icons.svg#${name}"/></svg>`;
-// kind: ok | warn | err | off, each with its icon and word.
-const pill = (kind, word) => `<span class="nr-badge ${kind}">${icon({ ok: 'check', warn: 'alert', err: 'cross', off: 'info' }[kind])}${esc(word)}</span>`;
+const css = NrUi.token;
 
 // View: screen = (world - center) * scale, y up.
 const view = { cx: 0, cy: 0, scale: 40, fitted: false };
@@ -343,7 +341,7 @@ $('center').onclick = () => {
 };
 
 $('cleartrail').onclick = async () => {
-  try { await fetch('/api/trail/clear', { method: 'POST', body: '{}' }); } catch (err) { /* the next poll shows it */ }
+  try { await NrApi.post('/api/trail/clear'); } catch (err) { /* the next poll shows it */ }
   trail = { id: -1, from: 0, points: [] };
   draw();
 };
@@ -378,12 +376,7 @@ async function finishPose(x, y, yaw) {
 }
 
 // -- requests --
-async function post(url, body) {
-  try {
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    return await res.json();
-  } catch (err) { return { ok: false, message: String(err) }; }
-}
+const post = NrApi.postJson;
 function report(r) { flash(r.message || (r.ok ? 'done' : 'failed'), r.ok ? 'info' : 'bad'); }
 // A flash message shows for FLASH_MS over the standing banner (over-current, hot, mapping cap).
 const FLASH_MS = 4000;
@@ -393,7 +386,7 @@ function showBanner() {
   const b = $('banner'), s = state.status || {}, sys = state.sys || {};
   let msg = null;
   if (flashMsg && Date.now() < flashMsg.until) msg = flashMsg;
-  else if (lostContact) msg = { text: 'Lost contact with the car.', kind: 'bad' };
+  else if (lostContact) msg = { text: NrApi.LOST, kind: 'bad' };
   // The Jetson's over-current counters rose during this run (the supply sagged under load).
   else if (sys.throttled_this_run && sys.throttled_this_run.length) msg = { text: 'Over-current throttling during this run. Check the battery and its connector. This run is not valid.', kind: 'bad' };
   else if (sys.temp_c != null && sys.hot_c != null && sys.temp_c >= sys.hot_c) msg = { text: `Jetson is hot (${sys.temp_c.toFixed(0)} C).`, kind: 'warn' };
@@ -541,8 +534,6 @@ $('loadgo').onclick = () => {
 
 // -- status --
 // Polled at 10 Hz: touch the DOM only when the markup changes.
-const shown = new Map();
-function setHtml(id, html) { if (shown.get(id) !== html) { shown.set(id, html); $(id).innerHTML = html; } }
 function showStatus() {
   const s = state.status || {}, mode = s.mode || 'off';
   const active = mode === 'mapping' || mode === 'localization';
