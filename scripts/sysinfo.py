@@ -75,6 +75,8 @@ INPUT_SAMPLE_SEC = 0.05
 # RealSense driver's per-stream rates here; the NeoRacer's camera node
 # reports none.
 LINK_STATUS_NAME = 'controller: esp32 link'
+# Text values in the link report, left out of its numeric form.
+LINK_TEXT_KEYS = frozenset({'firmware', 'protocol'})
 DIAGNOSTIC_RATE_NAMES: dict[str, tuple[str, ...]] = {
     LINK_STATUS_NAME: ('/imu/fused', '/odom', '/encoder/speed'),
 }
@@ -181,13 +183,16 @@ def read_link_status(msg: Any) -> dict[str, float] | None:
 
     Keys: rate_hz, gap_ms (both the last second), longest_gap_ms, and the
     counters since the controller started (frames, parse_failures,
-    unknown_lines, reconnects); level is 0 OK, 1 WARN, 2 ERROR.
+    unknown_lines, reconnects); level is 0 OK, 1 WARN, 2 ERROR. The text
+    values (firmware, protocol) are left out.
     """
     for status in msg.status:
         if status.name != LINK_STATUS_NAME:
             continue
         out: dict[str, float] = {}
         for value in status.values:
+            if value.key in LINK_TEXT_KEYS:
+                continue
             try:
                 key = 'rate_hz' if value.key == DIAGNOSTIC_RATE_KEY else value.key
                 out[key] = float(value.value)

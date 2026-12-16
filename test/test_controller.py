@@ -368,8 +368,10 @@ def test_board_replies_are_told_apart_from_the_data_stream():
     assert cl.is_board_reply(TRIM_GET_REPLY)
     assert cl.is_board_reply('OK: steering trim=-1.50deg save queued')
     assert cl.is_board_reply('ERROR: use trim get|set <deg>|reset')
+    assert cl.is_board_reply(FW_VERSION_REPLY)
     for line in ('s 0 0 0 0 0 0 0 0 0 0 1 0 0 9.8 0 0 0', 'b 11.7', 'r 1023', 'OK', 'ERROR'):
         assert not cl.is_board_reply(line)
+    assert not cl.is_board_reply('FW NEORACER banner')  # chatter, not a reply
 
 
 def test_the_set_command_has_two_decimals():
@@ -415,6 +417,46 @@ def test_only_a_motor_speed_of_zero_leaves_the_car_still():
     assert cl.motor_moving(0.01) and cl.motor_moving(-1.0)
     # NaN is not a stop the sender meant, so NaN drives (the board gets 0 for it).
     assert cl.motor_moving(float('nan'))
+
+
+# ---- Board firmware version (`fw version`) ----
+
+FW_VERSION_REPLY = 'FW_VERSION: ProjectVer=NEORACER_V1.2-20260714-gab06ac4, Proto=1.1'
+FW_VERSION_FIELDS = {'ProjectVer': 'NEORACER_V1.2-20260714-gab06ac4', 'Proto': '1.1'}
+
+
+def test_the_version_reply_gives_its_fields_and_its_payload():
+    assert cl.parse_fw_version(FW_VERSION_REPLY) == FW_VERSION_FIELDS
+    assert cl.fw_version_payload(FW_VERSION_REPLY) == (
+        'ProjectVer=NEORACER_V1.2-20260714-gab06ac4, Proto=1.1'
+    )
+
+
+def test_spaces_and_extra_fields_in_the_version_reply_are_taken():
+    line = 'FW_VERSION:ProjectVer = X-1 ,Proto=1.1,, Board=rev2 \n'
+    assert cl.parse_fw_version(line) == {'ProjectVer': 'X-1', 'Proto': '1.1', 'Board': 'rev2'}
+
+
+def test_a_version_reply_missing_a_field_gives_what_it_has():
+    assert cl.parse_fw_version('FW_VERSION: ProjectVer=X-1') == {'ProjectVer': 'X-1'}
+    assert cl.parse_fw_version('FW_VERSION: Proto=') == {'Proto': ''}
+
+
+@pytest.mark.parametrize(
+    'line',
+    [
+        'FW_VERSION:',
+        'FW_VERSION: ProjectVer',  # a field without an equals sign
+        'FW_VERSION: =1.1',  # a field without a key
+        'FW_VERSION: ProjectVer=X-1, Proto',  # one good field beside a malformed one
+        'FW NEORACER banner',
+        "ERROR: unknown command. Type 'help'",
+        TRIM_GET_REPLY,
+        '',
+    ],
+)
+def test_other_lines_are_not_a_version_reply(line):
+    assert cl.parse_fw_version(line) == {}
 
 
 # ---- The serial reader: link counting and the reopen path ----
@@ -495,6 +537,16 @@ class _Log:
     warn = error = info
 
 
+class _Timer:
+    """The start timer of the board reads; a reopened port resets it."""
+
+    def __init__(self):
+        self.resets = 0
+
+    def reset(self):
+        self.resets += 1
+
+
 def _reader(controller, monkeypatch, port, iterations):
     """Build a controller with only what read_serial_loop touches, run `iterations` times."""
     clock = _Clock()
@@ -518,6 +570,10 @@ def _reader(controller, monkeypatch, port, iterations):
     node._dispatch = lambda data, tag: node.dispatched.append(tag)
     node.replies = []
     node._board_reply = node.replies.append
+    node._board_firmware = {}
+    node._version_known = False
+    node._version_tries = 0
+    node._board_timer = _Timer()
     node.log = _Log()
     node.get_logger = lambda: node.log
     node.get_clock = lambda: SimpleNamespace(
@@ -603,6 +659,35 @@ def test_a_read_error_closes_the_port_and_opens_it_again(controller, monkeypatch
     }
     assert any('reconnecting' in line for line in node.log.lines)
     assert any('retrying every 1 s' in line for line in node.log.lines)
+    # The reopened port reads the board's firmware version again.
+    assert node._board_timer.resets == 1
+
+
+def test_the_version_reply_goes_to_the_command_not_the_chatter_filter(controller, monkeypatch):
+    port = _Port([b'FW NEORACER banner\n', FW_VERSION_REPLY.encode() + b'\n', STATE_LINE])
+    node, _clock = _reader(controller, monkeypatch, port, iterations=3)
+    node.read_serial_loop()
+    assert node.replies == [FW_VERSION_REPLY]
+    assert node.dispatched == ['s']
+    assert node._link.counts['unknown_lines'] == 0 and node._link.counts['frames'] == 1
+
+
+def test_the_link_report_carries_the_firmware_version_once_known(controller, monkeypatch):
+    node, clock = _reader(controller, monkeypatch, _Port([]), iterations=1)
+    clock.t += 1.0
+    node.read_serial_loop()
+    (status,) = node.published[0].status
+    values = {kv.key: kv.value for kv in status.values}
+    assert values['firmware'] == '' and values['protocol'] == ''
+    node._board_firmware = FW_VERSION_FIELDS
+    clock.t += 1.0
+    flags = iter([True])
+    monkeypatch.setattr(controller, 'rclpy', SimpleNamespace(ok=lambda: next(flags, False)))
+    node.read_serial_loop()
+    (status,) = node.published[1].status
+    values = {kv.key: kv.value for kv in status.values}
+    assert values['firmware'] == 'NEORACER_V1.2-20260714-gab06ac4'
+    assert values['protocol'] == '1.1' and values['frames'] == '0'
 
 
 def test_the_report_fails_while_the_port_is_closed(controller, monkeypatch):
