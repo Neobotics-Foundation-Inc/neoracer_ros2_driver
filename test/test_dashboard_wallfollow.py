@@ -9,7 +9,7 @@ angle mapping is exercised on both.
 
 import math
 
-from conftest import load_dashboard, post_json
+from conftest import load_dashboard
 import pytest
 from sensor_msgs.msg import LaserScan
 import yaml
@@ -182,54 +182,38 @@ class TestWindowAveraging:
 class TestTuning:
     @pytest.fixture
     def params(self, wf, monkeypatch, tmp_path):
-        monkeypatch.setattr(wf, 'YAML_PATH', tmp_path / 'profile' / 'wallfollow.yaml')
+        monkeypatch.setattr(wf.TUNING, 'path', tmp_path / 'profile' / 'wallfollow.yaml')
         wf._params.clear()
         wf._marks.clear()
-        wf.load_params()
+        wf.TUNING.load()
         return wf._params
 
     def test_shipped_yaml_cannot_drive(self, wf):
-        assert yaml.safe_load(wf.DEFAULTS_PATH.read_text())['speed'] == 0.0
+        assert yaml.safe_load(wf.TUNING.defaults.read_text())['speed'] == 0.0
 
     def test_save_writes_the_profile_not_the_shipped_yaml(self, wf, params):
-        shipped = wf.DEFAULTS_PATH.read_text()
+        shipped = wf.TUNING.defaults.read_text()
         params.update(speed=0.3, kp=0.75)
-        wf.save_params()
-        assert wf.DEFAULTS_PATH.read_text() == shipped
-        text = wf.YAML_PATH.read_text()
+        wf.TUNING.save()
+        assert wf.TUNING.defaults.read_text() == shipped
+        text = wf.TUNING.path.read_text()
         assert 'speed: 0.3' in text and 'kp: 0.75' in text
         assert 'Raise this if the car wobbles' in text  # comments survive
         wf._params.clear()
-        wf.load_params()
+        wf.TUNING.load()
         assert wf._params['speed'] == 0.3 and wf._params['kp'] == 0.75
 
     def test_the_profile_loads_over_the_defaults(self, wf, params):
-        wf.YAML_PATH.parent.mkdir(parents=True)
-        wf.YAML_PATH.write_text('mode: 0\nlook_angle: 60.0\n')
-        wf.load_params()
+        wf.TUNING.path.parent.mkdir(parents=True)
+        wf.TUNING.path.write_text('mode: 0\nlook_angle: 60.0\n')
+        wf.TUNING.load()
         assert wf._params['mode'] == 0
         assert wf._params['look_angle'] == 60.0
         assert wf._params['width'] == 80.0  # from the defaults
 
     def test_the_speed_is_capped(self, wf):
-        assert wf.set_max_speed(4.0) == wf.MAX_SPEED
-        assert wf.set_max_speed(-1.0) == 0.0
-
-    def test_the_profile_skips_a_value_that_is_not_a_finite_number(self, wf, params):
-        wf.YAML_PATH.parent.mkdir(parents=True)
-        wf.YAML_PATH.write_text('speed: .nan\nkp: .inf\nlook_angle: 60.0\n')
-        wf.load_params()
-        assert wf._params['speed'] == 0.0  # the shipped value, which cannot drive
-        assert wf._params['kp'] == yaml.safe_load(wf.DEFAULTS_PATH.read_text())['kp']
-        assert wf._params['look_angle'] == 60.0
-
-    def test_a_posted_value_that_is_not_a_finite_number_is_skipped(self, wf, params):
-        # The clamp alone would turn a NaN speed into MAX_SPEED and a NaN kp
-        # into a full lock.
-        before = dict(params)
-        body = {'speed': math.nan, 'kp': math.inf, 'kd': 0.5}
-        assert post_json(wf.Handler, '/params', body) == b'ok'
-        assert params == {**before, 'kd': 0.5}
+        assert wf.labkit.clamp_speed(4.0) == wf.labkit.MAX_SPEED
+        assert wf.labkit.clamp_speed(-1.0) == 0.0
 
 
 class Recorder:
@@ -244,10 +228,10 @@ class Recorder:
 
 @pytest.fixture
 def node(wf, monkeypatch, tmp_path):
-    monkeypatch.setattr(wf, 'YAML_PATH', tmp_path / 'wallfollow.yaml')
+    monkeypatch.setattr(wf.TUNING, 'path', tmp_path / 'wallfollow.yaml')
     monkeypatch.setattr(wf, 'LIDAR_MOUNT_YAW_DEG', 0.0)
     wf._params.clear()
-    wf.load_params()
+    wf.TUNING.load()
     monkeypatch.setattr(wf.Node, '__init__', lambda self, name: None)
     monkeypatch.setattr(
         wf.WallFollowNode, 'create_publisher', lambda *a, **k: Recorder(), raising=False

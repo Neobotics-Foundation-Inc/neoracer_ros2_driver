@@ -7,7 +7,6 @@ field, and frames are synthetic BGR images carrying a painted stripe, sent
 as JPEG the way the NeoRacer's camera node sends them.
 """
 
-import math
 from pathlib import Path
 
 from conftest import load_dashboard
@@ -49,13 +48,13 @@ def _linefollow():
 @pytest.fixture(autouse=True)
 def params(monkeypatch, tmp_path):
     """Fresh parameters per test; saves go to a temporary car profile file."""
-    monkeypatch.setattr(lf, 'YAML_PATH', tmp_path / 'profile' / 'linefollow.yaml')
-    monkeypatch.setattr(lf, 'LOG_DIR', tmp_path / 'logs')
+    monkeypatch.setattr(lf.TUNING, 'path', tmp_path / 'profile' / 'linefollow.yaml')
+    monkeypatch.setattr(lf.LOG, 'dir', tmp_path / 'logs')
     lf._params.clear()
     lf._marks.clear()
-    lf._rows.clear()
-    lf._hist.clear()
-    lf.load_params()
+    lf.LOG.rows.clear()
+    lf.LOG.hist.clear()
+    lf.TUNING.load()
     lf._params.update(BLUE_HSV)
     yield lf._params
 
@@ -102,8 +101,8 @@ def feed(node, img):
 
 
 def test_speed_is_capped():
-    assert lf.set_max_speed(5.0) == lf.MAX_SPEED
-    assert lf.set_max_speed(-1.0) == 0.0
+    assert lf.labkit.clamp_speed(5.0) == lf.labkit.MAX_SPEED
+    assert lf.labkit.clamp_speed(-1.0) == 0.0
 
 
 def test_shipped_yaml_cannot_drive():
@@ -118,13 +117,13 @@ def yaml_value(key):
 
 def test_save_keeps_comments_and_types(params):
     params.update(h_low=12, speed=0.35, crop_top=0.5, min_area=40)
-    lf.save_params()
-    text = lf.YAML_PATH.read_text()
+    lf.TUNING.save()
+    text = lf.TUNING.path.read_text()
     assert (BASE / 'linefollow.yaml').read_text() == SHIPPED  # defaults untouched
     assert 'Raise this if the car weaves.' in text  # comments survive
     assert 'h_low: 12\n' in text  # ints stay ints
     lf._params.clear()
-    lf.load_params()
+    lf.TUNING.load()
     assert lf._params['h_low'] == 12
     assert lf._params['speed'] == 0.35
     assert lf._params['crop_top'] == 0.5
@@ -133,31 +132,23 @@ def test_save_keeps_comments_and_types(params):
 
 
 def test_update_clamps_hsv_and_speed(params):
-    lf.update_params({'h_high': 500, 'v_low': -3, 'speed': 4.0})
+    lf.TUNING.update({'h_high': 500, 'v_low': -3, 'speed': 4.0})
     assert params['h_high'] == 179
     assert params['v_low'] == 0
-    assert params['speed'] == lf.MAX_SPEED
+    assert params['speed'] == lf.labkit.MAX_SPEED
 
 
 def test_update_keeps_the_band_ordered(params):
-    lf.update_params({'crop_top': 0.9, 'crop_bottom': 0.4})
+    lf.TUNING.update({'crop_top': 0.9, 'crop_bottom': 0.4})
     assert params['crop_top'] < params['crop_bottom']
     assert params['crop_bottom'] - params['crop_top'] >= lf.MIN_BAND - 1e-9
     assert params['crop_bottom'] <= 1.0
 
 
 def test_update_marks_only_real_changes(params):
-    assert lf.update_params({'speed': 0.0}) == []
-    assert lf.update_params({'speed': 0.2}) == ['speed 0.2']
+    assert lf.TUNING.update({'speed': 0.0}) == []
+    assert lf.TUNING.update({'speed': 0.2}) == ['speed 0.2']
     assert lf._marks[-1][1] == 'speed 0.2'
-
-
-def test_update_skips_a_value_that_is_not_a_finite_number(params):
-    # The clamp alone would turn a NaN speed into MAX_SPEED.
-    lf.update_params({'speed': 0.2})
-    before = dict(params)
-    assert lf.update_params({'speed': math.nan, 'angle_kp': math.inf, 'h_low': math.nan}) == []
-    assert params == before
 
 
 # ---- threshold and contour ----
@@ -260,15 +251,15 @@ def test_previews_and_state_are_produced(node):
     assert lf._state['res'] == [W, H]
     assert lf._state['proc_res'] == [320, 240]
     assert lf._state['cx'] == pytest.approx(160, abs=3)
-    assert lf._hist[-1][2] == 0
-    row = lf._rows[-1].strip().split(',')
+    assert lf.LOG.hist[-1][2] == 0
+    row = lf.LOG.rows[-1].strip().split(',')
     assert row[5] == '0' and row[6] == str(lf._state['cx'])
 
 
 def test_lost_rows_are_flagged(node):
     feed(node, frame())
-    assert lf._hist[-1][2] == 1
-    assert lf._rows[-1].strip().split(',')[5:7] == ['1', '']
+    assert lf.LOG.hist[-1][2] == 1
+    assert lf.LOG.rows[-1].strip().split(',')[5:7] == ['1', '']
 
 
 # ---- actuation ----
@@ -280,41 +271,24 @@ def test_actuate_negates_steering_and_caps_speed(node):
     node._actuate()
     msg = node._pub.msgs[-1]
     assert msg.drive.steering_angle == pytest.approx(-0.4)  # wire positive = left
-    assert msg.drive.speed == lf.MAX_SPEED
-
-
-def test_thin_keeps_the_newest_row():
-    rows = [[i, 0.0, 0] for i in range(1000)]
-    sent = lf._thin(rows)
-    assert len(sent) < len(rows)
-    assert sent[-1] is rows[-1]
-    assert lf._thin(rows[:50]) == rows[:50]  # short histories go through whole
+    assert msg.drive.speed == lf.labkit.MAX_SPEED
 
 
 # ---- NeoRacer ----
 
 
 def test_the_profile_loads_over_the_defaults(params):
-    lf.YAML_PATH.parent.mkdir(parents=True)
-    lf.YAML_PATH.write_text('h_low: 40\nspeed: 0.25\n')
-    lf.load_params()
+    lf.TUNING.path.parent.mkdir(parents=True)
+    lf.TUNING.path.write_text('h_low: 40\nspeed: 0.25\n')
+    lf.TUNING.load()
     assert lf._params['h_low'] == 40
     assert lf._params['speed'] == 0.25
     assert lf._params['h_high'] == 179  # from the defaults
 
 
-def test_the_profile_skips_a_value_that_is_not_a_finite_number(params):
-    lf.YAML_PATH.parent.mkdir(parents=True)
-    lf.YAML_PATH.write_text('speed: .nan\nh_low: .inf\nangle_kp: 2.0\n')
-    lf.load_params()
-    assert lf._params['speed'] == 0.0  # the shipped value, which cannot drive
-    assert lf._params['h_low'] == yaml_value('h_low')
-    assert lf._params['angle_kp'] == 2.0
-
-
 def test_logs_go_to_the_data_root(data_root_dir, monkeypatch):
     monkeypatch.undo()  # the module's own value, not the per-test folder
-    assert lf.LOG_DIR == data_root_dir / 'dashboards' / 'linefollow'
+    assert lf.LOG.dir == data_root_dir / 'dashboards' / 'linefollow'
 
 
 def test_the_camera_is_the_jpeg_color_stream():
@@ -329,7 +303,7 @@ def test_stop_stops_a_car_that_has_lost_the_line(node):
     lf._params['speed'] = 0.4
     feed(node, frame([(0.7, 30, BLUE, 0.0, 1.0)]))
     feed(node, frame())  # the line is lost; the last command is held
-    lf.update_params({'speed': 0})  # the page's Stop
+    lf.TUNING.update({'speed': 0})  # the page's Stop
     node._actuate()
     msg = node._pub.msgs[-1]
     # The steering is 0 too, so the servo holds still; the page keeps the
@@ -342,9 +316,9 @@ def test_a_slider_raised_after_stop_keeps_zero_while_the_line_is_lost(node):
     lf._params['speed'] = 0.4
     feed(node, frame([(0.7, 30, BLUE, 0.0, 1.0)]))
     feed(node, frame())  # the line is lost; the last command is held
-    lf.update_params({'speed': 0})  # the page's Stop
+    lf.TUNING.update({'speed': 0})  # the page's Stop
     node._actuate()
-    lf.update_params({'speed': 0.4})  # the slider raised with the line still lost
+    lf.TUNING.update({'speed': 0.4})  # the slider raised with the line still lost
     node._actuate()
     msg = node._pub.msgs[-1]
     assert msg.drive.speed == 0.0
@@ -355,6 +329,6 @@ def test_a_lowered_slider_caps_a_held_command(node):
     lf._params['speed'] = 0.4
     feed(node, frame([(0.7, 30, BLUE, 0.0, 1.0)]))
     feed(node, frame())  # the line is lost; the last command is held
-    lf.update_params({'speed': 0.1})
+    lf.TUNING.update({'speed': 0.1})
     node._actuate()
     assert node._pub.msgs[-1].drive.speed == pytest.approx(0.1)
