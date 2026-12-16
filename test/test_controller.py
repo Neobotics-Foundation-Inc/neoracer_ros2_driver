@@ -368,8 +368,10 @@ def test_board_replies_are_told_apart_from_the_data_stream():
     assert cl.is_board_reply(TRIM_GET_REPLY)
     assert cl.is_board_reply('OK: steering trim=-1.50deg save queued')
     assert cl.is_board_reply('ERROR: use trim get|set <deg>|reset')
+    assert cl.is_board_reply(FW_VERSION_REPLY)
     for line in ('s 0 0 0 0 0 0 0 0 0 0 1 0 0 9.8 0 0 0', 'b 11.7', 'r 1023', 'OK', 'ERROR'):
         assert not cl.is_board_reply(line)
+    assert not cl.is_board_reply('FW NEORACER banner')  # chatter, not a reply
 
 
 def test_the_set_command_has_two_decimals():
@@ -415,6 +417,45 @@ def test_only_a_motor_speed_of_zero_leaves_the_car_still():
     assert cl.motor_moving(0.01) and cl.motor_moving(-1.0)
     # NaN is not a stop the sender meant, so NaN drives (the board gets 0 for it).
     assert cl.motor_moving(float('nan'))
+
+
+# ---- Board firmware version (`fw version`) ----
+
+FW_VERSION_REPLY = 'FW_VERSION: ProjectVer=NEORACER_V1.2-20260714-gab06ac4, Proto=1.1'
+FW_VERSION_FIELDS = {'ProjectVer': 'NEORACER_V1.2-20260714-gab06ac4', 'Proto': '1.1'}
+
+
+def test_the_version_reply_gives_its_fields_and_its_payload():
+    assert cl.parse_fw_version(FW_VERSION_REPLY) == FW_VERSION_FIELDS
+    assert cl.fw_version_payload(FW_VERSION_REPLY) == (
+        'ProjectVer=NEORACER_V1.2-20260714-gab06ac4, Proto=1.1'
+    )
+
+
+def test_spaces_and_extra_fields_in_the_version_reply_are_taken():
+    line = 'FW_VERSION:ProjectVer = X-1 ,Proto=1.1,, Board=rev2 \n'
+    assert cl.parse_fw_version(line) == {'ProjectVer': 'X-1', 'Proto': '1.1', 'Board': 'rev2'}
+
+
+def test_a_version_reply_missing_a_field_gives_what_it_has():
+    assert cl.parse_fw_version('FW_VERSION: ProjectVer=X-1') == {'ProjectVer': 'X-1'}
+    assert cl.parse_fw_version('FW_VERSION: Proto=') == {'Proto': ''}
+
+
+@pytest.mark.parametrize(
+    'line',
+    [
+        'FW_VERSION:',
+        'FW_VERSION: ProjectVer',  # a field without an equals sign
+        'FW_VERSION: =1.1',  # a field without a key
+        'FW NEORACER banner',
+        "ERROR: unknown command. Type 'help'",
+        TRIM_GET_REPLY,
+        '',
+    ],
+)
+def test_other_lines_are_not_a_version_reply(line):
+    assert cl.parse_fw_version(line) == {}
 
 
 # ---- The serial reader: link counting and the reopen path ----
