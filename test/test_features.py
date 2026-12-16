@@ -71,6 +71,9 @@ class TestLaunchArgs:
     def test_running_without_arguments_means_on(self, features, tmp_path):
         assert features.running(tmp_path) == {'camera': True, 'detections': True}
 
+    def test_state_file_lives_in_the_car_profile(self, features, car_profile_dir):
+        assert features.state_file() == car_profile_dir / 'features.conf'
+
     def test_launch_script_reads_features_after_the_overlay(self):
         from pathlib import Path
 
