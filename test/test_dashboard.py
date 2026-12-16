@@ -1433,7 +1433,7 @@ class TestNetwork:
 
 class TestBatteryPillsFresh:
     def test_lost_contact_hides_the_pills(self, dashboard):
-        html = dashboard.DASHBOARD_HTML
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         start = html.index('.catch(() => {\n      if (++misses >= MISSES) {')
         end = start + 500
         catch = html[start:end]
@@ -1441,4 +1441,5 @@ class TestBatteryPillsFresh:
         assert "$('batt-power').hidden = true;" in catch
 
     def test_tab_brought_back_updates_at_once(self, dashboard):
-        assert "document.addEventListener('visibilitychange'" in dashboard.DASHBOARD_HTML
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
+        assert "document.addEventListener('visibilitychange'" in html
