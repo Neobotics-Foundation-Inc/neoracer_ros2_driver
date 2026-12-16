@@ -2,8 +2,9 @@
 """
 Teleop features that can be turned off to free the CPU: the camera and detections.
 
-The choice is kept in ~/.config/racecar/features.conf; the 8080 dashboard
-writes it and restarts teleop.
+The choice is kept in features.conf in the car profile
+(neoracer_ros2_driver.car_profile; ~/.config/racecar by default); the 8080
+dashboard writes it and restarts teleop.
 scripts/launch_teleop.sh turns it into `<subsystem>_enable` launch arguments,
 for the teleop service and for `racecar teleop`. Arguments given on the
 command line win. The file records the boot it was written in and is ignored
@@ -23,6 +24,8 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
+from neoracer_ros2_driver import fileio
+
 # Feature id -> teleop.launch.py subsystem.
 SUBSYSTEMS = {'camera': 'camera', 'detections': 'inference'}
 DEFAULTS = {'camera': True, 'detections': False}
@@ -34,7 +37,9 @@ LAUNCH_ARGS_FILE = 'launch_args'
 
 
 def state_file() -> Path:
-    return Path.home() / '.config' / 'racecar' / 'features.conf'
+    from neoracer_ros2_driver import car_profile
+
+    return car_profile.profile_dir() / 'features.conf'
 
 
 def boot_id() -> str:
@@ -50,10 +55,10 @@ def read(path: Path | None = None, boot: str | None = None) -> dict[str, bool]:
     boot = boot_id() if boot is None else boot
     values = dict(DEFAULTS)
     try:
-        lines = path.read_text().splitlines()
-    except (OSError, UnicodeDecodeError):
+        fields = fileio.read_keyvals(path)
+    except UnicodeDecodeError:
+        # A file that is not text reads as absent.
         return values
-    fields = dict(line.split('=', 1) for line in lines if '=' in line)
     if not boot or fields.get('BOOT_ID') != boot:
         return values
     for name in values:
@@ -65,11 +70,8 @@ def read(path: Path | None = None, boot: str | None = None) -> dict[str, bool]:
 def write(values: dict[str, bool], path: Path | None = None, boot: str | None = None) -> None:
     path = path or state_file()
     boot = boot_id() if boot is None else boot
-    path.parent.mkdir(parents=True, exist_ok=True)
     lines = [f'BOOT_ID={boot}'] + [f'{k.upper()}={int(v)}' for k, v in values.items()]
-    tmp = path.with_suffix('.tmp')
-    tmp.write_text('\n'.join(lines) + '\n')
-    tmp.replace(path)
+    fileio.write_atomic(path, '\n'.join(lines) + '\n')
 
 
 def resolve(values: dict[str, bool]) -> dict[str, bool]:

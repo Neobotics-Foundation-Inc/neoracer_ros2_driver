@@ -64,17 +64,6 @@ for el in /dev/shm/fastrtps_port*_el; do
     fi
 done
 
-# Features chosen for this boot (scripts/features.py): the camera, on by
-# default, and inference, off by default. Arguments given to this script win.
-# The feature arguments go first, so a ros2 launch option given to this script
-# (such as -a) still comes after every launch argument.
-mapfile -t FEATURE_ARGS < <(python3 "$SCRIPT_DIR/features.py" args "$@" || true)
-set -- "${FEATURE_ARGS[@]}" "$@"
-
-# Launch arguments, one per line, so the watchdog leaves subsystems disabled
-# at launch (<name>_enable:=false) alone.
-printf '%s\n' "$@" > "$LOG_DIR/launch_args"
-
 # ROS2's internal logs (rosout, launch.log) land beside teleop.log.
 export ROS_LOG_DIR="$LOG_DIR"
 export ROS_HOME="$LOG_DIR"
@@ -92,6 +81,18 @@ fi
 
 # Per-car files left in the driver folder are ignored; say so in the log.
 python3 "$SCRIPT_DIR/neoracer_profile.py" check || true
+
+# Features chosen for this boot (scripts/features.py): the camera, on by
+# default, and inference, off by default. features.py imports the car profile
+# module, so it runs after the overlay. Arguments given to this script win.
+# The feature arguments go first, so a ros2 launch option given to this script
+# (such as -a) still comes after every launch argument.
+mapfile -t FEATURE_ARGS < <(python3 "$SCRIPT_DIR/features.py" args "$@" || true)
+set -- "${FEATURE_ARGS[@]}" "$@"
+
+# Launch arguments, one per line, so the watchdog leaves subsystems disabled
+# at launch (<name>_enable:=false) alone.
+printf '%s\n' "$@" > "$LOG_DIR/launch_args"
 
 # ---------------------------------------------------------------------------
 # Launch; `exec` so systemd tracks the ros2 launch PID, not this shell.

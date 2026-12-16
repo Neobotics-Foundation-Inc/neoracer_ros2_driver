@@ -31,9 +31,17 @@ from typing import Any
 
 import yaml
 
-CONFIG_DIR = Path.home() / '.config' / 'racecar'
-CONFIG_FILE = CONFIG_DIR / 'log.conf'
-STATE_FILE = CONFIG_DIR / 'log.state'
+
+def config_file() -> Path:
+    from neoracer_ros2_driver import car_profile
+
+    return car_profile.profile_dir() / 'log.conf'
+
+
+def state_file() -> Path:
+    from neoracer_ros2_driver import car_profile
+
+    return car_profile.profile_dir() / 'log.state'
 
 
 TIMESTAMP_FMT = '%Y%m%d_%H%M%S'
@@ -265,31 +273,22 @@ def dir_size(path: str | Path) -> int:
 
 def load_config(path: str | Path | None = None) -> dict[str, str]:
     """Read the persisted KEY=VALUE defaults."""
-    path = Path(path) if path else CONFIG_FILE
-    cfg = {}
-    try:
-        for line in Path(path).read_text().splitlines():
-            line = line.strip()
-            if not line or line.startswith('#') or '=' not in line:
-                continue
-            key, _, value = line.partition('=')
-            cfg[key.strip()] = value.strip()
-    except OSError:
-        pass
-    return cfg
+    from neoracer_ros2_driver import fileio
+
+    return fileio.read_keyvals(Path(path) if path else config_file())
 
 
 def save_config(cfg: dict[str, str], path: str | Path | None = None) -> None:
     """Persist the defaults, replacing the file."""
-    path = Path(path) if path else CONFIG_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
+    from neoracer_ros2_driver import fileio
+
     body = ''.join(f'{k}={v}\n' for k, v in sorted(cfg.items()) if v != '')
-    path.write_text('# racecar log defaults\n' + body)
+    fileio.write_atomic(Path(path) if path else config_file(), '# racecar log defaults\n' + body)
 
 
 def read_state(path: str | Path | None = None) -> dict[str, Any] | None:
     """Load the active recording's state, or None when nothing is recording."""
-    path = Path(path) if path else STATE_FILE
+    path = Path(path) if path else state_file()
     try:
         return json.loads(path.read_text())
     except (OSError, ValueError):
@@ -298,14 +297,14 @@ def read_state(path: str | Path | None = None) -> dict[str, Any] | None:
 
 def write_state(state: dict[str, Any], path: str | Path | None = None) -> None:
     """Record where the running bag went, so status and stop can find it."""
-    path = Path(path) if path else STATE_FILE
+    path = Path(path) if path else state_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(state, indent=2) + '\n')
 
 
 def clear_state(path: str | Path | None = None) -> None:
     """Forget the active recording."""
-    path = Path(path) if path else STATE_FILE
+    path = Path(path) if path else state_file()
     try:
         path.unlink()
     except OSError:
@@ -372,7 +371,7 @@ def cmd_start(args: argparse.Namespace) -> int:
             return 1
     storage, message = choose_storage(args.storage, cfg.get('STORAGE'))
     if storage is None:
-        print(f'{message} (check STORAGE in {CONFIG_FILE})', file=sys.stderr)
+        print(f'{message} (check STORAGE in {config_file()})', file=sys.stderr)
         return 1
     if message:
         print(message)
@@ -659,8 +658,8 @@ def cmd_config(args: argparse.Namespace) -> int:
     """Show, set, or clear the persisted defaults."""
     if args.reset:
         try:
-            CONFIG_FILE.unlink()
-            print(f'cleared {CONFIG_FILE}')
+            config_file().unlink()
+            print(f'cleared {config_file()}')
         except OSError:
             print('nothing to clear')
         return 0
@@ -678,7 +677,7 @@ def cmd_config(args: argparse.Namespace) -> int:
     print(f'topics   {cfg.get("TOPICS") or "all"}')
     print(f'dir      {cfg.get("DIR") or f"{root}  (resolved)"}')
     print(f'storage  {cfg.get("STORAGE", DEFAULT_STORAGE)}')
-    print(f'config   {CONFIG_FILE}')
+    print(f'config   {config_file()}')
     return 0
 
 
