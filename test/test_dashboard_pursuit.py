@@ -10,7 +10,10 @@ import math
 import urllib.error
 
 from conftest import load_dashboard, post_json
+import cv2
+import numpy as np
 import pytest
+from sensor_msgs.msg import Image
 from vision_msgs.msg import (
     BoundingBox2D,
     Detection2D,
@@ -41,9 +44,10 @@ def pp():
 @pytest.fixture
 def params(pp, monkeypatch, tmp_path):
     """Fresh parameters per test; saves go to a temporary car profile file."""
-    monkeypatch.setattr(pp, 'YAML_PATH', tmp_path / 'profile' / 'pursuit.yaml')
+    monkeypatch.setattr(pp.TUNING, 'path', tmp_path / 'profile' / 'pursuit.yaml')
     pp._params.clear()
-    pp.load_params()
+    pp._marks.clear()
+    pp.TUNING.load()
     pp._params.update(speed=0.5, speed_kp=1.0, safety_area=0.2, angle_kp=1.0, angle_kd=0.0)
     return pp._params
 
@@ -80,28 +84,36 @@ def detections(*dets):
     return msg
 
 
+def jpeg_msg(img, encoding='jpeg'):
+    msg = Image()
+    msg.encoding = encoding
+    msg.height, msg.width = img.shape[:2]
+    msg.data = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
+    return msg
+
+
 def test_shipped_yaml_cannot_drive(pp):
-    assert yaml.safe_load(pp.DEFAULTS_PATH.read_text())['speed'] == 0.0
+    assert yaml.safe_load(pp.TUNING.defaults.read_text())['speed'] == 0.0
 
 
 def test_save_writes_the_profile_not_the_shipped_yaml(pp, params):
-    shipped = pp.DEFAULTS_PATH.read_text()
+    shipped = pp.TUNING.defaults.read_text()
     params.update(speed=0.3, angle_kp=1.5)
-    pp.save_params()
-    assert pp.DEFAULTS_PATH.read_text() == shipped
-    text = pp.YAML_PATH.read_text()
+    pp.TUNING.save()
+    assert pp.TUNING.defaults.read_text() == shipped
+    text = pp.TUNING.path.read_text()
     assert 'speed: 0.3' in text and 'angle_kp: 1.5' in text
     assert 'Raise this if the car wobbles' in text  # comments survive
     pp._params.clear()
-    pp.load_params()
+    pp.TUNING.load()
     assert pp._params['speed'] == 0.3 and pp._params['angle_kp'] == 1.5
     assert pp._params['detections_topic'] == '/edgetpu/inference'
 
 
 def test_the_profile_skips_a_value_that_is_not_a_finite_number(pp, params):
-    pp.YAML_PATH.parent.mkdir(parents=True)
-    pp.YAML_PATH.write_text('speed: .nan\nangle_kp: 1.5\n')
-    pp.load_params()
+    pp.TUNING.path.parent.mkdir(parents=True)
+    pp.TUNING.path.write_text('speed: .nan\nangle_kp: 1.5\n')
+    pp.TUNING.load()
     assert pp._params['speed'] == 0.0  # the shipped value, which cannot drive
     assert pp._params['angle_kp'] == 1.5
 
@@ -120,6 +132,20 @@ def test_a_post_from_another_site_is_refused(pp, params):
         post_json(pp.Handler, '/params', {'angle_kd': 0.2}, headers=foreign)
     assert err.value.code == 403
     assert params == before
+
+
+def test_a_jpeg_frame_becomes_the_preview(pp, node):
+    img = np.full((480, 640, 3), 110, np.uint8)
+    node._image_cb(jpeg_msg(img))
+    assert node._res == (640, 480)
+    assert pp._preview[:2] == b'\xff\xd8'
+    small = cv2.imdecode(np.frombuffer(pp._preview, np.uint8), cv2.IMREAD_COLOR)
+    assert small.shape[1] == pp._params['preview_width']
+    # A frame the decoder does not know leaves the last preview in place.
+    before = pp._preview
+    node._last_preview = 0.0
+    node._image_cb(jpeg_msg(img, encoding='16UC1'))
+    assert pp._preview is before
 
 
 def test_the_largest_confident_box_is_the_target(pp, node):

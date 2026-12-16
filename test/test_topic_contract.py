@@ -102,7 +102,7 @@ CAMERA_READERS = (
     End(LIB, 'library/real/camera_real.py:96 (depth 1, on the first read)', BE),
     _dash('camlabel', 'camlabel', 79),
     _dash('linefollow', 'linefollow', 180),
-    _dash('pursuit', 'pursuit', 120),
+    _dash('pursuit', 'pursuit', 123),
     _dash('smartfollow', 'smartfollow', 254),
     _dash('webteleop', 'teleop', 207),
     End('inference_node', 'neoracer_ros2_driver/inference_node.py:264', BE),
@@ -137,7 +137,7 @@ DRIVE_WRITERS = (End(LIB, 'library/real/drive_real.py:27 (depth 1)', REL),) + tu
     for name, script, line in (
         ('eps', 'eps', 396),
         ('linefollow', 'linefollow', 179),
-        ('pursuit', 'pursuit', 119),
+        ('pursuit', 'pursuit', 122),
         ('smartfollow', 'smartfollow', 251),
         ('webteleop', 'teleop', 206),
         ('wallfollow', 'wallfollow', 102),
@@ -318,7 +318,7 @@ TABLE = (
         publishers=(End('inference_node', 'neoracer_ros2_driver/inference_node.py:143', REL),),
         subscribers=(
             End(LIB, 'library/real/vision_real.py:39 (depth 10)', BE),
-            _dash('pursuit', 'pursuit', 121, 'depth 10', REL),
+            _dash('pursuit', 'pursuit', 124, 'depth 10', REL),
             _dash('smartfollow', 'smartfollow', 255, 'depth 10', REL),
             _dash('webteleop', 'teleop', 212, 'qos_profile_sensor_data'),
         ),
