@@ -2,7 +2,7 @@
 """
 Vehicle dynamics for the simulator: steering angle, servo time, speed, stopping.
 
-The `dynamics` step of `racecar calibrate`. The car drives five fixed runs by
+The `dynamics` step of `racecar calibrate`. The car drives fixed runs by
 itself while the handset's mode switch is DOWN (autonomy); flipping it UP
 (manual) stops the car. Each run is recorded as a bag and analyzed. Results
 go to the car profile's params/dynamics.yaml, which no node reads: it records
@@ -11,21 +11,27 @@ this car's measured values for the simulator. There is no --check.
 Runs (speeds in m/s, the ESP32's speed target, sent as /drive values through
 drive_speed.py; steering as on /drive, +1 is full left):
 
-    straight025, straight05, straight10   2 s still, 0.62 / 0.75 / 1.0 m/s
-                                           straight, then 0 and 3 s still
+    straight025, straight05, straight075, straight10
+                                           2 s still, 0.62 / 0.75 / 0.875 /
+                                           1.0 m/s straight, then 0 and 3 s
+                                           still
+    reverse025, reverse05, reverse10       the same in reverse at 0.62 / 0.75 /
+                                           1.0 m/s; keys tagged rev025, rev05,
+                                           rev10 (steady speed negative)
     circle_right, circle_left              2 s still, 0.62 m/s straight for
                                            0.8 s, full lock for 13 s, then 0
                                            and 3 s still
 
 The run names and result keys are upstream's, so the simulator reads the same
 file. Upstream's car reached 0.62, 0.75 and 1.0 m/s at its /drive speeds
-0.25, 0.5 and 1.0; those speeds are what the NeoRacer drives, so a key's
-suffix names the run, not a /drive value. Full lock is 1.0 on /drive, which
-the throttle node's max_steering 0.625 makes 18.75 deg at the ESP32.
+0.25, 0.5 and 1.0, and 0.875 m/s is where its 0.75 falls between the last
+two; those speeds are what the NeoRacer drives, forward and in reverse, so a
+key's suffix names the run, not a /drive value. Full lock is 1.0 on /drive,
+which the throttle node's max_steering 0.625 makes 18.75 deg at the ESP32.
 
-Straight runs give the steady speed, the time to reach it, and the stop
-distance and time after the command goes to 0, from /odom/integrated; the
-lidar's distance between the rest scans checks the encoder over the run.
+Straight and reverse runs give the steady speed, the time to reach it, and
+the stop distance and time after the command goes to 0, from /odom/integrated;
+the lidar's distance between the rest scans checks the encoder over the run.
 Circle runs chain lidar scan matches (each scan deskewed with the odometry)
 into a trajectory and fit a circle: the rear-axle radius, the Ackermann inner
 and outer wheel angles, the outer front tire track diameter, and the
@@ -95,8 +101,21 @@ from scan_match import (  # noqa: E402
 )
 
 TOOL = 'calibrate_dynamics.py'
-# /imu/fused is REP-103 on the NeoRacer: gyro z is the yaw rate, left positive.
-TOPICS = ['/scan', '/imu/fused', '/odom/integrated', '/motor', '/drive']
+# The analysis reads the first five; the rest let the simulator fit its speed
+# loop to the whole rise and stop. /imu/fused is REP-103 on the NeoRacer: gyro
+# z is the yaw rate, left positive.
+TOPICS = [
+    '/scan',
+    '/imu/fused',
+    '/odom/integrated',
+    '/motor',
+    '/drive',
+    '/encoder/speed',
+    '/odom',
+    '/mux_out',
+    '/battery/voltage',
+    '/tf',
+]
 RATE_HZ = 50.0
 RB_BUTTON = 5  # /joy button 5: set while the mode switch is DOWN (autonomy)
 COUNTDOWN_SEC = 3.0
@@ -126,16 +145,30 @@ MIN_TURN_CURVATURE = 0.3
 LIDAR_MAX_RMS_M = 0.03
 LIDAR_MIN_INLIERS = 0.3
 # The straight runs' speeds (m/s) by the suffix their result keys carry, and
-# the circles' speed: upstream's car at /drive 0.25, 0.5 and 1.0.
-STRAIGHT_MPS = {'025': 0.62, '05': 0.75, '10': 1.0}
+# the circles' speed: upstream's car at /drive 0.25, 0.5 and 1.0, and 0.875
+# where its 0.75 falls between the last two. The reverse runs' keys carry the
+# rev prefix; their speeds are negative.
+STRAIGHT_MPS = {
+    '025': 0.62,
+    '05': 0.75,
+    '075': 0.875,
+    '10': 1.0,
+    'rev025': -0.62,
+    'rev05': -0.75,
+    'rev10': -1.0,
+}
 CIRCLE_MPS = 0.62
-# A commanded speed this close (m/s) to a straight run's names that run.
+# A commanded speed this close (m/s) to a straight or reverse run's names that run.
 TAG_TOLERANCE_MPS = 0.05
 # (m/s, steering, seconds); steering +1 is full left.
 RUNS: dict[str, list[tuple[float, float, float]]] = {
     'straight025': [(0.0, 0.0, 2.0), (STRAIGHT_MPS['025'], 0.0, 3.0), (0.0, 0.0, 3.0)],
     'straight05': [(0.0, 0.0, 2.0), (STRAIGHT_MPS['05'], 0.0, 3.0), (0.0, 0.0, 3.0)],
+    'straight075': [(0.0, 0.0, 2.0), (STRAIGHT_MPS['075'], 0.0, 2.5), (0.0, 0.0, 3.0)],
     'straight10': [(0.0, 0.0, 2.0), (STRAIGHT_MPS['10'], 0.0, 2.5), (0.0, 0.0, 3.0)],
+    'reverse025': [(0.0, 0.0, 2.0), (STRAIGHT_MPS['rev025'], 0.0, 3.0), (0.0, 0.0, 3.0)],
+    'reverse05': [(0.0, 0.0, 2.0), (STRAIGHT_MPS['rev05'], 0.0, 3.0), (0.0, 0.0, 3.0)],
+    'reverse10': [(0.0, 0.0, 2.0), (STRAIGHT_MPS['rev10'], 0.0, 2.5), (0.0, 0.0, 3.0)],
     # A short straight before the lock gives the center-to-lock steering step.
     'circle_right': [
         (0.0, 0.0, 2.0),
@@ -153,11 +186,20 @@ RUNS: dict[str, list[tuple[float, float, float]]] = {
 TITLES = {
     'straight025': 'straight at 0.62 m/s',
     'straight05': 'straight at 0.75 m/s',
+    'straight075': 'straight at 0.875 m/s',
     'straight10': 'straight at 1.0 m/s',
+    'reverse025': 'reverse at 0.62 m/s',
+    'reverse05': 'reverse at 0.75 m/s',
+    'reverse10': 'reverse at 1.0 m/s',
     'circle_right': 'right-turn circles at full lock, at 0.62 m/s',
     'circle_left': 'left-turn circles at full lock, at 0.62 m/s',
 }
 STRAIGHT_PLACE = 'Place the car at the start of the straight path, pointing along it.'
+# The reverse runs drive the car backward along the path.
+REVERSE_PLACE = (
+    'Place the car at the far end of the straight path, with its rear pointing along it. '
+    'The car drives backward. Keep 5 meters clear behind the car.'
+)
 # At full lock the car sweeps a circle 1.8 to 2.3 m across: 1.8 to 2.0 m at
 # the hand-driven full-lock radii (0.69 m left, 0.77 m right), 2.3 m if the
 # 18.75 deg command is the inner wheel's angle. In the widest case the body
@@ -180,6 +222,13 @@ CIRCLE_PLACE = {
 def sentences(text: str) -> list[str]:
     """Split a placement text into one sentence per line, the words unchanged."""
     return re.split(r'(?<=\.) ', text)
+
+
+def placement(run: str) -> str:
+    """Return the placement text shown before `run`, picked by the run's prefix."""
+    if run.startswith('reverse'):
+        return REVERSE_PLACE
+    return CIRCLE_PLACE.get(run, STRAIGHT_PLACE)
 
 
 # Wheelbase and track of the NeoRacer (neoracer-mujoco spec, CAD), m.
@@ -264,7 +313,9 @@ def straight_metrics(
     """Speed `v` and path length `s` (both from /odom/integrated) at times `t`."""
     hold = (t >= t_off - 1.0) & (t < t_off)
     steady = float(np.mean(v[hold]))
-    rise = np.nonzero((t >= t_on) & (v >= 0.9 * steady))[0]
+    # Reverse runs have a negative steady speed; compare along its sign.
+    sign = 1.0 if steady >= 0 else -1.0
+    rise = np.nonzero((t >= t_on) & (sign * v >= 0.9 * abs(steady)))[0]
     after = np.nonzero(t >= t_off)[0]
     moving = after[np.abs(v[after]) > 0.0]
     i_off = after[0]
@@ -452,14 +503,16 @@ def rest_scan(bag: Bag, t0: float, t1: float) -> np.ndarray:
 
 def speed_tag(mps: float) -> str:
     """
-    Return the key suffix of the straight run commanded at `mps` m/s: 0.62 -> '025'.
+    Return the key suffix of the run commanded at `mps` m/s: 0.62 -> '025', -0.75 -> 'rev05'.
 
-    Raises ValueError when `mps` is not one of the straight runs' speeds.
+    Raises ValueError when `mps` is not one of the straight or reverse runs' speeds.
     """
-    tag, run_mps = min(STRAIGHT_MPS.items(), key=lambda item: abs(item[1] - abs(mps)))
-    if abs(run_mps - abs(mps)) > TAG_TOLERANCE_MPS:
+    tag, run_mps = min(STRAIGHT_MPS.items(), key=lambda item: abs(item[1] - mps))
+    if abs(run_mps - mps) > TAG_TOLERANCE_MPS:
         speeds = ', '.join(f'{v:g}' for v in STRAIGHT_MPS.values())
-        raise ValueError(f'{mps:.2f} m/s is not one of the straight runs ({speeds} m/s)')
+        raise ValueError(
+            f'{mps:.2f} m/s is not one of the straight or reverse runs ({speeds} m/s)'
+        )
     return tag
 
 
@@ -938,7 +991,7 @@ def run_session(plans: dict[str, list[tuple[float, float, float]]]) -> int:
 
     def show(i: int) -> None:
         log_block(log, [step_header(f'Run {i + 1} of {len(runs)}: {TITLES[runs[i]]}')])
-        place = sentences(CIRCLE_PLACE.get(runs[i], STRAIGHT_PLACE))
+        place = sentences(placement(runs[i]))
         log_block(log, action_lines(1, [*place, *DEADMAN.split('\n')]))
 
     def run_one(i: int) -> dict[str, float] | None:
