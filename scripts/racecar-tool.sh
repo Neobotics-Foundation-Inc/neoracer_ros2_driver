@@ -36,7 +36,8 @@ _RC_CORE_UNITS=(neoracer-teleop neoracer-watchdog neoracer-dashboard
 _rc_load_app_units() {
     [[ "${_rc_app_units_loaded:-0}" == 1 ]] && return 0
     # apps.py has no package imports, so it runs before the workspace is built.
-    local apps_py="$HOME/ros2_ws/src/neoracer_ros2_driver/neoracer_ros2_driver/apps.py"
+    # pkg_dir is racecar()'s local; every caller runs inside it.
+    local apps_py="$pkg_dir/neoracer_ros2_driver/apps.py"
     mapfile -t _RC_DASH_UNITS < <(python3 "$apps_py" list --where dir --fields unit)
     mapfile -t _RC_DRIVE_UNITS < <(python3 "$apps_py" list --where exclusive=true --fields unit)
     mapfile -t _RC_APP_UNITS < <(python3 "$apps_py" list --where startable=true \

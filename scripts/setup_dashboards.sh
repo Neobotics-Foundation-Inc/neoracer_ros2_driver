@@ -40,6 +40,7 @@ set -eo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_DIR="$(dirname "$SCRIPT_DIR")"
 DASH_DIR="${RACECAR_DASHBOARDS_DIR:-$SCRIPT_DIR/dashboards}"
+# The template comes from this tree: RACECAR_DASHBOARDS_DIR swaps the scripts, not the template.
 TEMPLATE="$SCRIPT_DIR/dashboards/neoracer-app.service.in"
 APPS_PY="$PKG_DIR/neoracer_ros2_driver/apps.py"
 SYSTEMD_DIR="${RACECAR_SYSTEMD_DIR:-/etc/systemd/system}"
