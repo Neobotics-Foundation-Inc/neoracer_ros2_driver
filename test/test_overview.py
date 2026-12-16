@@ -256,8 +256,8 @@ def test_a_raw_frame_is_scaled_and_encoded(ov):
 
 
 def test_the_lidar_mount_and_the_car_outline_come_from_frames_yaml(ov):
-    x, y, yaw = ov.laser_mount_from_config(ROOT / 'config')
-    assert (x, y, yaw) == pytest.approx((0.09962, 0.0, 0.0))
+    feed = ov.Overview(FakeNode(), deserialize=lambda data, cls: data, config_dir=ROOT / 'config')
+    assert feed._mount == pytest.approx((0.09962, 0.0, 0.0))
     outline = ov.footprint_from_config(ROOT / 'config')
     assert outline == pytest.approx(
         {'front': 0.403, 'rear': -0.080, 'left': 0.118, 'right': -0.124}, abs=1e-3
@@ -265,7 +265,8 @@ def test_the_lidar_mount_and_the_car_outline_come_from_frames_yaml(ov):
 
 
 def test_no_frames_yaml_draws_the_scan_unrotated_and_no_outline(ov, tmp_path):
-    assert ov.laser_mount_from_config(tmp_path) == (0.0, 0.0, 0.0)
+    feed = ov.Overview(FakeNode(), deserialize=lambda data, cls: data, config_dir=tmp_path)
+    assert feed._mount == (0.0, 0.0, 0.0)
     assert ov.footprint_from_config(tmp_path) is None
 
 

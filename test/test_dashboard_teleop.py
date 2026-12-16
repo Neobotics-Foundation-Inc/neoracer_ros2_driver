@@ -14,6 +14,7 @@ from pathlib import Path
 
 from conftest import load_dashboard
 import cv2
+from neoracer_ros2_driver import frames
 import numpy as np
 import pytest
 from sensor_msgs.msg import BatteryState, Image, LaserScan
@@ -56,7 +57,6 @@ def _teleop():
 def params(monkeypatch, tmp_path):
     """Fresh parameters per test; saves go to a temporary car profile file."""
     monkeypatch.setattr(tp.TUNING, 'path', tmp_path / 'profile' / 'teleop.yaml')
-    monkeypatch.setattr(tp, 'LIDAR_MOUNT_YAW_DEG', 0.0)
     tp._display.update(text='', pending=False)
     monkeypatch.setattr(tp.LOG, 'dir', tmp_path / 'logs')
     tp._params.clear()
@@ -67,6 +67,12 @@ def params(monkeypatch, tmp_path):
     tp.TUNING.load()
     tp._params.update(speed=0.5, angle=0.8)
     yield tp._params
+
+
+@pytest.fixture(autouse=True)
+def shipped_mount(monkeypatch):
+    """Use the shipped mount; the module read this car's profile at import."""
+    monkeypatch.setattr(tp, 'LASER_YAW', 0.0)
 
 
 @pytest.fixture
@@ -230,28 +236,37 @@ def test_scan_is_thinned(node):
     assert len(tp._state['scan']) == 120
 
 
+def lab_deg(msg, i):
+    """Return the angle teleop draws ray `i` at."""
+    return frames.student_deg(msg.angle_min + i * msg.angle_increment, tp.LASER_YAW)
+
+
 def test_the_fleet_mount_puts_the_nose_at_raw_0():
     # config/frames.yaml ships laser_yaw_deg 0: the LakiBeam faces forward.
-    assert tp.lidar_mount_yaw_deg(BASE.parents[2] / 'config') == 0.0
+    assert math.degrees(tp.LASER_YAW) == pytest.approx(0.0)
+    assert frames.laser_mount(frames.load_frames(BASE.parents[2] / 'config'))[2] == 0.0
 
 
-def test_the_mount_yaw_comes_from_frames_yaml(tmp_path):
+def test_the_mount_yaw_comes_from_frames_yaml(tmp_path, monkeypatch):
     # A lidar turned 2 deg right sees the nose at raw +2.
     (tmp_path / 'frames.yaml').write_text('laser_x_mm: 99.62\nlaser_yaw_deg: -2.0\n')
-    assert tp.lidar_mount_yaw_deg(tmp_path) == pytest.approx(2.0)
+    monkeypatch.setattr(tp, 'LASER_YAW', frames.laser_mount(frames.load_frames(tmp_path))[2])
+    msg = make_scan()
+    i = place(msg, 2.0, 1.0)
+    assert lab_deg(msg, i) == pytest.approx(0.0, abs=0.5)
 
 
 def test_object_in_front_reads_as_zero_degrees(node):
     msg = make_scan()
     i = place(msg, 0.0, 1.0)
-    assert node._student_deg(msg, i) == pytest.approx(0.0, abs=0.5)
+    assert lab_deg(msg, i) == pytest.approx(0.0, abs=0.5)
 
 
 def test_object_off_the_right_reads_as_positive(node):
     # Scan angles turn counterclockwise, so the car's right is raw -90.
     msg = make_scan()
     i = place(msg, -90.0, 1.0)
-    assert node._student_deg(msg, i) == pytest.approx(90.0, abs=0.5)
+    assert lab_deg(msg, i) == pytest.approx(90.0, abs=0.5)
 
 
 def test_left_and_right_are_not_mirrored(node):
@@ -259,17 +274,17 @@ def test_left_and_right_are_not_mirrored(node):
     msg = make_scan()
     right = place(msg, -90.0, 2.0)
     left = place(msg, 90.0, 3.0)
-    assert node._student_deg(msg, right) == pytest.approx(90.0, abs=0.5)
-    assert node._student_deg(msg, left) == pytest.approx(-90.0, abs=0.5)
+    assert lab_deg(msg, right) == pytest.approx(90.0, abs=0.5)
+    assert lab_deg(msg, left) == pytest.approx(-90.0, abs=0.5)
 
 
 def test_a_measured_yaw_turns_the_view(node, monkeypatch):
     # laser_yaw_deg 3: the lidar is turned 3 deg left, so the nose is raw -3.
-    monkeypatch.setattr(tp, 'LIDAR_MOUNT_YAW_DEG', -3.0)
+    monkeypatch.setattr(tp, 'LASER_YAW', math.radians(3.0))
     msg = make_scan()
     for raw in (-150, -90, -30, 0, 30, 90, 150):
         i = place(msg, raw, 1.0)
-        assert node._student_deg(msg, i) == pytest.approx(-3.0 - raw, abs=0.5)
+        assert lab_deg(msg, i) == pytest.approx(-3.0 - raw, abs=0.5)
 
 
 def test_the_blank_rear_is_not_drawn(node):
@@ -288,14 +303,14 @@ def test_270_degree_scan_still_maps(node):
     """Nothing here assumes a sweep width; the angle comes from the message."""
     msg = make_scan(points=1080, span_deg=270.0)
     i = place(msg, -90.0, 2.0)
-    assert node._student_deg(msg, i) == pytest.approx(90.0, abs=0.5)
+    assert lab_deg(msg, i) == pytest.approx(90.0, abs=0.5)
 
 
 def test_upstreams_aft_facing_lidar_maps_with_180(node, monkeypatch):
-    monkeypatch.setattr(tp, 'LIDAR_MOUNT_YAW_DEG', 180.0)
+    monkeypatch.setattr(tp, 'LASER_YAW', math.pi)
     msg = make_scan(points=1080)
     i = place(msg, 180.0, 1.5)
-    assert node._student_deg(msg, i) == pytest.approx(0.0, abs=0.5)
+    assert lab_deg(msg, i) == pytest.approx(0.0, abs=0.5)
 
 
 def test_camera_preview_is_encoded(node):

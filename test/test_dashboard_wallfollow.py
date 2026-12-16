@@ -10,6 +10,7 @@ angle mapping is exercised on both.
 import math
 
 from conftest import load_dashboard
+from neoracer_ros2_driver import frames
 import pytest
 from sensor_msgs.msg import LaserScan
 import yaml
@@ -20,6 +21,12 @@ LAKIBEAM_POINTS = 1440
 @pytest.fixture(scope='module')
 def wf():
     return load_dashboard('wallfollow')
+
+
+@pytest.fixture(autouse=True)
+def shipped_mount(wf, monkeypatch):
+    """Use the shipped mount; the module read this car's profile at import."""
+    monkeypatch.setattr(wf, 'LASER_YAW', 0.0)
 
 
 @pytest.fixture
@@ -66,6 +73,11 @@ def frames_dir(tmp_path, yaw_deg):
     return tmp_path
 
 
+def yaw_from(config_dir):
+    """Return the yaw the dashboard reads at import from `config_dir`, in degrees."""
+    return math.degrees(frames.laser_mount(frames.load_frames(config_dir))[2])
+
+
 class TestScanPattern:
     def test_lakibeam_scan_is_1440_points_over_360_degrees(self):
         msg = make_scan()
@@ -74,27 +86,34 @@ class TestScanPattern:
 
     def test_the_fleet_mount_puts_the_nose_at_raw_0(self, wf):
         # config/frames.yaml ships laser_yaw_deg 0: the LakiBeam faces forward.
-        config = wf.BASE.parents[2] / 'config'
-        assert wf.lidar_mount_yaw_deg(config) == 0.0
+        assert math.degrees(wf.LASER_YAW) == pytest.approx(0.0)
+        assert yaw_from(wf.BASE.parents[2] / 'config') == 0.0
 
-    def test_the_mount_yaw_comes_from_frames_yaml(self, wf, tmp_path):
+    def test_the_mount_yaw_comes_from_frames_yaml(self, wf, node_cls, tmp_path, monkeypatch):
         # A lidar turned 3 deg left sees the nose at raw -3.
-        assert wf.lidar_mount_yaw_deg(frames_dir(tmp_path, 3.0)) == pytest.approx(-3.0)
+        monkeypatch.setattr(wf, 'LASER_YAW', math.radians(yaw_from(frames_dir(tmp_path, 3.0))))
+        msg = make_scan()
+        assert node_cls._index_at(msg, 0.0) == place(msg, -3.0, 1.0)
 
-    def test_the_car_profile_yaw_wins(self, wf, tmp_path, car_profile_dir):
+    def test_the_car_profile_yaw_wins(self, tmp_path, car_profile_dir):
         # The lidar calibration writes laser_yaw_deg to the profile's params/frames.yaml.
         (car_profile_dir / 'params').mkdir(parents=True)
         (car_profile_dir / 'params' / 'frames.yaml').write_text('laser_yaw_deg: -2.5\n')
-        assert wf.lidar_mount_yaw_deg(frames_dir(tmp_path, 0.0)) == pytest.approx(2.5)
+        assert yaw_from(frames_dir(tmp_path, 0.0)) == pytest.approx(-2.5)
 
-    def test_an_unreadable_config_reads_as_no_yaw(self, wf, tmp_path):
-        assert wf.lidar_mount_yaw_deg(tmp_path / 'missing') == 0.0
+    def test_an_unreadable_config_reads_as_no_yaw(self, tmp_path, monkeypatch):
+        # No frames to read: the shipped forward mount, not upstream's aft one.
+        from neoracer_ros2_driver import paths
+
+        monkeypatch.setattr(paths, 'config_dir', lambda: tmp_path / 'missing')
+        assert frames.current() is None
+        assert frames.laser_mount() == (0.0, 0.0, 0.0)
 
 
 class TestAngleMapping:
     @pytest.fixture(autouse=True)
     def fleet_mount(self, wf, monkeypatch):
-        monkeypatch.setattr(wf, 'LIDAR_MOUNT_YAW_DEG', 0.0)
+        monkeypatch.setattr(wf, 'LASER_YAW', 0.0)
 
     @pytest.mark.parametrize('student', [0, 15, 45, 90, 135, 180, -15, -45, -90, -135])
     def test_index_and_angle_round_trip(self, node_cls, student):
@@ -128,7 +147,7 @@ class TestAngleMapping:
 
     def test_a_measured_yaw_turns_the_view(self, wf, node_cls, monkeypatch):
         # laser_yaw_deg 3: the lidar is turned 3 deg left, so the nose is raw -3.
-        monkeypatch.setattr(wf, 'LIDAR_MOUNT_YAW_DEG', -3.0)
+        monkeypatch.setattr(wf, 'LASER_YAW', math.radians(3.0))
         msg = make_scan()
         i = place_wedge(msg, -3.0, 2.0, 1.0)
         assert node_cls._student_deg(msg, i) == pytest.approx(0.0, abs=0.5)
@@ -138,14 +157,14 @@ class TestAngleMapping:
 class TestOtherScanPatterns:
     def test_270_degree_scan_still_maps(self, wf, node_cls, monkeypatch):
         # Nothing here assumes a sweep width; indices come from the message.
-        monkeypatch.setattr(wf, 'LIDAR_MOUNT_YAW_DEG', 0.0)
+        monkeypatch.setattr(wf, 'LASER_YAW', 0.0)
         msg = make_scan(points=1080, span_deg=270.0)
         i = place_wedge(msg, -90.0, 5.0, 2.0)
         assert node_cls._student_deg(msg, i) == pytest.approx(90.0, abs=0.5)
         assert node_cls._mean_at(node_cls, msg, 90, 4.0) == pytest.approx(2.0, abs=0.01)
 
     def test_upstreams_aft_facing_lidar_maps_with_180(self, wf, node_cls, monkeypatch):
-        monkeypatch.setattr(wf, 'LIDAR_MOUNT_YAW_DEG', 180.0)
+        monkeypatch.setattr(wf, 'LASER_YAW', math.pi)
         msg = make_scan(points=1080)
         i = place(msg, 180.0, 1.5)
         assert node_cls._student_deg(msg, i) == pytest.approx(0.0, abs=0.5)
@@ -154,7 +173,7 @@ class TestOtherScanPatterns:
 class TestWindowAveraging:
     @pytest.fixture(autouse=True)
     def fleet_mount(self, wf, monkeypatch):
-        monkeypatch.setattr(wf, 'LIDAR_MOUNT_YAW_DEG', 0.0)
+        monkeypatch.setattr(wf, 'LASER_YAW', 0.0)
 
     def test_window_averages_over_its_cone(self, node_cls):
         msg = make_scan(fill=4.0)
@@ -229,7 +248,7 @@ class Recorder:
 @pytest.fixture
 def node(wf, monkeypatch, tmp_path):
     monkeypatch.setattr(wf.TUNING, 'path', tmp_path / 'wallfollow.yaml')
-    monkeypatch.setattr(wf, 'LIDAR_MOUNT_YAW_DEG', 0.0)
+    monkeypatch.setattr(wf, 'LASER_YAW', 0.0)
     wf._params.clear()
     wf.TUNING.load()
     monkeypatch.setattr(wf.Node, '__init__', lambda self, name: None)

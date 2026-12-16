@@ -103,28 +103,14 @@ def scan_points(
 
 def _frames(config_dir: Path | None) -> dict[str, float] | None:
     """Return frames.yaml with the car profile's override, or None when it cannot be read."""
+    from neoracer_ros2_driver import frames
+
+    if config_dir is None:
+        return frames.current()
     try:
-        from neoracer_ros2_driver.frames import load_frames
-
-        if config_dir is None:
-            from ament_index_python.packages import get_package_share_directory
-
-            config_dir = Path(get_package_share_directory('neoracer_ros2_driver')) / 'config'
-        return load_frames(config_dir)
-    except Exception:  # noqa: BLE001  the view still draws, unrotated
+        return frames.load_frames(config_dir)
+    except (OSError, ValueError):  # the view still draws, unrotated
         return None
-
-
-def laser_mount_from_config(config_dir: Path | None) -> tuple[float, float, float]:
-    """Return the lidar's (x, y, yaw) in base_link from frames.yaml, or the origin."""
-    f = _frames(config_dir)
-    if f is None:
-        return (0.0, 0.0, 0.0)
-    return (
-        f.get('laser_x_mm', 0.0) / 1000.0,
-        f.get('laser_y_mm', 0.0) / 1000.0,
-        math.radians(f.get('laser_yaw_deg', 0.0)),
-    )
 
 
 def footprint_from_config(config_dir: Path | None) -> dict[str, float] | None:
@@ -254,7 +240,11 @@ class Overview:
         )
         # When the feeds last opened, for the page's open_s.
         self.opened = 0.0
-        self._mount = laser_mount_from_config(config_dir)
+        from neoracer_ros2_driver import frames
+
+        # An unreadable config draws the scan unrotated; None would mean the
+        # running stack's frames.
+        self._mount = frames.laser_mount(_frames(config_dir) or {})
         self._footprint = footprint_from_config(config_dir)
         threading.Thread(target=self._sample, daemon=True).start()
 
