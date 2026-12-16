@@ -121,21 +121,24 @@ def test_icons_parse_and_have_ids(webui):
 
 
 def test_pages_link_shared_files_with_the_asset_version(webui):
-    # A browser keeps /ui/ files for CACHE_CONTROL; the version query is what
-    # makes it fetch a changed neoracer.css or charts.js at once.
-    pages = (
+    # A browser keeps /ui/ files for CACHE_CONTROL; the version query, filled
+    # in when the page is sent, makes it fetch a changed neoracer.css or
+    # charts.js at once.
+    pages = [
         'health.html',
         'dashboard.html',
         'dashboard_launch.html',
         'mapview.html',
         'terminal.html',
         'terminal_login.html',
-    )
+        *(f'dashboards/{name}/{html}' for name, html in LAB_PAGES),
+    ]
+    assert len(pages) == 13
     for page in (SCRIPTS / n for n in pages):
         text = page.read_text()
         for name in ('neoracer.css', 'charts.js', 'theme.js', 'lost.js', 'battery.js'):
             for link in re.findall(rf'"/ui/{re.escape(name)}[^"]*"', text):
-                assert link == f'"/ui/{name}?v={webui.ASSET_VERSION}"', (page.name, link)
+                assert link == f'"/ui/{name}?v={{{{asset}}}}"', (page.name, link)
 
 
 def test_app_pages_show_the_low_battery_banner(webui):
@@ -149,7 +152,7 @@ def test_app_pages_show_the_low_battery_banner(webui):
         *(f'dashboards/{name}/{html}' for name, html in LAB_PAGES),
     ]
     assert len(pages) == 11
-    tag = f'<script src="/ui/battery.js?v={webui.ASSET_VERSION}" defer></script>'
+    tag = '<script src="/ui/battery.js?v={{asset}}" defer></script>'
     for page in pages:
         assert tag in (SCRIPTS / page).read_text(), page
     assert '/ui/battery.js' not in (SCRIPTS / 'dashboard.html').read_text()
@@ -197,6 +200,13 @@ class TestFill:
 
     def test_unreadable_page_is_an_error_page(self, webui, tmp_path):
         assert 'unreadable' in webui.read_page(tmp_path / 'absent.html')
+
+    @pytest.mark.parametrize('name', ['battery.js', 'lost.js'])
+    def test_shared_scripts_reach_the_home_page(self, webui, name):
+        raw = (webui.WEB_DIR / name).read_text()
+        assert ':{{home}}/' in raw and ':8080/' not in raw
+        body, _ = webui.static_file(f'/ui/{name}')
+        assert b'{{' not in body and b':8080/' in body
 
 
 class TestOrigins:

@@ -14,7 +14,7 @@
   function show() {
     if (shown) return;
     shown = true;
-    const back = `${location.protocol}//${location.hostname}:8080/`;
+    const back = `${location.protocol}//${location.hostname}:{{home}}/`;
     const el = document.createElement('div');
     el.id = 'nr-lost';
     el.innerHTML = `<div class="box">
