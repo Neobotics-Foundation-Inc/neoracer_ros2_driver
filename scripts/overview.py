@@ -25,11 +25,16 @@ from collections import deque
 from collections.abc import Callable
 import math
 from pathlib import Path
+import sys
 import threading
 import time
 from typing import Any
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from webui import IdleGate  # noqa: E402
 
 IDLE_SEC = 10.0
 CAMERA_IDLE_SEC = 3.0
@@ -237,13 +242,17 @@ class Overview:
         self._deserialize: Callable[[bytes, Any], Any] = deserialize
         self._lock = threading.Lock()
         self._handles: dict[str, Any] = {}
-        self.last_frame_request = 0.0
         self._latest: dict[str, tuple[bytes, float]] = {}
         self._jpeg: dict[str, tuple[bytes, float]] = {}
         self.imu: deque[list[float]] = deque(maxlen=int(GRAPH_SEC * GRAPH_HZ))
         self.speed: deque[list[float]] = deque(maxlen=int(GRAPH_SEC * GRAPH_HZ))
-        self.active = False
-        self.last_request = 0.0
+        others = [n for n in FEEDS if n not in CAMERAS]
+        cameras = [n for n in CAMERAS if n in FEEDS]
+        self.gate = IdleGate(IDLE_SEC, lambda: self._open(others), self._close)
+        self.cameras = IdleGate(
+            CAMERA_IDLE_SEC, lambda: self._open(cameras), lambda: self._drop(cameras)
+        )
+        # When the feeds last opened, for the page's open_s.
         self.opened = 0.0
         self._mount = laser_mount_from_config(config_dir)
         self._footprint = footprint_from_config(config_dir)
@@ -251,22 +260,20 @@ class Overview:
 
     # -- subscriptions --
 
+    @property
+    def active(self) -> bool:
+        return self.gate.open
+
     def touch(self) -> None:
         with self._lock:
-            self.last_request = time.monotonic()
-            if not self.active:
-                self._open([n for n in FEEDS if n not in CAMERAS])
-                self.active = True
-                self.opened = self.last_request
+            if self.gate.touch():
+                self.opened = self.gate.last
 
     def touch_cameras(self) -> None:
         with self._lock:
-            self.last_request = self.last_frame_request = time.monotonic()
-            if not self.active:
-                self._open([n for n in FEEDS if n not in CAMERAS])
-                self.active = True
-                self.opened = self.last_request
-            self._open([n for n in CAMERAS if n in FEEDS and n not in self._handles])
+            if self.gate.touch():
+                self.opened = self.gate.last
+            self.cameras.touch()
 
     def _open(self, names: list[str]) -> None:
         from rclpy.qos import qos_profile_sensor_data
@@ -295,7 +302,7 @@ class Overview:
         self._jpeg.clear()
         self.imu.clear()
         self.speed.clear()
-        self.active = False
+        self.cameras.open = False
 
     def _store(self, name: str) -> Callable[[bytes], None]:
         def cb(data: bytes) -> None:
@@ -319,12 +326,9 @@ class Overview:
     def sample_once(self) -> None:
         """Close idle feeds, then add one IMU and one speed sample to the graphs."""
         with self._lock:
-            if self.active and time.monotonic() - self.last_request > IDLE_SEC:
-                self._close()
-            elif time.monotonic() - self.last_frame_request > CAMERA_IDLE_SEC:
-                self._drop([n for n in CAMERAS if n in self._handles])
-            if not self.active:
+            if not self.gate.check():
                 return
+            self.cameras.check()
             now = time.time()
             imu = self._decode('imu')
             if imu is not None:

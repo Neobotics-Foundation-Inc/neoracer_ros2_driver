@@ -140,6 +140,17 @@ config/apps.yaml ──▶ apps.py ─┬─▶ dashboard.py   tiles, open_app, 
                                                     racecar update       the restarts
 ```
 
+Every app's server is built on `scripts/webui.py`:
+
+| Piece | Gives |
+|---|---|
+| `AppHandler` | `send`, `send_json`, `read_json` (body read before `do_POST`, at most 64 KiB, so keep-alive stays clean), `page`, `serve_asset` for `/ui/`, HTTP/1.1, no request log |
+| `Server`, `serve()` | Threaded server that logs a dropped connection as one line, an optional spin thread, SIGINT and SIGTERM taken back from rclpy, then `cleanup` and the join |
+| `ros_spinner`, `spin_until_stopped` | Executor loop that logs an error and spins on; ends quietly at shutdown. The EventsExecutor where `rclpy.experimental` exists; on Humble the default executor |
+| `IdleGate` | Something kept open while a page asks for it: the 8080 monitoring, its sensor panels and the map viewer's subscriptions |
+| `fill`, `read_page`, `static_file` | `{{asset}}` (`ASSET_VERSION`) and `{{home}}` (the 8080 port) filled in pages and shared scripts |
+| `same_origin`, `sibling_origin` | Origin checks for page-only calls and for CORS from the other app ports |
+
 A new app is one entry, its unit, and for 8080 start and stop its lines in
 `scripts/sudoers.d-neoracer`; `test/test_apps.py` checks that the drop-in
 grants start, stop and restart of every startable app. The boot stack is not
@@ -278,7 +289,8 @@ does for every other unit). Standard library only, plus `pam` from
   both sockets when the session ends.
 - A connection the browser dropped mid-request is one line in the journal,
   `Connection dropped by <address>`, not a traceback; any other error in a
-  request keeps its traceback. The 8080 page's readiness probe reads the
+  request keeps its traceback. The server class is `webui.Server`, which
+  every app serves through. The 8080 page's readiness probe reads the
   whole login page, so the app is not cut off mid-write at a Terminal tile
   start.
 - Each terminal is a tmux session `rcn-<id>` on the socket `neoracer-terminal`
