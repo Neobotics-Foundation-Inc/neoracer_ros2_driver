@@ -338,6 +338,19 @@ pre.nr-code, .nr-code { background: var(--nr-well); color: var(--nr-ink-2); font
 .nr-slider b { color: var(--nr-ink); font-variant-numeric: tabular-nums; }
 .nr-slider + .nr-slider { margin-top: 12px; }
 
+/* ── The footer from /ui/footer.js. A flex-column page keeps it last in the
+   flow; any other page pins it to the bottom edge of a body at least one
+   screen tall (body.nr-footed) ── */
+.nr-footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 20px; flex-shrink: 0; padding: 2px 20px 3px;
+  font: 500 11px/15px var(--nr-font-sans); color: var(--nr-ink-2); opacity: 0.55; }
+.nr-footer b { font-weight: 500; }
+/* the firmware span: a click swaps the short version for the board's whole answer */
+.nr-footer b[title] { cursor: pointer; }
+body.nr-footed { position: relative; min-height: 100dvh; }
+body.nr-footed > .nr-footer { position: absolute; left: 0; right: 0; bottom: 0; }
+/* the logo in every page header is the home shortcut (/ui/home.js) */
+.nr-header .nr-logo:hover img { opacity: 0.8; }
+
 /* ── Page layout: one 12-column grid on wide windows, one column on phones ── */
 .nr-main { padding: var(--nr-gap) var(--nr-gap) 48px; display: grid; gap: var(--nr-gap); grid-template-columns: repeat(12, minmax(0, 1fr)); }
 .nr-main > * { grid-column: span 12; }

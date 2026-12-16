@@ -40,7 +40,7 @@
 </head>
 <body>
 <header class="nr-header">
-  <a class="nr-logo" id="home" href="/" aria-label="NeoRacer, back to the apps page">
+  <a class="nr-logo" href="/" aria-label="NeoRacer, back to the apps page">
     <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
     <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
   </a>
@@ -120,7 +120,6 @@
 const { $, setHtml } = NrUi;
 const { post } = NrApi;
 const { timeChart, legendHtml, recentTicks } = NrCharts;
-$('home').href = `${location.protocol}//${location.hostname}:8080/`;
 // Single-thumb sliders, in the order each group shows them.
 const FORMS = [
   NrTune.sliders($('driveform'), [

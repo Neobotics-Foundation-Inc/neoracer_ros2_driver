@@ -228,16 +228,78 @@ def test_the_health_page_is_titled_and_shows_the_battery():
 class TestFill:
     def test_page_gets_the_version_and_home_port(self, webui, tmp_path):
         page = tmp_path / 'p.html'
-        page.write_text('<link href="/ui/neoracer.css?v={{asset}}"> :{{home}}/')
+        page.write_text('<link href="/ui/neoracer.css?v={{asset}}"> :{{home}}/ {{driver}}')
         text = webui.read_page(page)
         assert f'?v={webui.ASSET_VERSION}"' in text and ':8080/' in text
+        assert f' {webui.driver_version()}' in text and '{{' not in text
 
     def test_unreadable_page_is_an_error_page(self, webui, tmp_path):
         assert 'unreadable' in webui.read_page(tmp_path / 'absent.html')
 
+    def test_every_page_gets_the_footer_and_home_shortcut(self, webui, tmp_path):
+        page = tmp_path / 'p.html'
+        page.write_text('<body><main></main></body>')
+        text = webui.read_page(page)
+        for name in ('footer.js', 'home.js'):
+            assert text.index(f'/ui/{name}?v={webui.ASSET_VERSION}') < text.index('</body>')
+        bare = tmp_path / 'bare.html'
+        bare.write_text('<main></main>')
+        assert webui.read_page(bare).endswith(
+            webui.PAGE_TAGS.replace('{{asset}}', webui.ASSET_VERSION)
+        )
+
     def test_driver_version_is_the_package_version(self, webui):
         xml = webui.PACKAGE_XML.read_text()
         assert webui.driver_version() == re.search(r'<version>([^<]+)<', xml).group(1)
+
+    def test_home_shortcut_closes_the_tab_or_loads_the_home_page(self, webui):
+        body, _ = webui.static_file('/ui/home.js')
+        text = body.decode()
+        assert '{{' not in text and ':8080/' in text
+        assert "hasAttribute('data-home')" in text
+        dashboard = (webui.WEB_DIR.parent / 'dashboard.html').read_text()
+        assert '<body data-home>' in dashboard
+        assert 'window.close()' in text and 'location.href = home' in text
+        # The NeoRacer's logo is already a link, so the script points it home
+        # instead of wrapping upstream's mark in a new one.
+        assert "querySelector('.nr-header .nr-logo')" in text and 'link.href = home' in text
+        assert 'createElement' not in text and 'replaceWith' not in text
+
+    def test_moved_pages_leave_the_shortcut_to_home_js(self):
+        # The pages on the kit carry no script line of their own for the
+        # logo; home.js points every page's logo home. The three NeoRacer
+        # dashboards keep theirs until they move onto the kit.
+        for page in (
+            'dashboards/webteleop/teleop.html',
+            'dashboards/wallfollow/wallfollow.html',
+            'dashboards/linefollow/linefollow.html',
+            'dashboards/camlabel/camlabel.html',
+            'mapview.html',
+        ):
+            text = (SCRIPTS / page).read_text()
+            assert '<a class="nr-logo" href="/"' in text, page
+            assert (
+                "$('home')" not in text and 'id="home"' not in text and ':8080/' not in text
+            ), page
+
+    def test_footer_script_gets_the_versions_and_home_port(self, webui):
+        body, _ = webui.static_file('/ui/footer.js')
+        text = body.decode()
+        assert '{{' not in text and ':8080/api/about' in text
+        assert f'Driver {webui.driver_version()}' in text
+        assert 'NeoRacer OS' in text and 'Copyright' not in text
+        assert 'racecar OS' not in text and 'Teensy' not in text
+
+    def test_footer_draws_the_firmware_only_once_the_board_answered(self, webui):
+        # No "unknown": the span is added when /api/about carries a value,
+        # reads the version out of the build name, and swaps to the whole
+        # answer on a click (the title shows it on hover).
+        text = (webui.WEB_DIR / 'footer.js').read_text()
+        assert 'unknown' not in text.split('*/', 1)[1] and 'if (about.firmware) show(' in text
+        assert "insertAdjacentHTML('beforeend', '<span>Firmware <b></b></span>')" in text
+        assert '/ProjectVer=([^,\\s]+)/' in text and '/V\\d+(?:\\.\\d+)*/i' in text
+        assert 'firmware.title = full' in text and "addEventListener('click'" in text
+        assert 'NEORACER_V1.2-20260714-gab06ac4' in text and 'reads "V1.2"' in text
 
     @pytest.mark.parametrize('name', ['battery.js', 'lost.js'])
     def test_shared_scripts_reach_the_home_page(self, webui, name):

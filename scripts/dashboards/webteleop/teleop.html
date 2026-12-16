@@ -42,7 +42,7 @@
 </head>
 <body>
 <header class="nr-header">
-  <a class="nr-logo" id="home" href="/" aria-label="NeoRacer, back to the apps page">
+  <a class="nr-logo" href="/" aria-label="NeoRacer, back to the apps page">
     <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
     <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
   </a>
@@ -172,7 +172,6 @@
 const { $, token, font } = NrUi;
 const { post } = NrApi;
 const { timeChart, legendHtml, recentTicks } = NrCharts;
-$('home').href = `${location.protocol}//${location.hostname}:8080/`;
 const SLIDERS = [
   { key: 'speed', tip: 'Throttle, 0 to 1', min: 0, max: 1, step: 0.01 },
   { key: 'angle', tip: 'Steering, 0 to 1. 1 is full lock', min: 0, max: 1, step: 0.01 },

@@ -6,8 +6,11 @@ dashboards) builds its handler on AppHandler and runs it with serve():
 
 - /ui/ serves scripts/web/ (the NeoRacer styles, fonts, logos, icons and
   shared scripts), so every page works on the access point with no internet.
-- page() and the shared scripts fill {{asset}} (ASSET_VERSION) and {{home}}
-  (the 8080 port from config/apps.yaml) when they are sent.
+- page() and the shared scripts fill {{asset}} (ASSET_VERSION), {{home}}
+  (the 8080 port from config/apps.yaml) and {{driver}} (the package version)
+  when they are sent.
+- page() adds the shared footer (web/footer.js) and the header's home
+  shortcut (web/home.js) to every page.
 - serve() runs a threaded server, an optional ROS spin thread, and a clean
   stop on SIGINT and SIGTERM.
 
@@ -50,6 +53,10 @@ TYPES = {
     '.txt': 'text/plain; charset=utf-8',
 }
 PACKAGE_XML = Path(__file__).resolve().parent.parent / 'package.xml'
+PAGE_TAGS = (
+    '<script src="/ui/footer.js?v={{asset}}" defer></script>'
+    '<script src="/ui/home.js?v={{asset}}" defer></script>'
+)
 # Shared files whose text gets the placeholders filled.
 FILLED = ('.js',)
 # Larger request bodies are refused; no app takes more than a few KiB.
@@ -76,8 +83,19 @@ def driver_version() -> str:
 
 
 def fill(text: str) -> str:
-    """Replace {{asset}} and {{home}} in a page or a shared script."""
-    return text.replace('{{asset}}', ASSET_VERSION).replace('{{home}}', str(home_port()))
+    """Replace {{asset}}, {{home}} and {{driver}} in a page or a shared script."""
+    return (
+        text.replace('{{asset}}', ASSET_VERSION)
+        .replace('{{home}}', str(home_port()))
+        .replace('{{driver}}', driver_version())
+    )
+
+
+def with_page_scripts(text: str) -> str:
+    """Add the footer and home shortcut scripts before </body>, or at the end."""
+    if '</body>' in text:
+        return text.replace('</body>', PAGE_TAGS + '\n</body>', 1)
+    return text + PAGE_TAGS
 
 
 def static_file(request_path: str, root: Path = WEB_DIR) -> tuple[bytes, str] | None:
@@ -99,7 +117,7 @@ def static_file(request_path: str, root: Path = WEB_DIR) -> tuple[bytes, str] | 
 def read_page(path: Path) -> str:
     """Return a page with its placeholders filled, or a short error page when unreadable."""
     try:
-        return fill(path.read_text(encoding='utf-8'))
+        return fill(with_page_scripts(path.read_text(encoding='utf-8')))
     except OSError as exc:
         return f'<!DOCTYPE html><body><pre>{path.name} unreadable: {exc}</pre>'
 
