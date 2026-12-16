@@ -1429,3 +1429,17 @@ class TestNetwork:
         assert "pill.innerHTML = icon('wifi') + esc(networkLabel(rows));" in html
         assert html.index('id="net-pill"') < html.index('id="batt-time"')
         assert 'setClock(data.clock);' in html and 'renderNetwork(data.network);' in html
+
+
+class TestBatteryPillsFresh:
+    def test_lost_contact_hides_the_pills(self, dashboard):
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
+        start = html.index('.catch(() => {\n      if (++misses >= MISSES) {')
+        end = start + 500
+        catch = html[start:end]
+        assert "$('batt-time').hidden = true;" in catch
+        assert "$('batt-power').hidden = true;" in catch
+
+    def test_tab_brought_back_updates_at_once(self, dashboard):
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
+        assert "document.addEventListener('visibilitychange'" in html

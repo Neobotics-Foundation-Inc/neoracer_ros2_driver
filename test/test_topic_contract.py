@@ -267,8 +267,8 @@ TABLE = (
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
             _dash('webteleop', 'teleop', 328, 'depth 10', REL),
             End('8080 dashboard', 'scripts/dashboard.py:200 (depth 10)', REL),
-            End('battery guard', 'scripts/battery_guard.py:374 (depth 10)', REL),
-            End('racecar health', 'scripts/health.py:283 (depth 10)', REL),
+            End('battery guard', 'scripts/battery_guard.py:389 (depth 10)', REL),
+            End('racecar health', 'scripts/health.py:281 (depth 10)', REL),
         ),
         evidence=(
             (CONTROLLER, "create_publisher(BatteryState, '/battery/state', 10)"),
@@ -346,7 +346,7 @@ TABLE = (
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
             End('racecar status', 'scripts/diagnose.py:917 (best effort)', BE),
             End('8080 dashboard', 'scripts/dashboard.py:178 (depth 10)', REL),
-            End('racecar health', 'scripts/health.py:337 (depth 10)', REL),
+            End('racecar health', 'scripts/health.py:335 (depth 10)', REL),
             End('racecar health shake and poke', 'scripts/health_watch.py:255 (depth 10)', REL),
         ),
         evidence=(
@@ -500,7 +500,7 @@ TABLE = (
     Row(
         '/dotmatrix/alert',
         'std_msgs/msg/String',
-        publishers=(End('battery_guard', 'scripts/battery_guard.py:375', REL),),
+        publishers=(End('battery_guard', 'scripts/battery_guard.py:390', REL),),
         subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:92', REL),),
         evidence=(
             ('scripts/battery_guard.py', "create_publisher(String, '/dotmatrix/alert', 1)"),
@@ -601,7 +601,7 @@ TABLE = (
     Row(
         '/battery/estimate',
         'diagnostic_msgs/msg/DiagnosticStatus',
-        publishers=(End('battery guard', 'scripts/battery_guard.py:373 (latched)', REL, TL),),
+        publishers=(End('battery guard', 'scripts/battery_guard.py:388 (latched)', REL, TL),),
         subscribers=(End('8080 dashboard', 'scripts/dashboard.py:193 (latched)', REL, TL),),
         evidence=(
             (

@@ -218,7 +218,7 @@ motor by itself below 10.8 V. Modules:
 | File | Role |
 |---|---|
 | `neoracer_ros2_driver/battery.py` | Upstream's estimator: the per-cell levels and plausible range, the cell count, charge from the curve, power and time left, `CapacityLearner`; no ROS. With a current that is not finite the charge, power and time left are None and the learner skips the sample |
-| `scripts/battery_guard.py` | `Guard` level machine (ok, warn, floor) over the 30 s median voltage, `/battery/estimate`, the CSV log |
+| `scripts/battery_guard.py` | `Guard` level machine (ok, warn, floor) over the 30 s median voltage, `/battery/estimate`, the CSV log written from its own thread |
 | `scripts/battery_alert.py` | A yellow line at the first level and a red line at the stronger one on every terminal of the user and in the tmux status bar (the default socket and the terminal app's socket `neoracer-terminal`); upstream's module with the second level's line and the two colours added |
 | `scripts/battery_display.py` | The 8x8 display's word for each level: LOW and BATT in turn at `warn`, CHARGE and NOW at `floor`, each word sent with three trailing spaces and held for one pass of the panel plus one letter's time (`LETTER_SEC` 0.5 s per letter, measured on a car); the words of upstream's module, without its pixel frames and LED strip pattern |
 
@@ -362,13 +362,15 @@ INA3221 power monitor gives the module's input rail in place of the PMIC's
 EXT5V, and the SoC's over-current counters, read before and after the
 sample, take the place of the throttle bits (an event during the run fails,
 one from earlier in the boot warns). The battery row reads the guard's two
-levels from `config/battery.yaml` with the car profile on top: under the
-first warns, under the stronger fails. The link step is upstream's over the
-controller's report (`controller_link`): a parse failure stands in for a
-CRC failure, an unknown line for skipped bytes. The nvme step keeps the
-write and read-back, the free space and the kernel log, and leaves out
-upstream's mount, data root placement and SMART rows: the Jetson boots from
-its drive, the data root is in the home folder, and the car has no nvme-cli.
+levels through `battery.load_config`, the reader the guard itself uses
+(`config/battery.yaml` from the installed share with the car profile on
+top): under the first warns, under the stronger fails. The link step is
+upstream's over the controller's report (`controller_link`): a parse
+failure stands in for a CRC failure, an unknown line for skipped bytes.
+The nvme step keeps the write and read-back, the free space and the kernel
+log, and leaves out upstream's mount, data root placement and SMART rows:
+the Jetson boots from its drive, the data root is in the home folder, and
+the car has no nvme-cli.
 
 `shake` and `poke` run `health_watch.Watch`: four threads (the input rail
 from the INA3221 about 20 times a second; a 1 s loop for the over-current counters

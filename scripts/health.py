@@ -247,12 +247,10 @@ def battery_row(samples: Sequence[tuple[float, float]], cfg: BatteryConfig) -> C
 
 
 def battery_config() -> BatteryConfig:
-    """Return the guard's settings: config/battery.yaml with the car profile on top."""
-    from neoracer_ros2_driver import car_profile
-    from neoracer_ros2_driver.battery import BatteryConfig
+    """Return the guard's settings, from the same files the guard reads."""
+    from neoracer_ros2_driver import battery
 
-    params = car_profile.node_params('battery', 'battery_guard', CONFIG_DIR)
-    return BatteryConfig.from_params(params)
+    return battery.load_config()
 
 
 class BatterySampler:
