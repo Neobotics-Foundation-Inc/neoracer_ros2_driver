@@ -340,6 +340,8 @@ class TestDiagnosticRates:
                 SimpleNamespace(key='Actual frequency (Hz)', value='199.0'),
                 SimpleNamespace(key='parse_failures', value='3'),
                 SimpleNamespace(key='hardware', value='ttyACM0'),
+                SimpleNamespace(key='firmware', value='NEORACER_V1.2-20260714-gab06ac4'),
+                SimpleNamespace(key='protocol', value='1.1'),
             ],
         )
         msg = SimpleNamespace(status=[SimpleNamespace(name='inference: yolo', values=[]), status])

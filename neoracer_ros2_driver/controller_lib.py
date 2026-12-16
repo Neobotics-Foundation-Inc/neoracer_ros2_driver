@@ -10,6 +10,7 @@ The Seeed OSRbot ESP32 firmware emits newline-terminated ASCII lines:
 - ``r c1 c2 ... c10``                   FlySky RC channels (SBUS counts; -1 == firmware failsafe)
 - ``m x y z``                           magnetometer (Gauss)
 - ``TRIM:`` / ``OK:`` / ``ERROR:``        replies to ``trim get`` and ``trim set``
+- ``FW_VERSION: ProjectVer=..., Proto=...``  the reply to ``fw version``
 """
 
 import math
@@ -354,7 +355,10 @@ def rc_to_joy(channels, cfg):
 #                     full (the trim is then active but not saved).
 # The firmware clamps to its range but accepts NaN and saves it, so the value is
 # checked here before it is sent.
-BOARD_REPLY_PREFIXES = ('TRIM:', 'OK:', 'ERROR:')
+# The reply to `fw version` (parse_fw_version, below) is a board reply too, so
+# the reader hands it to the waiting command and not to its FW chatter filter.
+FW_VERSION_PREFIX = 'FW_VERSION:'
+BOARD_REPLY_PREFIXES = ('TRIM:', 'OK:', 'ERROR:', FW_VERSION_PREFIX)
 TRIM_RANGE_DEFAULT = (-5.0, 5.0)
 # The firmware prints the trim with two decimals.
 TRIM_CONFIRM_TOL_DEG = 0.01
@@ -436,3 +440,41 @@ def trim_write_outcome(
     if abs(read[0] - round(requested, 2)) > TRIM_CONFIRM_TOL_DEG:
         return False, f'the board reads {read[0]:+.2f} deg after trim set {requested:+.2f}'
     return True, ''
+
+
+# ---- Board firmware version (`fw version`) ----
+# The board answers `fw version` with one line, as NEORACER_V1.2 sends it:
+#   fw version -> "FW_VERSION: ProjectVer=NEORACER_V1.2-20260714-gab06ac4, Proto=1.1"
+# ProjectVer names the firmware build; Proto is the version of the line
+# protocol above. The driver reads the line so a car can show which firmware
+# its board runs; no version is hard-coded.
+
+
+def fw_version_payload(line: str) -> str:
+    """Return the text after the `fw version` reply's prefix, or '' for another line."""
+    line = line.strip()
+    if not line.startswith(FW_VERSION_PREFIX):
+        return ''
+    return line.removeprefix(FW_VERSION_PREFIX).strip()
+
+
+def parse_fw_version(line: str) -> dict[str, str]:
+    """
+    Return the `fw version` reply's fields by name, or {} for a line that is not one.
+
+    The payload is comma-separated key=value fields. Spaces around the commas
+    and the equals signs are dropped, an empty field is skipped and a field
+    this driver does not know is kept. A field without an equals sign or
+    without a key makes the whole line malformed.
+    """
+    payload = fw_version_payload(line)
+    fields: dict[str, str] = {}
+    for field in payload.split(','):
+        if not field.strip():
+            continue
+        key, sep, value = field.partition('=')
+        key = key.strip()
+        if not sep or not key:
+            return {}
+        fields[key] = value.strip()
+    return fields
