@@ -522,3 +522,43 @@ def test_a_car_slider_raised_after_stop_keeps_zero_until_a_new_detection(node, p
     params['car_speed'] = 0.6  # the slider raised before a new detection
     node._actuate()
     assert node._pub.msgs[-1].drive.speed == 0.0
+
+
+# ---- the page ----
+
+
+def test_the_page_runs_on_the_kit_and_keeps_no_copy_of_its_own():
+    text = (sf.BASE / 'smartfollow.html').read_text()
+    for script in ('ui.js', 'api.js', 'tune.js', 'logs.js', 'lidar.js'):
+        assert f'/ui/{script}?v={{{{asset}}}}' in text, script
+    # lidar.js reads the theme's colors through the kit, so ui.js loads first.
+    assert text.index('/ui/ui.js') < text.index('/ui/lidar.js')
+    for kit in (
+        'NrApi.poll(',
+        'NrLogs.mount(',
+        'NrTune.sliders(',
+        'NrLidar.view(',
+        'NrUi.frames(',
+        'NrUi.toast(',
+    ):
+        assert kit in text, kit
+    # The home shortcut and the footer arrive through webui.read_page.
+    for gone in (
+        'id="home"',
+        'function post(',
+        'function toast(',
+        'liveLoop',
+        'Apply',
+        'type="number"',
+        'let busy = false',
+        'function loadLog(',
+        'getComputedStyle(',
+        'Space Grotesk',
+    ):
+        assert gone not in text, gone
+
+
+def test_every_slider_is_a_setting_the_app_takes():
+    text = (sf.BASE / 'smartfollow.html').read_text()
+    keys = set(re.findall(r"\{ key: '(\w+)'", text))
+    assert keys == set(sf.TUNE_KEYS)
