@@ -208,3 +208,10 @@ class TestDrive:
         assert labkit.drive_msg(9.0, 0.0).drive.speed == labkit.MAX_SPEED
         assert labkit.drive_msg(-9.0, 0.0).drive.speed == 0.0
         assert labkit.drive_msg(-9.0, 0.0, reverse=True).drive.speed == -labkit.MAX_SPEED
+
+    def test_stopped_holds_the_steering_at_zero(self):
+        # With the slider at 0 the servo holds still; without the flag the
+        # steering passes, as web teleop steers in place.
+        msg = labkit.drive_msg(0.0, 0.5, stopped=True)
+        assert msg.drive.speed == 0.0 and msg.drive.steering_angle == 0.0
+        assert labkit.drive_msg(0.0, 0.5).drive.steering_angle == pytest.approx(-0.5)

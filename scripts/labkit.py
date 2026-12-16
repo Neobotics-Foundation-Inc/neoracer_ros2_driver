@@ -250,16 +250,20 @@ def clamp_speed(speed: float, reverse: bool = False) -> float:
     return max(-MAX_SPEED if reverse else 0.0, min(MAX_SPEED, float(speed)))
 
 
-def drive_msg(speed: float, steer: float, reverse: bool = False) -> Any:
+def drive_msg(speed: float, steer: float, reverse: bool = False, stopped: bool = False) -> Any:
     """
     Return the /drive message for a lab command.
 
     `steer` is in the lab convention, positive to the car's right; on the wire
     positive turns this car left, so it is negated here (verified on the car).
+    With `stopped` the steering is 0 too, so the servo holds still while the
+    speed slider that governs the published speed is at 0.
     """
     from ackermann_msgs.msg import AckermannDriveStamped
 
     out = AckermannDriveStamped()
     out.drive.speed = clamp_speed(speed, reverse)
-    out.drive.steering_angle = float(-steer)
+    # The NeoRacer's servo holds still at a speed of 0; the page keeps the
+    # controller's own command.
+    out.drive.steering_angle = 0.0 if stopped else float(-steer)
     return out
