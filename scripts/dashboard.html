@@ -588,6 +588,9 @@ function update(refresh) {
         lv.className = 'nr-live lost'; lv.querySelector('span').textContent = 'No answer';
         $('main').classList.add('nr-lost-data');
       }
+      // Old battery figures would read as current; the banner keeps its line.
+      $('batt-time').hidden = true;
+      $('batt-power').hidden = true;
     });
 }
 $('clear-apps').onclick = async () => {
@@ -607,6 +610,9 @@ $('refresh').onclick = () => update(true);
 
 update(false);
 setInterval(() => update(false), POLL_MS);
+// A browser pauses timers in a background tab; a tab brought back shows the
+// car's figures now, not the ones from when it was hidden.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) update(false); });
 </script>
 </body>
 </html>
