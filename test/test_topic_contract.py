@@ -106,7 +106,7 @@ CAMERA_READERS = (
     _dash('smartfollow', 'smartfollow', 257),
     _dash('webteleop', 'teleop', 316),
     End('inference_node', 'neoracer_ros2_driver/inference_node.py:264', BE),
-    _overview(60),
+    _overview(65),
 )
 ODOM_READERS = (
     _dash('eps', 'eps', 401),
@@ -121,7 +121,7 @@ SCAN_READERS = (
     _dash('smartfollow', 'smartfollow', 255),
     _dash('webteleop', 'teleop', 324),
     _dash('wallfollow', 'wallfollow', 173),
-    _overview(61),
+    _overview(66),
     End(
         'racecar health shake and poke',
         'scripts/health_watch.py:249 (qos_profile_sensor_data)',
@@ -219,7 +219,7 @@ TABLE = (
         publishers=(End('controller_node', f'{CONTROLLER}:216', REL),),
         subscribers=(
             End(LIB, PHYSICS, BE),
-            _overview(62),
+            _overview(67),
             _dash('webteleop', 'teleop', 327, 'qos_profile_sensor_data, raw'),
             End(
                 'racecar health shake and poke',
@@ -254,7 +254,7 @@ TABLE = (
         '/encoder/speed',
         'std_msgs/msg/Float32',
         publishers=(End('controller_node', f'{CONTROLLER}:231', BE),),
-        subscribers=(End(LIB, PHYSICS, BE), _overview(63)),
+        subscribers=(End(LIB, PHYSICS, BE), _overview(68)),
         evidence=(
             (CONTROLLER, "create_publisher(Float32, '/encoder/speed', qos_profile_sensor_data)"),
         ),
@@ -266,7 +266,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
             _dash('webteleop', 'teleop', 331, 'depth 10', REL),
-            End('8080 dashboard', 'scripts/dashboard.py:204 (depth 10)', REL),
+            End('8080 dashboard', 'scripts/dashboard.py:200 (depth 10)', REL),
             End('battery guard', 'scripts/battery_guard.py:374 (depth 10)', REL),
             End('racecar health', 'scripts/health.py:283 (depth 10)', REL),
         ),
@@ -345,7 +345,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
             End('racecar status', 'scripts/diagnose.py:917 (best effort)', BE),
-            End('8080 dashboard', 'scripts/dashboard.py:182 (depth 10)', REL),
+            End('8080 dashboard', 'scripts/dashboard.py:178 (depth 10)', REL),
             End('racecar health', 'scripts/health.py:337 (depth 10)', REL),
             End('racecar health shake and poke', 'scripts/health_watch.py:255 (depth 10)', REL),
         ),
@@ -376,7 +376,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/slam_real.py:50 (latched)', REL, TL),
             End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:83 (latched)', REL, TL),
-            End('8080 dashboard', 'scripts/dashboard.py:192 (latched)', REL, TL),
+            End('8080 dashboard', 'scripts/dashboard.py:188 (latched)', REL, TL),
             _viewer(412, 'latched', REL, TL),
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:159 (latched)', REL, TL),
         ),
@@ -602,7 +602,7 @@ TABLE = (
         '/battery/estimate',
         'diagnostic_msgs/msg/DiagnosticStatus',
         publishers=(End('battery guard', 'scripts/battery_guard.py:373 (latched)', REL, TL),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:197 (latched)', REL, TL),),
+        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:193 (latched)', REL, TL),),
         evidence=(
             (
                 'scripts/battery_guard.py',

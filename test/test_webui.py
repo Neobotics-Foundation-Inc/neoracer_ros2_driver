@@ -172,7 +172,7 @@ def test_the_health_page_shows_the_logo_for_each_theme():
 
 def test_the_dashboard_serves_ui_health_and_host():
     text = (SCRIPTS / 'dashboard.py').read_text()
-    assert 'webui.static_file(self.path)' in text
+    assert 'self.serve_asset()' in text
     # Routes compare the path without its query, so /health?theme=light works.
     assert 'route = urlparse(self.path).path' in text
     assert "route == '/health'" in text and "route == '/api/host'" in text
