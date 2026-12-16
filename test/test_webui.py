@@ -512,3 +512,35 @@ class TestIdleGate:
         gate.touch()
         t[0] += 16.0
         assert not gate.check()
+
+
+def test_refuse_cross_site(webui):
+    import http.client
+    from http.server import ThreadingHTTPServer
+    import threading
+
+    class Handler(webui.AppHandler):
+        def do_POST(self):
+            if self.refuse_cross_site():
+                return
+            self.send(200, b'ok', 'text/plain')
+
+    srv = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+
+    def post(headers):
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+        conn.request('POST', '/x', body=b'{}', headers=headers)
+        res = conn.getresponse()
+        body = res.read()
+        conn.close()
+        return res.status, body
+
+    try:
+        assert post({'Origin': 'http://evil.example'}) == (403, b'Not allowed from this page.')
+        assert post({'Origin': f'http://127.0.0.1:{port}'}) == (200, b'ok')
+        assert post({}) == (200, b'ok')
+    finally:
+        srv.shutdown()
+        srv.server_close()
