@@ -265,17 +265,10 @@ TABLE = (
         publishers=(End('controller_node', f'{CONTROLLER}:221', REL),),
         subscribers=(
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
-<<<<<<< HEAD
-            _dash('webteleop', 'teleop', 331, 'depth 10', REL),
-            End('8080 dashboard', 'scripts/dashboard.py:204 (depth 10)', REL),
-            End('battery guard', 'scripts/battery_guard.py:389 (depth 10)', REL),
-            End('racecar health', 'scripts/health.py:281 (depth 10)', REL),
-=======
             _dash('webteleop', 'teleop', 328, 'depth 10', REL),
             End('8080 dashboard', 'scripts/dashboard.py:200 (depth 10)', REL),
-            End('battery guard', 'scripts/battery_guard.py:374 (depth 10)', REL),
-            End('racecar health', 'scripts/health.py:283 (depth 10)', REL),
->>>>>>> origin/port/mit-0.9.2
+            End('battery guard', 'scripts/battery_guard.py:389 (depth 10)', REL),
+            End('racecar health', 'scripts/health.py:281 (depth 10)', REL),
         ),
         evidence=(
             (CONTROLLER, "create_publisher(BatteryState, '/battery/state', 10)"),
@@ -352,13 +345,8 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
             End('racecar status', 'scripts/diagnose.py:917 (best effort)', BE),
-<<<<<<< HEAD
-            End('8080 dashboard', 'scripts/dashboard.py:182 (depth 10)', REL),
-            End('racecar health', 'scripts/health.py:335 (depth 10)', REL),
-=======
             End('8080 dashboard', 'scripts/dashboard.py:178 (depth 10)', REL),
-            End('racecar health', 'scripts/health.py:337 (depth 10)', REL),
->>>>>>> origin/port/mit-0.9.2
+            End('racecar health', 'scripts/health.py:335 (depth 10)', REL),
             End('racecar health shake and poke', 'scripts/health_watch.py:255 (depth 10)', REL),
         ),
         evidence=(
@@ -613,13 +601,8 @@ TABLE = (
     Row(
         '/battery/estimate',
         'diagnostic_msgs/msg/DiagnosticStatus',
-<<<<<<< HEAD
         publishers=(End('battery guard', 'scripts/battery_guard.py:388 (latched)', REL, TL),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:197 (latched)', REL, TL),),
-=======
-        publishers=(End('battery guard', 'scripts/battery_guard.py:373 (latched)', REL, TL),),
         subscribers=(End('8080 dashboard', 'scripts/dashboard.py:193 (latched)', REL, TL),),
->>>>>>> origin/port/mit-0.9.2
         evidence=(
             (
                 'scripts/battery_guard.py',
