@@ -1,4 +1,4 @@
-"""Shared web assets: scripts/webui.py and scripts/web/."""
+"""Shared server code and assets: scripts/webui.py and scripts/web/."""
 
 from pathlib import Path
 import re
@@ -186,3 +186,319 @@ def test_the_health_page_is_titled_and_shows_the_battery():
     assert 'id="s-batt"' in text and 'batteryBox(batt)' in text
     # The page shows the car, not a sample of every shared piece.
     assert 'Pieces' not in text and 'nr-toast' not in text
+
+
+class TestFill:
+    def test_page_gets_the_version_and_home_port(self, webui, tmp_path):
+        page = tmp_path / 'p.html'
+        page.write_text('<link href="/ui/neoracer.css?v={{asset}}"> :{{home}}/')
+        text = webui.read_page(page)
+        assert f'?v={webui.ASSET_VERSION}"' in text and ':8080/' in text
+
+    def test_unreadable_page_is_an_error_page(self, webui, tmp_path):
+        assert 'unreadable' in webui.read_page(tmp_path / 'absent.html')
+
+
+class TestOrigins:
+    @pytest.mark.parametrize(
+        'origin, host, allow_missing, ok',
+        [
+            ('http://10.42.0.1:8091', '10.42.0.1:8091', False, True),
+            ('http://evil.example', '10.42.0.1:8091', False, False),
+            ('http://10.42.0.1:8080', '10.42.0.1:8091', False, False),
+            (None, '10.42.0.1:8091', False, False),
+            (None, '10.42.0.1:8091', True, True),
+            ('http://10.42.0.1:8091', None, True, False),
+        ],
+    )
+    def test_same_origin(self, webui, origin, host, allow_missing, ok):
+        assert webui.same_origin(origin, host, allow_missing) is ok
+
+    @pytest.mark.parametrize(
+        'origin, ok',
+        [
+            ('http://car.local:8081', True),
+            ('http://car.local:8089', False),
+            ('https://car.local:8081', False),
+            ('http://other:8081', False),
+            (None, False),
+        ],
+    )
+    def test_sibling_origin(self, webui, origin, ok):
+        assert (webui.sibling_origin(origin, 'car.local:8080', [8081, 8082]) is not None) is ok
+
+
+class TestSpinUntilStopped:
+    def test_error_does_not_end_the_spinner(self, webui):
+        calls = []
+
+        def spin_once():
+            calls.append(1)
+            if len(calls) == 2:
+                raise RuntimeError('cannot use Destroyable because destruction was requested')
+
+        errors = webui.spin_until_stopped(spin_once, lambda: len(calls) < 5)
+        assert errors == 1 and len(calls) == 5
+
+    def test_stops_when_ros_shuts_down(self, webui):
+        assert webui.spin_until_stopped(lambda: None, lambda: False) == 0
+
+    def test_error_from_the_shutdown_is_not_counted(self, webui):
+        state = {'ok': True}
+
+        def spin_once():
+            state['ok'] = False
+            raise RuntimeError('context is not valid')
+
+        assert webui.spin_until_stopped(spin_once, lambda: state['ok']) == 0
+
+    def test_keyboard_interrupt_ends_it(self, webui):
+        def spin_once():
+            raise KeyboardInterrupt
+
+        assert webui.spin_until_stopped(spin_once, lambda: True) == 0
+
+
+@pytest.fixture
+def served(webui):
+    """Run an AppHandler on a free port; yield its port."""
+    import threading
+    import time
+
+    release = threading.Event()
+
+    class Handler(webui.AppHandler):
+        def do_GET(self):
+            if self.serve_asset():
+                return
+            if self.path == '/slow':
+                release.wait(5)
+            self.send(200, b'ok', 'text/plain')
+
+        def do_POST(self):
+            try:
+                self.send_json({'got': self.read_json()})
+            except ValueError:
+                self.send(400, b'bad', 'text/plain')
+
+    from http.server import ThreadingHTTPServer
+
+    srv = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    time.sleep(0.05)
+    yield srv.server_address[1], release
+    release.set()
+    srv.shutdown()
+    srv.server_close()
+
+
+class TestAppHandler:
+    def test_ignored_body_leaves_the_connection_clean(self, served):
+        # Keep-alive: a body the handler never reads must not become the
+        # start of the next request on the same connection.
+        import http.client
+
+        port, _ = served
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+        conn.request(
+            'GET', '/', body=b'{"stray": 1}', headers={'Content-Type': 'application/json'}
+        )
+        first = conn.getresponse()
+        assert first.status == 200 and first.read() == b'ok'
+        conn.request('GET', '/')
+        second = conn.getresponse()
+        assert second.status == 200 and second.read() == b'ok'
+        conn.close()
+
+    def test_read_json(self, served):
+        import http.client
+        import json
+
+        port, _ = served
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+        conn.request('POST', '/', body=b'{"a": 1}')
+        assert json.loads(conn.getresponse().read()) == {'got': {'a': 1}}
+        conn.request('POST', '/', body=b'')
+        assert json.loads(conn.getresponse().read()) == {'got': {}}
+        conn.request('POST', '/', body=b'[1, 2]')
+        res = conn.getresponse()
+        assert res.status == 400
+        res.read()
+        conn.close()
+
+    def test_refuses_a_large_body(self, served, webui):
+        import http.client
+
+        port, _ = served
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+        conn.request('POST', '/', body=b'x' * (webui.MAX_BODY + 1))
+        assert conn.getresponse().status == 413
+        conn.close()
+
+    def test_assets_are_cached_for_a_while(self, served, webui):
+        import http.client
+
+        port, _ = served
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+        conn.request('GET', '/ui/neoracer.css')
+        res = conn.getresponse()
+        assert res.status == 200 and res.getheader('Cache-Control') == webui.CACHE_CONTROL
+        res.read()
+        conn.close()
+
+
+class TestServe:
+    def test_answers_while_another_request_waits(self, webui):
+        # A client that holds its request open must not hold up the others.
+        import http.client
+        import signal
+        import threading
+        import time
+
+        release = threading.Event()
+        bound = {}
+
+        class Handler(webui.AppHandler):
+            def do_GET(self):
+                if self.path == '/slow':
+                    release.wait(5)
+                self.send(200, b'ok', 'text/plain')
+
+        stops, cleanups = [], []
+        runner = threading.Thread(
+            target=webui.serve,
+            args=(0, Handler),
+            kwargs={
+                'bind': '127.0.0.1',
+                'on_stop': lambda: stops.append(1),
+                'cleanup': lambda: cleanups.append(1),
+                'ready': lambda srv: bound.update(port=srv.server_address[1]),
+            },
+        )
+        old = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+        # signal.signal only works on the main thread; serve() runs here on
+        # another, so give it a stand-in that records the handler.
+        installed = {}
+        real_signal = signal.signal
+        signal.signal = lambda sig, fn: installed.__setitem__(sig, fn)
+        try:
+            runner.start()
+            for _ in range(100):
+                if 'port' in bound and signal.SIGTERM in installed:
+                    break
+                time.sleep(0.02)
+            slow = http.client.HTTPConnection('127.0.0.1', bound['port'], timeout=5)
+            slow.request('GET', '/slow')
+            fast = http.client.HTTPConnection('127.0.0.1', bound['port'], timeout=2)
+            fast.request('GET', '/')
+            assert fast.getresponse().read() == b'ok'
+            release.set()
+            assert slow.getresponse().read() == b'ok'
+            installed[signal.SIGTERM](signal.SIGTERM, None)
+            runner.join(timeout=5)
+            assert not runner.is_alive()
+            assert stops == [1] and cleanups == [1]
+        finally:
+            signal.signal = real_signal
+            real_signal(signal.SIGTERM, old[0])
+            real_signal(signal.SIGINT, old[1])
+
+
+class TestDroppedConnections:
+    """A connection the client dropped leaves one log line; another error keeps its traceback."""
+
+    @staticmethod
+    def _serve(webui, exc):
+        """Serve one request with a handler that raises `exc`, and wait for its thread."""
+        import http.client
+        import threading
+
+        class Handler(webui.AppHandler):
+            def do_GET(self):  # noqa: N802
+                raise exc
+
+        srv = webui.Server(('127.0.0.1', 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        conn = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=5)
+        try:
+            conn.request('GET', '/')
+            conn.getresponse()
+        except (http.client.HTTPException, OSError):
+            pass
+        finally:
+            conn.close()
+        srv.shutdown()
+        srv.server_close()  # joins the request thread, so its log line is in by now
+
+    @pytest.mark.parametrize('exc', [ConnectionResetError(), BrokenPipeError()])
+    def test_a_dropped_connection_is_one_log_line(self, webui, caplog, capsys, monkeypatch, exc):
+        import logging
+
+        # On the car, ROS's launch logging replaces Python's logger class and
+        # new loggers do not propagate, so pytest's capture misses the line
+        # without this.
+        monkeypatch.setattr(webui.log, 'propagate', True)
+        with caplog.at_level(logging.INFO, logger='webui'):
+            self._serve(webui, exc)
+        assert [r.getMessage() for r in caplog.records] == ['Connection dropped by 127.0.0.1']
+        assert capsys.readouterr().err == ''
+
+    def test_another_error_keeps_its_traceback(self, webui, caplog, capsys, monkeypatch):
+        import logging
+
+        monkeypatch.setattr(webui.log, 'propagate', True)
+        with caplog.at_level(logging.INFO, logger='webui'):
+            self._serve(webui, RuntimeError('boom'))
+        assert caplog.records == []
+        err = capsys.readouterr().err
+        assert 'Traceback' in err and 'RuntimeError: boom' in err
+
+    def test_serve_runs_this_server(self, webui):
+        import threading
+
+        bound = {}
+        runner = threading.Thread(
+            target=webui.serve,
+            args=(0, webui.AppHandler),
+            kwargs={'bind': '127.0.0.1', 'ready': lambda srv: bound.update(server=srv)},
+        )
+        real_signal = webui.signal.signal
+        webui.signal.signal = lambda sig, fn: None
+        try:
+            runner.start()
+            for _ in range(100):
+                if 'server' in bound:
+                    break
+                threading.Event().wait(0.02)
+            assert isinstance(bound['server'], webui.Server) and bound['server'].daemon_threads
+        finally:
+            webui.signal.signal = real_signal
+            if 'server' in bound:
+                threading.Thread(target=bound['server'].shutdown, daemon=True).start()
+            runner.join(timeout=5)
+
+
+class TestIdleGate:
+    def test_opens_once_and_closes_when_idle(self, webui):
+        t, calls = [0.0], []
+        gate = webui.IdleGate(
+            10.0, lambda: calls.append('open'), lambda: calls.append('close'), lambda: t[0]
+        )
+        assert gate.touch() is True and gate.touch() is False
+        t[0] = 9.0
+        assert gate.check() and calls == ['open']
+        gate.touch()
+        t[0] = 18.0
+        assert gate.check()
+        t[0] = 19.5
+        assert not gate.check() and calls == ['open', 'close']
+        assert gate.touch() is True and calls[-1] == 'open'
+
+    def test_without_callbacks_it_only_tracks_viewing(self, webui):
+        t = [100.0]
+        gate = webui.IdleGate(15.0, clock=lambda: t[0])
+        assert not gate.check()
+        gate.touch()
+        t[0] += 16.0
+        assert not gate.check()
