@@ -5,6 +5,9 @@ All notable changes to this project. Format: Keep a Changelog
 
 ## [Unreleased]
 
+### Added
+- The controller reads the board's firmware version once after the serial port opens and after each reopen (`fw version`, sent while the car is still, as `trim get` is) and latches the answer on `/controller/firmware` (`std_msgs/String`, latched): `ProjectVer=<firmware build>, Proto=<protocol version>`. The `controller: esp32 link` report on `/diagnostics` carries the two values as `firmware` and `protocol`, empty until the board answers. No version is hard-coded. A board that does not answer is logged once.
+
 ### Changed
 - `racecar status` reads `~/.config/racecar/networking.env` through the shared KEY=VALUE reader, which also accepts single quotes and spaces around the equals sign.
 - Every app the car serves in a browser (the 8080 page, the map viewer, the terminal and the seven lab dashboards) serves through one shared base, `scripts/webui.py`: `AppHandler` and `serve()`. All of them now keep connections alive (HTTP/1.1), read a request body before handling it (a body over 64 KiB is answered with 413), stop cleanly on SIGTERM, no longer print a traceback for a connection the browser dropped (the 8080 page and the terminal log it as one line, as the terminal alone did before), and keep spinning ROS after an error; the 8080 page's ROS thread and the map viewer's no longer end on the first one. Wall follow serves requests in parallel like the other dashboards. Pages link the shared files as `?v={{asset}}` and the shared scripts reach the 8080 page as `{{home}}`; both are filled in when sent.
