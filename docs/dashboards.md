@@ -88,8 +88,8 @@ frames, toasts), `api.js` (`NrApi`: POST JSON, and a `/state` poll with one
 request in flight that stops while the tab is hidden), `tune.js`
 (`NrTune.sliders`: live sliders that send at most one `POST /params` per
 60 ms and follow what the app clamped) and `logs.js` (`NrLogs.mount`: the
-Logs section). Web teleop, line follow, wall follow, smart follow and camera
-label run on it; pursuit and eps keep their own copies of the same pieces.
+Logs section). Web teleop, line follow, wall follow, camera label, pursuit,
+smart follow and eps run on it.
 A page keeps its grid columns and what only it draws. Every page also gets
 the footer (`footer.js`: NeoRacer OS, the driver version, and the board's
 firmware version from the 8080 page's `/api/about` once the controller has
@@ -101,7 +101,8 @@ the 8080 page) from `webui.read_page`, so no page links them.
 webteleop, linefollow, wallfollow and smartfollow take both from
 `scripts/labkit.py`: each makes a `Tuning` (its tunables, a clamp function,
 whole-number and file-only keys) and a `RunLog` (its CSV header) and passes
-them its `_lock`. pursuit and eps keep their own copies of the same pattern.
+them its `_lock`; pursuit and eps make a `Tuning` the same way and keep no
+run log.
 
 Tuning loads the shipped `<name>.yaml`, then `dashboards/<name>.yaml` in the
 car profile (`~/.config/racecar`, `neoracer_ros2_driver/car_profile.py`) on
@@ -118,8 +119,8 @@ merge key by key; smartfollow reads and writes them through `BlockTuning`, a
 block and key (`wall_speed`) in memory and on the wire. A value that reads as
 NaN or infinity, in either yaml file
 or in a posted form, is skipped (`limits.drop_non_finite`, inside
-`Tuning.load` and `Tuning.update` on the kit, and in the other two
-dashboards' own code), so the shipped or the old value stays where the clamp
+`Tuning.load` and `Tuning.update` on the kit, and in eps's own `/init`
+handler), so the shipped or the old value stays where the clamp
 would have turned it into its top.
 
 The names are the scripts' own: webteleop's file is `dashboards/teleop.yaml`.
@@ -157,7 +158,7 @@ view (`scripts/overview.py`) read the same mount. Indices and angles come
 from each message's `angle_min` and `angle_increment`, so nothing assumes a
 sweep width; the blank rear rays read as open space. webteleop, wallfollow
 and smartfollow read the lidar and draw it with `scripts/web/lidar.js`; eps
-keeps the plain negation, which is the same at a yaw of 0; linefollow,
+reads it through the same helpers and draws no scan; linefollow,
 camlabel and pursuit do not read the lidar.
 
 ## Units
