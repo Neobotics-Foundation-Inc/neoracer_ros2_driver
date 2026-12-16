@@ -79,8 +79,8 @@ request threads, and the main thread in `serve_forever`. Everything shared
 sits behind one `_lock`, never held across an encode or a network write.
 
 The page side is shared too (`scripts/web/`): the app-page section of
-`neoracer.css` (`nr-panel`, `nr-actions`, `nr-frame`, `nr-lidar`, `nr-zoom`,
-`nr-readout`, `nr-slider`, the `#nr-toast` element), `ui.js` (`NrUi`:
+`neoracer.css` (`nr-frame`, `nr-lidar`, `nr-zoom`, `nr-readout`, `nr-slider`)
+and the `#nr-toast` element it styles, `ui.js` (`NrUi`:
 element, escape, icons, pills, canvas colors from the CSS tokens, live camera
 frames, toasts), `api.js` (`NrApi`: POST JSON, and a `/state` poll with one
 request in flight that stops while the tab is hidden), `tune.js`
