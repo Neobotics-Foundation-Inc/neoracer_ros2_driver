@@ -62,7 +62,7 @@ from typing import Any
 from ackermann_msgs.msg import AckermannDriveStamped
 import cv2
 from nav_msgs.msg import Odometry
-from neoracer_ros2_driver import car_profile, data_root, limits
+from neoracer_ros2_driver import apps, car_profile, data_root, limits
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -80,7 +80,7 @@ except ImportError:
     Detection2DArray = None
 import yaml
 
-PORT = 8087
+PORT = apps.port('webteleop')
 BASE = Path(__file__).resolve().parent
 # The shared styles, fonts and logos are served from scripts/web/ (webui.py).
 # overview.py reads the lidar's mount from frames.yaml for the 8080 page.

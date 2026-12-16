@@ -7,6 +7,7 @@ All notable changes to this project. Format: Keep a Changelog
 
 ### Changed
 - `racecar status` reads `~/.config/racecar/networking.env` through the shared KEY=VALUE reader, which also accepts single quotes and spaces around the equals sign.
+- The apps the car serves in a browser are listed once, in `config/apps.yaml`: the 8080 page's tiles and ports, `racecar service`, the restarts of `racecar update`, the driving-app rule of `racecar map`, `setup_dashboards.sh` and each app's own port read it (`neoracer_ros2_driver/apps.py`, which also runs as a script for the shell side). The seven lab dashboard units are rendered from one template, `scripts/dashboards/neoracer-app.service.in`, and now wait for `neoracer-data.service` and read its environment file like the 8080, 8088 and 8091 units; `racecar setup dashboards`, which `racecar update` runs, rewrites the installed units. Ports, tiles and unit names are unchanged. A new app is one entry in the file plus its unit and its lines in `scripts/sudoers.d-neoracer`.
 
 ### Fixed
 - With `odometry.source: integrated`, the integrator behind `/odom/integrated` drops a sample whose speed or yaw rate is not a finite number, keeps the pose and the clock, counts the drop and logs a warning at most once every 5 s. Before, one `nan` token in a state frame held the pose at NaN until the controller restarted. The default `firmware` source is unchanged.

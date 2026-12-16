@@ -161,7 +161,7 @@ Eight phases, all under `scripts/`:
 5. **`setup_workspace.sh`**: clones the LakiBeam1 driver into `src/lakibeam1` at a pinned tag, then `colcon build --symlink-install`
 6. **`setup_ml.sh`**: PyTorch/torchvision for Tegra, Ultralytics, ONNX export tooling; verifies the JetPack TensorRT bindings
 7. **`setup_jupyter.sh`**: JupyterLab, `~/jupyter_ws/`, and the student library at a pinned tag + labs
-8. **`setup_services.sh`**: installs the systemd units and `/etc/sudoers.d/neoracer`; core stack, map viewer and battery guard enabled at first install, `neoracer-autonomy` and `neoracer-terminal` installed but not enabled, lab dashboards installed from `scripts/dashboards/` by `setup_dashboards.sh` and left disabled
+8. **`setup_services.sh`**: installs the systemd units and `/etc/sudoers.d/neoracer`; core stack, map viewer and battery guard enabled at first install, `neoracer-autonomy` and `neoracer-terminal` installed but not enabled, one unit per lab dashboard listed in `config/apps.yaml`, rendered by `setup_dashboards.sh` from `scripts/dashboards/neoracer-app.service.in` and left disabled
 
 Networking is not one of the phases: it reconfigures WiFi and would drop an SSH-over-WiFi install. Any phase script runs on its own to redo a step, e.g. `bash scripts/setup_udev.sh` after a hardware swap.
 
@@ -353,7 +353,7 @@ The page starts and stops services with `sudo -n systemctl`, so it needs the sud
 
 ## Lab dashboards
 
-Seven lab tools ship in the driver, one folder each in `scripts/dashboards/`, and phase 8 installs their units with `scripts/setup_dashboards.sh`:
+Seven lab tools ship in the driver, one folder each in `scripts/dashboards/` and one entry each in `config/apps.yaml`, the app registry that the 8080 page, `racecar service` and `racecar map` read; phase 8 installs their units with `scripts/setup_dashboards.sh`:
 
 | Dashboard | Port | Folder | Purpose |
 | --- | --- | --- | --- |

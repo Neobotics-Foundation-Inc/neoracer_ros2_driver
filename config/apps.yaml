@@ -1,0 +1,147 @@
+# Apps the car serves in a browser (neoracer_ros2_driver/apps.py).
+#
+# The 8080 home page shows one tile per entry, in this order. The driving-app
+# rule (map_control.py), setup_dashboards.sh and `racecar service` read the
+# same list, so a new app is one entry here plus its unit. Starting and
+# stopping from 8080 also needs the unit in scripts/sudoers.d-neoracer
+# (test/test_apps.py checks it).
+#
+# Keys:
+#   id          short name; `racecar service start <id>` and the unit name
+#   name, icon, desc
+#               tile label, icon in scripts/web/icons.svg, hover tip
+#   port        where the app serves its page
+#   group       core (started at boot, except Terminal) or apps (started when
+#               opened, stopped by Clear apps)
+#   unit        systemd unit without .service; leave it out for a tile that
+#               opens nothing
+#   exclusive   publishes /drive: one runs at a time, and mapping or
+#               localization stops it
+#   startable   8080 may start it (the sudoers drop-in grants start and stop)
+#   needs       a feature it needs on: camera, or inference, which turns the
+#               camera on too
+#   dir, script lab dashboards only: folder under scripts/dashboards/ and the
+#               script the rendered unit runs (setup_dashboards.sh)
+
+home:
+  port: 8080
+  unit: neoracer-dashboard
+
+apps:
+  - id: terminal
+    name: Terminal
+    icon: terminal
+    port: 8091
+    group: core
+    unit: neoracer-terminal
+    exclusive: false
+    startable: true
+    desc: Open a terminal
+
+  - id: jupyter
+    name: JupyterLab
+    icon: notebook
+    port: 8888
+    group: core
+    unit: neoracer-jupyter
+    exclusive: false
+    startable: false
+    desc: Notebooks and code
+
+  - id: mapview
+    name: Map Viewer
+    icon: map
+    port: 8088
+    group: core
+    unit: neoracer-mapview
+    exclusive: false
+    startable: false
+    desc: Build and load maps
+
+  - id: wallfollow
+    name: Wall Follow
+    icon: wall
+    port: 8081
+    group: apps
+    unit: neoracer-wallfollow
+    exclusive: true
+    startable: true
+    desc: Follow walls with the lidar
+    dir: wallfollow
+    script: wallfollow.py
+
+  - id: camlabel
+    name: Camera Label
+    icon: tag
+    port: 8082
+    group: apps
+    unit: neoracer-camlabel
+    exclusive: false
+    startable: true
+    desc: Capture camera frames and label them for training
+    needs: camera
+    dir: camlabel
+    script: camlabel.py
+
+  - id: pursuit
+    name: Pure Pursuit
+    icon: target
+    port: 8083
+    group: apps
+    unit: neoracer-pursuit
+    exclusive: true
+    startable: true
+    desc: Follow a detected target with the camera
+    needs: inference
+    dir: pursuit
+    script: pursuit.py
+
+  - id: eps
+    name: Policy Search
+    icon: refresh
+    port: 8084
+    group: apps
+    unit: neoracer-eps
+    exclusive: true
+    startable: true
+    desc: Tune a gap follower from the result of each run
+    dir: eps
+    script: eps.py
+
+  - id: smartfollow
+    name: Smart Follow
+    icon: merge
+    port: 8085
+    group: apps
+    unit: neoracer-smartfollow
+    exclusive: true
+    startable: true
+    desc: Follow a detected car, or the walls when none is in view
+    needs: inference
+    dir: smartfollow
+    script: smartfollow.py
+
+  - id: linefollow
+    name: Line Follow
+    icon: line
+    port: 8086
+    group: apps
+    unit: neoracer-linefollow
+    exclusive: true
+    startable: true
+    desc: Follow a colored line with the camera
+    needs: camera
+    dir: linefollow
+    script: linefollow.py
+
+  - id: webteleop
+    name: Web Teleop
+    icon: gamepad
+    port: 8087
+    group: apps
+    unit: neoracer-webteleop
+    exclusive: true
+    startable: true
+    desc: Drive from the browser with camera and lidar
+    dir: webteleop
+    script: teleop.py

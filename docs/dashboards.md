@@ -2,9 +2,10 @@
 
 Internals of the seven lab dashboards in `scripts/dashboards/`: wallfollow
 (8081), camlabel (8082), pursuit (8083), eps (8084), smartfollow (8085),
-linefollow (8086) and webteleop (8087). Each one's README describes its page
-and parameters. Install and use: README, "Lab dashboards". Unit install:
-`scripts/setup_dashboards.sh`.
+linefollow (8086) and webteleop (8087). Each one is an entry in
+`config/apps.yaml`, the app registry (`docs/architecture.md`, "App registry"),
+and its README describes its page and parameters. Install and use: README,
+"Lab dashboards". Unit install: `scripts/setup_dashboards.sh`.
 
 webteleop, linefollow, wallfollow and camlabel are upstream's v0.9.0
 dashboards, which began as copies of the NeoRacer ones, adapted to the
@@ -17,6 +18,7 @@ NeoRacer's own; upstream retired them in 0.8.1.
 - [Tuning and logs](#tuning-and-logs)
 - [Lidar convention](#lidar-convention)
 - [Units](#units)
+- [New app checklist](#new-app-checklist)
 - [Cars set up before the move](#cars-set-up-before-the-move)
 - [webteleop](#webteleop)
 - [linefollow](#linefollow)
@@ -34,8 +36,10 @@ with the whole browser side in one HTML file.
 | `<name>.py` | The node (subscriptions, the `/drive` timer), the HTTP handler, and pure helpers the tests reach without a node |
 | `<name>.html` | The page: controls, canvases, charts; polls `GET /state` |
 | `<name>.yaml` | Shipped defaults for every tunable |
-| `neoracer-<id>.service.in` | Unit template; `@DIR@` is substituted at install |
 | `README.md` | The page, the parameters and the safety notes |
+
+Each dashboard is an entry in `config/apps.yaml` with its `dir` and `script`;
+its unit is rendered from `scripts/dashboards/neoracer-app.service.in`.
 
 Every page loads the shared NeoRacer styles, fonts, logos, charts and theme
 from `/ui/`, which each server answers through `scripts/webui.py`. Each page
@@ -116,17 +120,41 @@ read the lidar.
 
 ## Units
 
-`setup_dashboards.sh` renders each `neoracer-<id>.service.in`, substituting
-its folder for `@DIR@`, and installs it to `/etc/systemd/system/`. The
-renderer checks for `@DIR@` and `Environment=HOME=` first and does not
-install a template that has changed shape. A first install is stopped and disabled; an
-installed unit keeps its enable state, and one that is running when its unit
-file changes is restarted on the new file. On a car set up before the
-dashboards moved into the driver, setup disables each dashboard whose old
-clone it moves aside, because the old setup enabled it at boot. Upstream's
-discovery range line is not added. `setup_services.sh` runs the script, so
-`racecar service install` and `setup_all.sh` install the dashboards with no
-network. Set `RACECAR_DASHBOARDS=0` to skip them.
+`setup_dashboards.sh` reads the dashboards from the registry
+(`apps.py list --where dir`) and renders one unit per entry from
+`scripts/dashboards/neoracer-app.service.in`, substituting the app's name,
+port, folder and script for `@NAME@`, `@PORT@`, `@DIR@` and `@SCRIPT@`, and
+installs it to `/etc/systemd/system/`. The renderer checks for every token
+and `Environment=HOME=` first and does not install a template that has
+changed shape. Like the 8080, 8088 and 8091 units, a rendered unit names
+`neoracer-data.service` in `Wants` and `After` and reads
+`/run/racecar/environment`, so the data root is known when the dashboard
+starts. A first install is stopped and disabled; an installed unit keeps its
+enable state, and one that is running when its unit file changes is restarted
+on the new file. On a car set up before the dashboards moved into the driver,
+setup disables each dashboard whose old clone it moves aside, because the old
+setup enabled it at boot. Upstream's discovery range line is not added.
+`setup_services.sh` runs the script, so `racecar service install`,
+`setup_all.sh` and `racecar update` install the dashboards with no network.
+Set `RACECAR_DASHBOARDS=0` to skip them.
+
+## New app checklist
+
+Port numbers, unit names and the one-at-a-time rule come from the registry;
+a hard-coded port or unit list is a bug.
+
+1. Registry: an entry in `config/apps.yaml` (id, name, icon from
+   `scripts/web/icons.svg`, port, group, unit `neoracer-<id>`, `exclusive`
+   when it publishes `/drive`, `startable`, `needs`). A lab dashboard adds
+   `dir` and `script`, and `setup_dashboards.sh` renders its unit from
+   `neoracer-app.service.in`; another app ships its own unit in `scripts/`.
+2. Start from 8080: a startable app's unit gets its start, stop and restart
+   lines in `scripts/sudoers.d-neoracer` (`test/test_apps.py` fails until it
+   does).
+3. Server: `PORT = apps.port('<id>')`; the page and the handler follow the
+   shared structure above.
+4. Tests: a `test/test_dashboard_<id>.py` for the app's own logic; the
+   registry tests in `test_apps.py` cover the rest.
 
 ## Cars set up before the move
 

@@ -1,0 +1,185 @@
+"""Tests for neoracer_ros2_driver/apps.py and config/apps.yaml, the app registry."""
+
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+from conftest import load_script
+from neoracer_ros2_driver import apps
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / 'scripts'
+APPS_PY = ROOT / 'neoracer_ros2_driver' / 'apps.py'
+REQUIRED = ('id', 'name', 'icon', 'port', 'group', 'unit', 'exclusive', 'startable', 'desc')
+DRIVING = ['wallfollow', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop']
+
+
+def _cli(*args):
+    r = subprocess.run([sys.executable, str(APPS_PY), *args], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.splitlines()
+
+
+def _bash_array(text, name):
+    """Return the words of a bash array assignment such as `SERVICES=( ... )`."""
+    return text.split(f'\n{name}=(', 1)[1].split(')', 1)[0].split()
+
+
+class TestRegistry:
+    def test_every_entry_is_complete(self):
+        for a in apps.all_apps():
+            assert set(REQUIRED) <= set(a), a['id']
+            assert a['group'] in ('core', 'apps'), a['id']
+            assert isinstance(a['exclusive'], bool) and isinstance(a['startable'], bool)
+            assert a['needs'] in (None, 'camera', 'inference'), a['id']
+
+    def test_ids_ports_and_units_are_unique(self):
+        listed = apps.all_apps()
+        for key in ('id', 'port', 'unit'):
+            values = [a[key] for a in listed]
+            assert len(values) == len(set(values)), key
+        assert apps.home_port() not in {a['port'] for a in listed}
+
+    def test_units_follow_the_id(self):
+        # `racecar service start <id>` starts neoracer-<id>.
+        for a in apps.all_apps():
+            assert a['unit'] == f"neoracer-{a['id']}", a['id']
+
+    def test_icons_exist(self):
+        symbols = set(
+            re.findall(r'<symbol id="([^"]+)"', (SCRIPTS / 'web' / 'icons.svg').read_text())
+        )
+        for a in apps.all_apps():
+            assert a['icon'] in symbols, a['id']
+
+    def test_dashboard_entries_point_at_a_script(self):
+        dashboards = [a for a in apps.all_apps() if a.get('dir')]
+        assert dashboards
+        for a in dashboards:
+            assert (SCRIPTS / 'dashboards' / a['dir'] / a['script']).is_file(), a['id']
+
+    def test_the_dashboards_are_the_seven_in_port_order(self):
+        # The tiles sit in port order, 8081 to 8087, and each folder is its id.
+        dashboards = [a for a in apps.all_apps() if a.get('dir')]
+        assert [a['port'] for a in dashboards] == list(range(8081, 8088))
+        assert all(a['dir'] == a['id'] for a in dashboards)
+
+    def test_driving_apps_are_the_exclusive_ones(self):
+        ids = [a['id'] for a in apps.driving_apps()]
+        assert ids == DRIVING
+
+    def test_inference_apps_turn_the_detections_on(self):
+        # pursuit and smartfollow read /edgetpu/inference; the 8080 page turns
+        # the detections feature on for them, and the camera with it.
+        assert [a['id'] for a in apps.all_apps() if a['needs'] == 'inference'] == [
+            'pursuit',
+            'smartfollow',
+        ]
+        assert [a['id'] for a in apps.all_apps() if a['needs'] == 'camera'] == [
+            'camlabel',
+            'linefollow',
+        ]
+
+    def test_callers_get_copies(self):
+        apps.all_apps()[0]['name'] = 'changed'
+        assert apps.all_apps()[0]['name'] != 'changed'
+
+    def test_unknown_app(self):
+        with pytest.raises(KeyError):
+            apps.app('nothing')
+
+    def test_ports(self):
+        assert apps.home_port() == 8080
+        assert apps.port('mapview') == 8088
+
+
+class TestSudoers:
+    RULE = re.compile(r'/usr/bin/systemctl (start|stop|restart) (neoracer-[a-z-]+)\.service')
+
+    def test_drop_in_grants_start_stop_and_restart_of_every_startable_app(self):
+        # sudoers cannot read the registry; this keeps the hand-written list
+        # in step. The drop-in also names the core units, which 8080 restarts
+        # but never starts from a tile.
+        text = (SCRIPTS / 'sudoers.d-neoracer').read_text()
+        granted = {(m.group(1), m.group(2)) for m in self.RULE.finditer(text)}
+        for a in apps.all_apps():
+            if a['startable']:
+                for verb in ('start', 'stop', 'restart'):
+                    assert (verb, a['unit']) in granted, (verb, a['id'])
+
+
+class TestBootUnits:
+    def test_core_apps_are_boot_units_except_the_terminal(self):
+        # setup_services.sh and `racecar status` keep their own unit lists:
+        # the boot stack is more than the apps, and diagnose.py runs before
+        # the driver is built. The registry's core group must agree with them.
+        services = (SCRIPTS / 'setup_services.sh').read_text()
+        boot = _bash_array(services, 'SERVICES')
+        on_demand = _bash_array(services, 'INSTALL_ONLY')
+        diag = load_script('diagnose')
+        assert f"{apps.registry()['home']['unit']}.service" in boot
+        for a in apps.all_apps():
+            if a['group'] != 'core':
+                continue
+            if a['id'] == 'terminal':
+                assert f"{a['unit']}.service" in on_demand
+                assert diag.TERMINAL_UNIT == a['unit']
+            else:
+                assert f"{a['unit']}.service" in boot, a['id']
+                assert a['unit'] in diag.SERVICE_UNITS, a['id']
+
+
+class TestMatches:
+    @pytest.mark.parametrize(
+        'where,expected',
+        [
+            ([], True),
+            (['exclusive=true'], True),
+            (['exclusive=false'], False),
+            (['group=apps', 'needs=camera'], True),
+            (['dir'], True),
+            (['missing'], False),
+            (['missing='], True),
+        ],
+    )
+    def test_conditions(self, where, expected):
+        a = {'exclusive': True, 'group': 'apps', 'needs': 'camera', 'dir': 'x'}
+        assert apps.matches(a, where) is expected
+
+
+class TestCli:
+    def test_lists_fields_tab_separated(self):
+        rows = _cli('list', '--where', 'exclusive=true', '--fields', 'unit,port')
+        assert rows == [
+            'neoracer-wallfollow\t8081',
+            'neoracer-pursuit\t8083',
+            'neoracer-eps\t8084',
+            'neoracer-smartfollow\t8085',
+            'neoracer-linefollow\t8086',
+            'neoracer-webteleop\t8087',
+        ]
+
+    def test_apps_beside_the_drivers(self):
+        rows = _cli(
+            'list', '--where', 'startable=true', '--where', 'exclusive=false', '--fields', 'unit'
+        )
+        assert rows == ['neoracer-terminal', 'neoracer-camlabel']
+
+    def test_an_empty_value_matches_a_missing_key(self):
+        # `racecar service` lists the on-demand app that is not a dashboard
+        # this way: startable, not exclusive, and no dir.
+        rows = _cli('list', '--where', 'startable=true', '--where', 'dir=', '--fields', 'unit')
+        assert rows == ['neoracer-terminal']
+
+    def test_runs_without_the_package_on_the_path(self, tmp_path):
+        # The shell scripts call it by path, before the workspace is built.
+        r = subprocess.run(
+            [sys.executable, '-I', str(APPS_PY), 'list'],
+            capture_output=True,
+            text=True,
+            cwd=tmp_path,
+        )
+        assert r.returncode == 0, r.stderr
+        assert 'terminal' in r.stdout.split()
