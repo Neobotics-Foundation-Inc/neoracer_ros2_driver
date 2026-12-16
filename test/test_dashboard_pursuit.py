@@ -7,6 +7,7 @@ detection callback and the timer are driven by hand.
 """
 
 import math
+import re
 import urllib.error
 
 from conftest import load_dashboard, post_json
@@ -132,6 +133,33 @@ def test_a_post_from_another_site_is_refused(pp, params):
         post_json(pp.Handler, '/params', {'angle_kd': 0.2}, headers=foreign)
     assert err.value.code == 403
     assert params == before
+
+
+def test_the_page_runs_on_the_page_kit(pp):
+    # The page takes its helpers, its poll, its sliders and its live frames
+    # from the kit and keeps only the detection overlay; home.js points its
+    # logo home, so it carries no script line of its own for that.
+    text = (pp.BASE / 'pursuit.html').read_text()
+    for script in ('ui.js', 'api.js', 'tune.js'):
+        assert f'/ui/{script}?v={{{{asset}}}}' in text, script
+    assert 'NrApi.poll(' in text and 'NrTune.sliders(' in text and 'NrUi.frames(' in text
+    for gone in (
+        'function post(',
+        'function toast(',
+        'liveLoop',
+        'setInterval(',
+        'type="number"',
+        'Apply',
+        "$('home')",
+        'id="home"',
+        ':8080/',
+        "'#FF0033'",
+        'Space Grotesk',
+    ):
+        assert gone not in text, gone
+    assert '<a class="nr-logo" href="/"' in text
+    # Every slider is a setting the app takes, and every setting has a slider.
+    assert set(re.findall(r"\{ key: '(\w+)'", text)) == set(pp.TUNE_KEYS)
 
 
 def test_a_jpeg_frame_becomes_the_preview(pp, node):
