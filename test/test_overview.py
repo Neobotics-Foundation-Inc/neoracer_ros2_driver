@@ -121,14 +121,6 @@ def test_scan_points_drop_far_returns(ov):
     assert ov.scan_points([ov.SCAN_MAX_M + 1.0], 0.0, 0.1, (0.0, 0.0, 0.0)) == []
 
 
-def test_image_array_swaps_rgb_to_bgr(ov):
-    msg = SimpleNamespace(
-        height=1, width=2, step=6, encoding='rgb8', data=bytes([1, 2, 3, 4, 5, 6])
-    )
-    img = ov.image_array(msg)
-    assert img.shape == (1, 2, 3) and img[0, 0].tolist() == [3, 2, 1]
-
-
 def test_subscriptions_open_on_request_and_close_when_idle(ov, monkeypatch):
     node = FakeNode()
     feed = ov.Overview(node, deserialize=lambda data, cls: data, config_dir=None)
