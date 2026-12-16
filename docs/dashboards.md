@@ -60,7 +60,10 @@ dashboard. In wallfollow, smartfollow, linefollow and pursuit the steering on
 `/drive` is 0 while the speed slider that governs the published speed is at
 0, so the servo holds still until the car is asked to move; the page's
 overlay, chart and log keep the controller's own command, so a car on a
-stand still shows its numbers. The NeoRacer mux forwards `/drive` with no software deadman; the
+stand still shows its numbers. In webteleop, linefollow and wallfollow the
+cap, the sign and that rule live in `labkit.drive_msg` (`clamp_speed`,
+`MAX_SPEED`); webteleop passes `reverse=True` for its back button, the other
+two pass `stopped`. The NeoRacer mux forwards `/drive` with no software deadman; the
 handset's mode switch is the physical gate, and every shipped yaml has its
 speed at 0.0. With the handset off or out of range the ESP32 follows `/drive`
 too, so the handset stays on while a dashboard drives.
@@ -75,24 +78,36 @@ sits behind one `_lock`, never held across an encode or a network write.
 
 ## Tuning and logs
 
+webteleop, linefollow and wallfollow take both from `scripts/labkit.py`: each
+makes a `Tuning` (its tunables, a clamp function, whole-number and file-only
+keys) and a `RunLog` (its CSV header) and passes them its `_lock`. pursuit,
+eps and smartfollow keep their own copies of the same pattern.
+
 Tuning loads the shipped `<name>.yaml`, then `dashboards/<name>.yaml` in the
 car profile (`~/.config/racecar`, `neoracer_ros2_driver/car_profile.py`) on
 top when it exists. Save writes only the profile file (seeded from the
-defaults on the first save) and rewrites its numbers in place so the comments
-survive. The file it replaces goes to the profile's `history/`. The shipped
-file stays unchanged, so a driver update keeps a car's tuning. smartfollow's
-`wall` and `car` blocks and eps's `nominal` block merge key by key. A value
-that reads as NaN or infinity, in the profile file or in a posted form, is
-skipped (`limits.drop_non_finite`), so the shipped or the old value stays
-where the dashboard's clamp would have turned it into its top.
+defaults on the first save): it rewrites the numbers in place so the comments
+survive, and appends any tunable the file lacks, so a file saved before a
+setting existed gains it. Wall follow's `mode` is never written; it is chosen
+by editing the file. The file it replaces goes to the profile's `history/`.
+The shipped file stays unchanged, so a driver update keeps a car's tuning.
+Slider changes become marks on the charts; a drag of one slider within 1 s is
+one mark. smartfollow's `wall` and `car` blocks and eps's `nominal` block
+merge key by key. A value that reads as NaN or infinity, in either yaml file
+or in a posted form, is skipped (`limits.drop_non_finite`, inside
+`Tuning.load` and `Tuning.update` on the kit, and in the other three
+dashboards' own code), so the shipped or the old value stays where the clamp
+would have turned it into its top.
 
 The names are the scripts' own: webteleop's file is `dashboards/teleop.yaml`.
 camlabel has no Save; its preview settings take the profile's
 `dashboards/camlabel.yaml` on top in the same way.
 
 CSV logs go to `dashboards/<name>/` under the data root (`~/neoracer_data`,
-`neoracer_ros2_driver/data_root.py`) and are listed and downloaded through
-the page. eps keeps its ledger there too, and camlabel's dataset is
+`neoracer_ros2_driver/data_root.py`) as `LogN.csv`: the header, the marks
+inside the saved window as `# mark` lines, then the rows behind the live
+chart. `GET /logs`, `GET /logs/<name>` and `POST /logs/save` list, send and
+save them. eps keeps its ledger there too, and camlabel's dataset is
 `datasets/camlabel/` under the data root.
 
 ## Lidar convention
@@ -157,6 +172,8 @@ a hard-coded port or unit list is a bug.
    shared structure above.
 4. Tests: a `test/test_dashboard_<id>.py` for the app's own logic; the
    registry tests in `test_apps.py` cover the rest.
+5. A lab dashboard: `labkit.Tuning` and `labkit.RunLog` with the app's lock,
+   `labkit.drive_msg` for every `/drive` message.
 
 ## Cars set up before the move
 
@@ -350,6 +367,9 @@ Their READMEs have the details.
 `test_dashboard_camlabel.py`, `test_dashboard_pursuit.py`,
 `test_dashboard_eps.py` and `test_dashboard_smartfollow.py` load each module
 by name through `load_dashboard` and need no ROS graph, camera, or browser.
-The dashboard install tests in `test/test_setup_scripts.py` run
+`test/test_labkit.py` covers the kit on its own: marks, `rewrite_numbers`,
+tuning load, save and update (a NaN posted or saved leaves the old value),
+run logs, `clamp_speed` and `drive_msg`. The dashboard install tests in
+`test/test_setup_scripts.py` run
 `setup_dashboards.sh` against a temporary unit folder and `checkouts.py`
 against old checkouts built in a temporary folder.

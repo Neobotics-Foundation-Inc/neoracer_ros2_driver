@@ -55,16 +55,16 @@ def _teleop():
 @pytest.fixture(autouse=True)
 def params(monkeypatch, tmp_path):
     """Fresh parameters per test; saves go to a temporary car profile file."""
-    monkeypatch.setattr(tp, 'YAML_PATH', tmp_path / 'profile' / 'teleop.yaml')
+    monkeypatch.setattr(tp.TUNING, 'path', tmp_path / 'profile' / 'teleop.yaml')
     monkeypatch.setattr(tp, 'LIDAR_MOUNT_YAW_DEG', 0.0)
     tp._display.update(text='', pending=False)
-    monkeypatch.setattr(tp, 'LOG_DIR', tmp_path / 'logs')
+    monkeypatch.setattr(tp.LOG, 'dir', tmp_path / 'logs')
     tp._params.clear()
     tp._marks.clear()
-    tp._rows.clear()
-    tp._hist.clear()
+    tp.LOG.rows.clear()
+    tp.LOG.hist.clear()
     tp._cmd.update(fwd=0, turn=0, stamp=0.0)
-    tp.load_params()
+    tp.TUNING.load()
     tp._params.update(speed=0.5, angle=0.8)
     yield tp._params
 
@@ -93,8 +93,8 @@ def drive(node, fwd, turn, at=100.0, tick=None):
 
 
 def test_speed_is_capped_both_ways():
-    assert tp.clamp_speed(5.0) == tp.MAX_SPEED
-    assert tp.clamp_speed(-5.0) == -tp.MAX_SPEED
+    assert tp.labkit.clamp_speed(5.0, reverse=True) == tp.labkit.MAX_SPEED
+    assert tp.labkit.clamp_speed(-5.0, reverse=True) == -tp.labkit.MAX_SPEED
 
 
 def test_shipped_yaml_cannot_drive():
@@ -105,38 +105,23 @@ def test_shipped_yaml_cannot_drive():
 
 def test_save_keeps_comments(params):
     params.update(speed=0.35, angle=0.6)
-    tp.save_params()
-    text = tp.YAML_PATH.read_text()
+    tp.TUNING.save()
+    text = tp.TUNING.path.read_text()
     assert (BASE / 'teleop.yaml').read_text() == SHIPPED  # defaults untouched
     assert 'the buttons do' in text  # comments survive
     tp._params.clear()
-    tp.load_params()
+    tp.TUNING.load()
     assert tp._params['speed'] == 0.35
     assert tp._params['angle'] == 0.6
     assert tp._params['camera_topic'] == '/camera/color'
 
 
 def test_update_clamps(params):
-    tp.update_params({'speed': 4.0, 'angle': -1.0})
-    assert params['speed'] == tp.MAX_SPEED
+    tp.TUNING.update({'speed': 4.0, 'angle': -1.0})
+    assert params['speed'] == tp.labkit.MAX_SPEED
     assert params['angle'] == 0.0
-    assert tp.update_params({'speed': 1.0}) == []
-    assert tp.update_params({'speed': 0.2}) == ['speed 0.2']
-
-
-def test_update_skips_a_value_that_is_not_a_finite_number(params):
-    # The clamp alone would turn a NaN speed or angle into 1.0.
-    before = dict(params)
-    assert tp.update_params({'speed': math.nan, 'angle': math.inf}) == []
-    assert params == before
-
-
-def test_the_profile_skips_a_value_that_is_not_a_finite_number(params):
-    tp.YAML_PATH.parent.mkdir(parents=True)
-    tp.YAML_PATH.write_text('speed: .nan\nangle: 0.6\n')
-    tp.load_params()
-    assert tp._params['speed'] == 0.0  # the shipped value, which cannot drive
-    assert tp._params['angle'] == 0.6
+    assert tp.TUNING.update({'speed': 1.0}) == []
+    assert tp.TUNING.update({'speed': 0.2}) == ['speed 0.2']
 
 
 # ---- command mapping ----
@@ -441,15 +426,8 @@ def test_a_car_with_no_detector_never_subscribes(monkeypatch, params):
 def test_rows_and_history_record_the_command(node):
     node._enc = 1.25
     drive(node, 1, -1)
-    assert tp._rows[-1].strip().split(',')[1:] == ['1', '-1', '0.500', '-0.800', '1.250']
-    assert tp._hist[-1][1:] == [1.25, 0.5]
-
-
-def test_thin_keeps_the_newest_row():
-    rows = [[i, 0.0, 0.0] for i in range(1000)]
-    sent = tp._thin(rows)
-    assert len(sent) < len(rows)
-    assert sent[-1] is rows[-1]
+    assert tp.LOG.rows[-1].strip().split(',')[1:] == ['1', '-1', '0.500', '-0.800', '1.250']
+    assert tp.LOG.hist[-1][1:] == [1.25, 0.5]
 
 
 # ---- sensors and dot matrix ----
@@ -514,13 +492,13 @@ def test_a_measured_current_reads_as_draw(node):
 
 
 def test_the_profile_loads_over_the_defaults(params):
-    tp.YAML_PATH.parent.mkdir(parents=True)
-    tp.YAML_PATH.write_text('speed: 0.3\n')
-    tp.load_params()
+    tp.TUNING.path.parent.mkdir(parents=True)
+    tp.TUNING.path.write_text('speed: 0.3\n')
+    tp.TUNING.load()
     assert tp._params['speed'] == 0.3
     assert tp._params['angle'] == 1.0  # from the defaults
 
 
 def test_logs_go_to_the_data_root(data_root_dir, monkeypatch):
     monkeypatch.undo()  # the module's own value, not the per-test folder
-    assert tp.LOG_DIR == data_root_dir / 'dashboards' / 'teleop'
+    assert tp.LOG.dir == data_root_dir / 'dashboards' / 'teleop'
