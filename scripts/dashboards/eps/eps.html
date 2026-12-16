@@ -380,7 +380,9 @@ function render(d) {
 }
 
 document.addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT') return;
+  // The starting point's number fields take the keys; a slider that kept the
+  // focus after a drag does not, so space, s and f still reach the run.
+  if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
   if (e.code === 'Space') { e.preventDefault(); send('/episode/start'); }
   if (e.code === 'KeyS') label('success');
   if (e.code === 'KeyF') label('fail');

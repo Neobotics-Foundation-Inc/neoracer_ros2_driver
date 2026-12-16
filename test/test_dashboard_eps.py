@@ -192,7 +192,6 @@ def test_a_posted_setting_applies_through_the_kit(eps, cfg, monkeypatch):
 
 @pytest.fixture
 def node(eps, cfg, monkeypatch):
-    monkeypatch.setattr(eps, 'LASER_YAW', 0.0)
     monkeypatch.setattr(eps.Node, '__init__', lambda self, name: None)
     monkeypatch.setattr(eps.EpsNode, 'create_publisher', lambda *a, **k: Recorder(), raising=False)
     monkeypatch.setattr(eps.EpsNode, 'create_subscription', lambda *a, **k: None, raising=False)
