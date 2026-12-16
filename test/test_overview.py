@@ -138,9 +138,9 @@ def test_subscriptions_open_on_request_and_close_when_idle(ov, monkeypatch):
     assert sorted(s.topic for s in node.subs) == sorted(
         t for t, _ in ov.FEEDS.values() if t not in cameras
     )
-    feed.last_request -= ov.IDLE_SEC + 1
+    feed.gate.last -= ov.IDLE_SEC + 1
     with feed._lock:
-        feed._close()
+        assert not feed.gate.check()
     assert node.subs == [] and not feed.active
 
 
@@ -167,9 +167,9 @@ def test_cameras_open_only_when_frames_are_requested(ov):
     assert '/camera/color' not in topics and '/scan' in topics
     feed.touch_cameras()
     assert '/camera/color' in {s.topic for s in node.subs}
-    feed.last_frame_request -= ov.CAMERA_IDLE_SEC + 1
+    feed.cameras.last -= ov.CAMERA_IDLE_SEC + 1
     with feed._lock:
-        feed._drop([n for n in ov.CAMERAS if n in feed._handles])
+        assert feed.gate.check() and not feed.cameras.check()
     topics = {s.topic for s in node.subs}
     assert '/camera/color' not in topics and '/scan' in topics
 
@@ -311,11 +311,11 @@ def test_sampling_closes_the_camera_first_and_everything_when_idle(ov):
     node = FakeNode()
     feed = ov.Overview(node, deserialize=fake_message, config_dir=None)
     feed.touch_cameras()
-    feed.last_frame_request -= ov.CAMERA_IDLE_SEC + 1
+    feed.cameras.last -= ov.CAMERA_IDLE_SEC + 1
     feed.sample_once()
     topics = {s.topic for s in node.subs}
     assert '/camera/color' not in topics and '/imu/fused' in topics
-    feed.last_request -= ov.IDLE_SEC + 1
+    feed.gate.last -= ov.IDLE_SEC + 1
     feed.sample_once()
     assert node.subs == [] and not feed.active
 

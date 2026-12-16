@@ -1,9 +1,7 @@
 """Unit tests for scripts/terminal.py: sessions, login, network, proxy rules, ttyd command."""
 
 import http.client
-from http.server import BaseHTTPRequestHandler
 import json
-import logging
 import os
 from pathlib import Path
 import shutil
@@ -15,6 +13,7 @@ from conftest import completed, load_script
 import pytest
 
 term = load_script('terminal')
+webui = load_script('webui')
 
 
 class TestSessions:
@@ -179,18 +178,6 @@ class TestRules:
 
     def test_car_networks_are_the_access_point_and_the_router_link(self):
         assert [str(n) for n in term.CAR_NETWORKS] == ['10.42.0.0/24', '192.168.10.0/24']
-
-    @pytest.mark.parametrize(
-        'origin, host, ok',
-        [
-            ('http://10.42.0.1:8091', '10.42.0.1:8091', True),
-            ('http://evil.example', '10.42.0.1:8091', False),
-            ('http://10.42.0.1:8080', '10.42.0.1:8091', False),
-            (None, '10.42.0.1:8091', False),
-        ],
-    )
-    def test_origin_ok(self, origin, host, ok):
-        assert term.origin_ok(origin, host) is ok
 
     @pytest.mark.parametrize(
         'path, target',
@@ -363,8 +350,7 @@ def client(tmp_path):
         exports=lambda: tmp_path,
         fail_delay=0,
     )
-    srv = term.Server(('127.0.0.1', 0), term.make_handler(ctx))
-    srv.daemon_threads = True
+    srv = webui.Server(('127.0.0.1', 0), term.make_handler(ctx))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     def request(method, path, body=None, headers=None):
@@ -491,55 +477,11 @@ def _pane(i, title=''):
     return {'type': 'pane', 'id': i, 'title': title}
 
 
-class TestDroppedConnections:
-    """A connection the client dropped leaves one log line; another error keeps its traceback."""
-
-    @staticmethod
-    def _serve(exc):
-        """Serve one request with a handler that raises `exc`, and wait for its thread."""
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):  # noqa: N802
-                raise exc
-
-            def log_message(self, fmt, *args):
-                pass
-
-        srv = term.Server(('127.0.0.1', 0), Handler)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        conn = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=5)
-        try:
-            conn.request('GET', '/')
-            conn.getresponse()
-        except (http.client.HTTPException, OSError):
-            pass
-        finally:
-            conn.close()
-        srv.shutdown()
-        srv.server_close()  # joins the request thread, so its log line is in by now
-
-    @pytest.mark.parametrize('exc', [ConnectionResetError(), BrokenPipeError()])
-    def test_a_dropped_connection_is_one_log_line(self, caplog, capsys, monkeypatch, exc):
-        # On the car, ROS's launch logging replaces Python's logger class and
-        # new loggers do not propagate, so pytest's capture misses the line
-        # without this.
-        monkeypatch.setattr(term.log, 'propagate', True)
-        with caplog.at_level(logging.INFO, logger='terminal'):
-            self._serve(exc)
-        assert [r.getMessage() for r in caplog.records] == ['Connection dropped by 127.0.0.1']
-        assert capsys.readouterr().err == ''
-
-    def test_another_error_keeps_its_traceback(self, caplog, capsys, monkeypatch):
-        monkeypatch.setattr(term.log, 'propagate', True)
-        with caplog.at_level(logging.INFO, logger='terminal'):
-            self._serve(RuntimeError('boom'))
-        assert caplog.records == []
-        err = capsys.readouterr().err
-        assert 'Traceback' in err and 'RuntimeError: boom' in err
-
-    def test_main_serves_through_this_server(self):
-        source = Path(term.__file__).read_text()
-        assert "server = Server(('', PORT), make_handler(Context(sock)))" in source
+def test_main_serves_through_the_shared_server():
+    # webui.serve builds the server whose handle_error logs a dropped
+    # connection as one line, not a traceback.
+    source = Path(term.__file__).read_text()
+    assert 'webui.serve(PORT, make_handler(Context(sock)), cleanup=ttyd.stop)' in source
 
 
 class TestLayout:

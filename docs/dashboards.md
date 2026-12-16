@@ -65,11 +65,13 @@ handset's mode switch is the physical gate, and every shipped yaml has its
 speed at 0.0. With the handset off or out of range the ESP32 follows `/drive`
 too, so the handset stays on while a dashboard drives.
 
-Three threads share the state: the ROS executor, the HTTP request threads, and
-the main thread in `serve_forever`. Everything shared sits behind one `_lock`,
-never held across an encode or a network write. `rclpy.init()` installs signal
-handlers that stop ROS but leave `serve_forever` blocked, so `main` takes the
-signals back and calls `shutdown` off the serving thread.
+The handler is a `webui.AppHandler` and `main` ends in `webui.serve()`
+(`scripts/webui.py`, the same for every app): HTTP/1.1 keep-alive, the
+request body read before `do_POST`, `/ui/` assets, pages with `{{asset}}`
+and `{{home}}` filled in, a threaded server, and a ROS spin thread that
+survives an error. Three threads share the state: the ROS executor, the HTTP
+request threads, and the main thread in `serve_forever`. Everything shared
+sits behind one `_lock`, never held across an encode or a network write.
 
 ## Tuning and logs
 
