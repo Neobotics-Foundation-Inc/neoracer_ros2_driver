@@ -43,13 +43,14 @@ from typing import Any
 # ===== IMPORT ROS2 CORE ======
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import QoSDurabilityPolicy, QoSProfile, QoSReliabilityPolicy
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from rcl_interfaces.msg import ParameterDescriptor, ParameterType
 
 # ===== IMPORT ROS2 MESSAGE TYPES =====
 from sensor_msgs.msg import BatteryState, Imu, Joy, MagneticField
-from std_msgs.msg import Bool, Float32, Float32MultiArray
+from std_msgs.msg import Bool, Float32, Float32MultiArray, String
 from nav_msgs.msg import Odometry
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import TransformStamped
@@ -256,6 +257,7 @@ class ControllerNode(Node):
         self._listened: dict[int, bool] = {}
         self._listeners_at = 0.0
         self._setup_board_trim()
+        self._setup_board_version()
 
         # ===== STATE + SERIAL READ THREAD =====
         self.last_cmd_time = self.get_clock().now()
@@ -400,7 +402,9 @@ class ControllerNode(Node):
         return cfg
 
     # Firmware lines that are expected but carry nothing we publish: admin
-    # chatter (FW/DIAG/LINK banners, link acks).
+    # chatter (FW/DIAG/LINK banners, link acks). The reply to `fw version`
+    # starts with FW too, but the reader hands every board reply to
+    # _board_reply before this filter sees it (controller_lib.is_board_reply).
     _IGNORED_EXACT = frozenset({'link', 'OK', 'ERROR'})
     _IGNORED_PREFIXES = ('FW', 'DIAG', 'LINK')
 
@@ -416,7 +420,8 @@ class ControllerNode(Node):
         report once a second and reads the gated topics' subscriber counts
         as often (_refresh_listeners). On a read error it closes the port, counts a
         reconnect, waits reconnect_period_sec and opens the port again, so a
-        board that is unplugged and plugged back comes back without a restart.
+        board that is unplugged and plugged back comes back without a restart,
+        and the reopened port reads the board's firmware version again.
         The board stops the motor 0.5 s after the last `v` line it received,
         so a read error while driving reads as a stop, and the reopen as a
         restart under the live /motor stream: the first /motor message after
@@ -434,6 +439,9 @@ class ControllerNode(Node):
                         f'retrying every {self._reconnect_period:g} s',
                         throttle_duration_sec=10.0,
                     )
+                else:
+                    # The reopened port may face another board or a new firmware.
+                    self._read_board_version_again()
                 continue
             try:
                 if self.serial.in_waiting == 0:
@@ -509,7 +517,7 @@ class ControllerNode(Node):
         return pub is not None and self._listened.get(id(pub), True)
 
     def _report_link(self):
-        """Publish the link statistics once a second (controller_link.py)."""
+        """Publish the link statistics and the board's firmware version once a second."""
         now = time.monotonic()
         if not self._link.due(now):
             return
@@ -519,7 +527,15 @@ class ControllerNode(Node):
         status.name = controller_link.STATUS_NAME
         status.message = report['message']
         status.hardware_id = str(self.port_name)
-        status.values = [KeyValue(key=k, value=v) for k, v in report['values'].items()]
+        # The board's firmware version rides with the counters. The executor
+        # replaces the dict whole when the board answers, so this thread reads
+        # one answer or the other, never a half.
+        values = {
+            **report['values'],
+            'firmware': self._board_firmware.get('ProjectVer', ''),
+            'protocol': self._board_firmware.get('Proto', ''),
+        }
+        status.values = [KeyValue(key=k, value=v) for k, v in values.items()]
         msg = DiagnosticArray()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.status = [status]
@@ -831,7 +847,7 @@ class ControllerNode(Node):
     _BOARD_PARAM = 'board.steering_trim_deg'
     # Seconds to wait for one reply; the board answers within a few ms.
     _BOARD_REPLY_TIMEOUT = 0.3
-    # `trim get` attempts at start, _BOARD_READ_PERIOD apart.
+    # Attempts at start for `trim get`, then for `fw version`, _BOARD_READ_PERIOD apart.
     _BOARD_READ_TRIES = 5
     _BOARD_READ_PERIOD = 2.0
     # Board commands are sent only when the /motor speed has been 0 this
@@ -866,7 +882,7 @@ class ControllerNode(Node):
         self._board_tries = 0
         self._last_motion = -math.inf
         self.add_on_set_parameters_callback(self._on_set_parameters)
-        self._board_timer = self.create_timer(self._BOARD_READ_PERIOD, self._read_board_trim)
+        self._board_timer = self.create_timer(self._BOARD_READ_PERIOD, self._read_board_at_start)
 
     def _car_moving(self):
         """Return whether a /motor speed in the last _BOARD_STILL_SEC was not 0."""
@@ -925,7 +941,6 @@ class ControllerNode(Node):
         reply = self._board_command('trim get\n', ('TRIM:',))
         read = controller_lib.parse_trim_reply(reply) if reply else None
         if read is not None:
-            self._board_timer.cancel()
             self._store_board_trim(*read)
             if math.isfinite(read[0]):
                 self.get_logger().info(
@@ -939,7 +954,6 @@ class ControllerNode(Node):
                     f'{self._BOARD_PARAM} 0.0'
                 )
         elif self._board_tries >= self._BOARD_READ_TRIES:
-            self._board_timer.cancel()
             self._show_board_trim(math.nan)
             self.get_logger().warn(
                 'The ESP32 did not answer trim get. board.steering_trim_deg stays unknown '
@@ -952,6 +966,25 @@ class ControllerNode(Node):
         self._board_trim = math.nan
         self._board_tries = 0
         self._board_timer.reset()
+
+    def _trim_settled(self):
+        """Return whether the trim's start read is over: answered, or out of attempts."""
+        return self._board_known or self._board_tries >= self._BOARD_READ_TRIES
+
+    def _read_board_at_start(self):
+        """
+        Read the trim, then the firmware version, on the start timer.
+
+        Each read keeps its own attempts; the version is asked once the trim
+        read is over, on the same tick. The timer stops when both are over,
+        and runs again when either read is marked unknown.
+        """
+        if not self._trim_settled():
+            self._read_board_trim()
+        if self._trim_settled() and not self._version_settled():
+            self._read_board_version()
+        if self._trim_settled() and self._version_settled():
+            self._board_timer.cancel()
 
     def _on_set_parameters(self, params):
         """Write board.steering_trim_deg to the board; other parameters pass as before."""
@@ -1010,6 +1043,61 @@ class ControllerNode(Node):
                 "board's trim again before it can be set"
             )
         return False, reason
+
+    # ===== BOARD FIRMWARE VERSION =====
+    # The board answers `fw version` with one line naming its firmware build
+    # and its protocol version (controller_lib.parse_fw_version). The
+    # controller asks once after the port opens and again after each reopen,
+    # on the start timer after `trim get` and under the same stillness rule,
+    # and latches the answer on /controller/firmware and in the link report's
+    # values, so the pages the car serves can show which firmware a car runs.
+    # No version is hard-coded: an older board shows what it answers, or
+    # nothing. This is the only `fw` line the driver sends; the board's
+    # firmware update commands are never sent.
+
+    def _setup_board_version(self):
+        """Create the latched /controller/firmware publisher; empty until the board answers."""
+        latched = QoSProfile(
+            depth=1,
+            reliability=QoSReliabilityPolicy.RELIABLE,
+            durability=QoSDurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        self._pub_firmware = self.create_publisher(String, '/controller/firmware', latched)
+        # The last answer's fields, read by the reader thread for the link report.
+        self._board_firmware: dict[str, str] = {}
+        self._version_known = False
+        self._version_tries = 0
+
+    def _version_settled(self):
+        """Return whether the version's start read is over: answered, or out of attempts."""
+        return self._version_known or self._version_tries >= self._BOARD_READ_TRIES
+
+    def _read_board_version(self):
+        """Ask the board its firmware version; give up after _BOARD_READ_TRIES attempts."""
+        if self._car_moving():
+            return  # the attempt waits until the car is still; it is not counted
+        self._version_tries += 1
+        reply = self._board_command('fw version\n', (controller_lib.FW_VERSION_PREFIX,))
+        fields = controller_lib.parse_fw_version(reply) if reply else {}
+        if fields:
+            self._board_firmware = fields
+            self._version_known = True
+            self._pub_firmware.publish(String(data=controller_lib.fw_version_payload(reply)))
+            self.get_logger().info(
+                f"Board firmware {fields.get('ProjectVer', '?')}, "
+                f"protocol {fields.get('Proto', '?')}"
+            )
+        elif self._version_tries >= self._BOARD_READ_TRIES:
+            self.get_logger().warn(
+                'The ESP32 did not answer fw version; its firmware version stays as last '
+                'read, or unknown, until the port reopens or teleop restarts.'
+            )
+
+    def _read_board_version_again(self):
+        """Mark the board's firmware version unknown and read it again with the start attempts."""
+        self._version_known = False
+        self._version_tries = 0
+        self._board_timer.reset()
 
 
 # ===== INITIALIZE SYSTEM - DO NOT MODIFY ======

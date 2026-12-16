@@ -12,13 +12,23 @@ import pytest
 
 controller = load_controller()
 
+FW_VERSION_REPLY = 'FW_VERSION: ProjectVer=NEORACER_V1.2-20260714-gab06ac4, Proto=1.1'
+FW_VERSION_PAYLOAD = 'ProjectVer=NEORACER_V1.2-20260714-gab06ac4, Proto=1.1'
+FW_VERSION_FIELDS = {'ProjectVer': 'NEORACER_V1.2-20260714-gab06ac4', 'Proto': '1.1'}
+
 
 class Board:
-    """Answers `trim get` and `trim set` as NEORACER_V1.2 does; `mode` scripts a failure."""
+    """
+    Answers `trim get`, `trim set` and `fw version` as NEORACER_V1.2 does.
 
-    def __init__(self, trim=-1.0, mode='ok'):
+    `mode` scripts a failure; `version=None` is an older board that does not
+    know `fw version` (its error line never matches the awaited prefix).
+    """
+
+    def __init__(self, trim=-1.0, mode='ok', version=FW_VERSION_REPLY):
         self.trim = trim
         self.mode = mode
+        self.version = version
         self.sent = []
 
     def command(self, line, prefixes):
@@ -27,6 +37,8 @@ class Board:
             return None
         if line.startswith('trim get'):
             return f'TRIM: {self.trim:.2f}deg center_pwm=1500us range=-5.0..5.0deg'
+        if line.startswith('fw version'):
+            return self.version
         value = float(re.match(r'trim set (\S+)', line)[1])
         if self.mode == 'stuck':
             return f'OK: steering trim={value:.2f}deg save queued'
@@ -68,6 +80,11 @@ def _node(board, known=True):
     node._board_timer = Timer()
     node._last_motion = -math.inf
     node._board_command = board.command
+    node._version_known = False
+    node._version_tries = 0
+    node._board_firmware = {}
+    node.firmware = []
+    node._pub_firmware = SimpleNamespace(publish=lambda msg: node.firmware.append(msg.data))
     node.shown = []
     node._show_board_trim = node.shown.append
     log = Log()
@@ -187,7 +204,6 @@ def test_the_start_read_shows_the_boards_trim():
     node = _node(board, known=False)
     node._read_board_trim()
     assert node._board_known and node._board_trim == -1.0 and node.shown == [-1.0]
-    assert node._board_timer.cancels == 1
 
 
 def test_a_board_that_never_answers_shows_unknown():
@@ -196,7 +212,7 @@ def test_a_board_that_never_answers_shows_unknown():
     for _ in range(node._BOARD_READ_TRIES):
         node._read_board_trim()
     assert board.sent == ['trim get'] * node._BOARD_READ_TRIES
-    assert math.isnan(node.shown[-1]) and node._board_timer.cancels == 1
+    assert math.isnan(node.shown[-1])
 
 
 def test_a_board_that_holds_nan_is_reported_and_never_sent_nan():
@@ -218,6 +234,79 @@ def test_a_board_that_holds_nan_takes_a_finite_trim():
     node = _node(board)
     assert node._write_board_trim(0.0) == (True, '')
     assert board.trim == 0.0
+
+
+# ---- The firmware version (`fw version`), on the start timer after the trim ----
+
+
+def test_the_start_timer_reads_the_trim_then_the_version_and_stops():
+    board = Board()
+    node = _node(board, known=False)
+    node._read_board_at_start()
+    assert board.sent == ['trim get', 'fw version']
+    assert node._board_known and node._version_known
+    assert node.firmware == [FW_VERSION_PAYLOAD] and node._board_firmware == FW_VERSION_FIELDS
+    assert node._board_timer.cancels == 1
+    assert any(line.startswith('Board firmware NEORACER_V1.2') for line in node.get_logger().lines)
+    node._read_board_at_start()  # a tick after both are read sends nothing
+    assert board.sent == ['trim get', 'fw version']
+
+
+def test_the_version_is_asked_once_the_trim_read_is_over():
+    board = Board(mode='silent')
+    node = _node(board, known=False)
+    tries = node._BOARD_READ_TRIES
+    for _ in range(tries):
+        node._read_board_at_start()
+    # The trim gave up on the last tick, and the version was asked on that tick.
+    assert board.sent == ['trim get'] * tries + ['fw version']
+    assert node._board_timer.cancels == 0
+    for _ in range(tries - 1):
+        node._read_board_at_start()
+    assert board.sent == ['trim get'] * tries + ['fw version'] * tries
+    assert node._board_timer.cancels == 1
+    assert sum('did not answer fw version' in line for line in node.get_logger().lines) == 1
+
+
+def test_a_board_without_the_version_leaves_the_topic_and_the_values_empty():
+    # An older board answers `trim get` and not `fw version`.
+    board = Board(version=None)
+    node = _node(board, known=False)
+    for _ in range(node._BOARD_READ_TRIES):
+        node._read_board_at_start()
+    assert board.sent == ['trim get'] + ['fw version'] * node._BOARD_READ_TRIES
+    assert node.firmware == [] and node._board_firmware == {} and not node._version_known
+    assert node._board_timer.cancels == 1
+    assert sum('did not answer fw version' in line for line in node.get_logger().lines) == 1
+
+
+def test_a_malformed_version_reply_counts_as_no_answer():
+    board = Board(version='FW_VERSION: ProjectVer')
+    node = _node(board, known=False)
+    node._read_board_at_start()
+    assert node.firmware == [] and not node._version_known and node._version_tries == 1
+
+
+def test_the_start_reads_wait_while_the_car_drives():
+    board = Board()
+    node = _node(board, known=False)
+    node._last_motion = time.monotonic()
+    node._read_board_at_start()
+    assert board.sent == [] and node._board_tries == 0 and node._version_tries == 0
+    assert node._board_timer.cancels == 0
+
+
+def test_a_reopened_port_reads_the_version_again_and_the_trim_not():
+    board = Board()
+    node = _node(board)
+    node._read_board_at_start()
+    assert board.sent == ['fw version']  # the trim is known already
+    node._read_board_version_again()
+    assert not node._version_known and node._version_tries == 0
+    assert node._board_timer.resets == 1
+    node._read_board_at_start()
+    assert board.sent == ['fw version'] * 2 and node.firmware == [FW_VERSION_PAYLOAD] * 2
+    assert node._board_timer.cancels == 2
 
 
 class Serial:

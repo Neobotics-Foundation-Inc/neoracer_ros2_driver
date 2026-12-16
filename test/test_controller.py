@@ -536,6 +536,16 @@ class _Log:
     warn = error = info
 
 
+class _Timer:
+    """The start timer of the board reads; a reopened port resets it."""
+
+    def __init__(self):
+        self.resets = 0
+
+    def reset(self):
+        self.resets += 1
+
+
 def _reader(controller, monkeypatch, port, iterations):
     """Build a controller with only what read_serial_loop touches, run `iterations` times."""
     clock = _Clock()
@@ -559,6 +569,10 @@ def _reader(controller, monkeypatch, port, iterations):
     node._dispatch = lambda data, tag: node.dispatched.append(tag)
     node.replies = []
     node._board_reply = node.replies.append
+    node._board_firmware = {}
+    node._version_known = False
+    node._version_tries = 0
+    node._board_timer = _Timer()
     node.log = _Log()
     node.get_logger = lambda: node.log
     node.get_clock = lambda: SimpleNamespace(
@@ -644,6 +658,35 @@ def test_a_read_error_closes_the_port_and_opens_it_again(controller, monkeypatch
     }
     assert any('reconnecting' in line for line in node.log.lines)
     assert any('retrying every 1 s' in line for line in node.log.lines)
+    # The reopened port reads the board's firmware version again.
+    assert node._board_timer.resets == 1
+
+
+def test_the_version_reply_goes_to_the_command_not_the_chatter_filter(controller, monkeypatch):
+    port = _Port([b'FW NEORACER banner\n', FW_VERSION_REPLY.encode() + b'\n', STATE_LINE])
+    node, _clock = _reader(controller, monkeypatch, port, iterations=3)
+    node.read_serial_loop()
+    assert node.replies == [FW_VERSION_REPLY]
+    assert node.dispatched == ['s']
+    assert node._link.counts['unknown_lines'] == 0 and node._link.counts['frames'] == 1
+
+
+def test_the_link_report_carries_the_firmware_version_once_known(controller, monkeypatch):
+    node, clock = _reader(controller, monkeypatch, _Port([]), iterations=1)
+    clock.t += 1.0
+    node.read_serial_loop()
+    (status,) = node.published[0].status
+    values = {kv.key: kv.value for kv in status.values}
+    assert values['firmware'] == '' and values['protocol'] == ''
+    node._board_firmware = FW_VERSION_FIELDS
+    clock.t += 1.0
+    flags = iter([True])
+    monkeypatch.setattr(controller, 'rclpy', SimpleNamespace(ok=lambda: next(flags, False)))
+    node.read_serial_loop()
+    (status,) = node.published[1].status
+    values = {kv.key: kv.value for kv in status.values}
+    assert values['firmware'] == 'NEORACER_V1.2-20260714-gab06ac4'
+    assert values['protocol'] == '1.1' and values['frames'] == '0'
 
 
 def test_the_report_fails_while_the_port_is_closed(controller, monkeypatch):
