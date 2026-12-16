@@ -135,6 +135,9 @@ class TestTuning:
         before = dict(tuning.params)
         assert tuning.update({'speed': math.nan, 'kp': math.inf, 'count': math.nan}) == []
         assert tuning.params == before
+        # A finite value posted next to a non-finite one still applies.
+        assert tuning.update({'speed': math.nan, 'kp': 1.5}) == ['kp 1.5']
+        assert tuning.params['speed'] == 0.2 and tuning.params['kp'] == 1.5
 
     def test_the_profile_skips_a_value_that_is_not_a_finite_number(self, tuning):
         tuning.path.parent.mkdir(parents=True)

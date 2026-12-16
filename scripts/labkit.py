@@ -263,7 +263,5 @@ def drive_msg(speed: float, steer: float, reverse: bool = False, stopped: bool =
 
     out = AckermannDriveStamped()
     out.drive.speed = clamp_speed(speed, reverse)
-    # The NeoRacer's servo holds still at a speed of 0; the page keeps the
-    # controller's own command.
     out.drive.steering_angle = 0.0 if stopped else float(-steer)
     return out
