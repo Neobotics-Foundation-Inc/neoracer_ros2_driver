@@ -796,9 +796,9 @@ def make_handler(ctx: Context) -> type[BaseHTTPRequestHandler]:
             if path != '/login':
                 self.send(404, b'Not found.', 'text/plain')
                 return
-            # AppHandler read the form before do_POST ran, so a refused attempt
-            # leaves no unread body on a kept-alive connection, where the next
-            # request would read it as its request line.
+            # AppHandler read the form before do_POST ran, so a request that
+            # got 403 leaves no unread body on a kept-alive connection, where the
+            # next request would read it as its request line.
             form = parse_qs(self.body[:4096].decode('utf-8', 'replace'))
             password = (form.get('password') or [''])[0]
             now = time.time()

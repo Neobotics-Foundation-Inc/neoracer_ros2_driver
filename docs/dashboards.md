@@ -152,8 +152,8 @@ one within a few degrees of it, and a missing value reads as 0. An object in
 front reports at raw 0, one off the car's right at raw -90. Upstream's
 RPLIDAR faces aft, so upstream ships 180 and defaults to it. Helpers in
 `neoracer_ros2_driver/frames.py`: `laser_mount()`, `student_deg()`,
-`raw_rad()` and `student_scan()`; webteleop, wallfollow and smartfollow read
-the yaw once at start (`LASER_YAW`), and the map viewer and the 8080 page's System Health
+`raw_rad()` and `student_scan()`; webteleop, wallfollow, smartfollow and eps
+read the yaw once at start (`LASER_YAW`), and the map viewer and the 8080 page's System Health
 view (`scripts/overview.py`) read the same mount. Indices and angles come
 from each message's `angle_min` and `angle_increment`, so nothing assumes a
 sweep width; the blank rear rays read as open space. webteleop, wallfollow
