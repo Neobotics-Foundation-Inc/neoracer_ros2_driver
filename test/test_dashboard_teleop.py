@@ -11,8 +11,9 @@ and frames are JPEG, as the camera node sends them.
 import json
 import math
 from pathlib import Path
+import urllib.error
 
-from conftest import load_dashboard
+from conftest import load_dashboard, post_json
 import cv2
 from neoracer_ros2_driver import frames
 import numpy as np
@@ -128,6 +129,14 @@ def test_update_clamps(params):
     assert params['angle'] == 0.0
     assert tp.TUNING.update({'speed': 1.0}) == []
     assert tp.TUNING.update({'speed': 0.2}) == ['speed 0.2']
+
+
+def test_a_post_from_another_site_is_refused(params):
+    foreign = {'Origin': 'http://evil.example'}
+    with pytest.raises(urllib.error.HTTPError) as err:
+        post_json(tp.Handler, '/params', {'speed': 0.2}, headers=foreign)
+    assert err.value.code == 403
+    assert params['speed'] == 0.5
 
 
 # ---- command mapping ----

@@ -8,8 +8,9 @@ as JPEG the way the NeoRacer's camera node sends them.
 """
 
 from pathlib import Path
+import urllib.error
 
-from conftest import load_dashboard
+from conftest import load_dashboard, post_json
 import cv2
 import numpy as np
 import pytest
@@ -149,6 +150,14 @@ def test_update_marks_only_real_changes(params):
     assert lf.TUNING.update({'speed': 0.0}) == []
     assert lf.TUNING.update({'speed': 0.2}) == ['speed 0.2']
     assert lf._marks[-1][1] == 'speed 0.2'
+
+
+def test_a_post_from_another_site_is_refused(params):
+    foreign = {'Origin': 'http://evil.example'}
+    with pytest.raises(urllib.error.HTTPError) as err:
+        post_json(lf.Handler, '/params', {'speed': 0.3}, headers=foreign)
+    assert err.value.code == 403
+    assert params['speed'] == 0.0
 
 
 # ---- threshold and contour ----

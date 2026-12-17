@@ -150,7 +150,7 @@ Every app's server is built on `scripts/webui.py`:
 | `ros_spinner`, `spin_until_stopped` | Executor loop that logs an error and spins on; ends quietly at shutdown. The EventsExecutor where `rclpy.experimental` exists; on Humble the default executor |
 | `IdleGate` | Something kept open while a page asks for it: the 8080 monitoring, its sensor panels and the map viewer's subscriptions |
 | `fill`, `read_page`, `static_file` | `{{asset}}` (`ASSET_VERSION`) and `{{home}}` (the 8080 port) filled in pages and shared scripts |
-| `same_origin`, `sibling_origin` | Origin checks for page-only calls and for CORS from the other app ports |
+| `same_origin`, `sibling_origin`, `AppHandler.refuse_cross_site` | Origin checks for page-only calls and for CORS from the other app ports; every app's `do_POST` calls `refuse_cross_site` first, so a POST from another site's page gets 403 (the terminal keeps its own check on `same_origin`) |
 
 A new app is one entry, its unit, and for 8080 start and stop its lines in
 `scripts/sudoers.d-neoracer`; `test/test_apps.py` checks that the drop-in

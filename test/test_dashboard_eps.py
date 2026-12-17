@@ -8,6 +8,7 @@ Node.__init__ and the create_* factories stubbed.
 
 import json
 import math
+import urllib.error
 
 from conftest import load_dashboard, post_json
 import pytest
@@ -208,6 +209,14 @@ def test_a_posted_value_that_is_not_a_finite_number_is_skipped(eps, cfg, monkeyp
     reply = json.loads(post_json(eps.Handler, '/hyper', {'speed_max': math.nan, 'sigma0': 0.5}))
     assert reply['hyper']['speed_max'] == cfg['speed_max']
     assert reply['hyper']['sigma0'] == 0.5
+
+
+def test_a_post_from_another_site_is_refused(eps, cfg):
+    foreign = {'Origin': 'http://evil.example'}
+    with pytest.raises(urllib.error.HTTPError) as err:
+        post_json(eps.Handler, '/init', {'width': 60.0}, headers=foreign)
+    assert err.value.code == 403
+    assert eps._cfg['width'] == cfg['width']
 
 
 def test_an_empty_block_in_the_profile_keeps_the_shipped_one(eps, cfg):

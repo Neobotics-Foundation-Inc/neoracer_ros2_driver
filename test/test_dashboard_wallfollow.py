@@ -8,8 +8,9 @@ angle mapping is exercised on both.
 """
 
 import math
+import urllib.error
 
-from conftest import load_dashboard
+from conftest import load_dashboard, post_json
 from neoracer_ros2_driver import frames
 import pytest
 from sensor_msgs.msg import LaserScan
@@ -233,6 +234,13 @@ class TestTuning:
     def test_the_speed_is_capped(self, wf):
         assert wf.labkit.clamp_speed(4.0) == wf.labkit.MAX_SPEED
         assert wf.labkit.clamp_speed(-1.0) == 0.0
+
+    def test_a_post_from_another_site_is_refused(self, wf, params):
+        foreign = {'Origin': 'http://evil.example'}
+        with pytest.raises(urllib.error.HTTPError) as err:
+            post_json(wf.Handler, '/params', {'speed': 0.3}, headers=foreign)
+        assert err.value.code == 403
+        assert params['speed'] == 0.0
 
 
 class Recorder:

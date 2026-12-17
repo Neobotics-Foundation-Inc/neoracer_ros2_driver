@@ -262,6 +262,8 @@ class Handler(webui.AppHandler):
             self.send_error(404)
 
     def do_POST(self):
+        if self.refuse_cross_site():
+            return
         if self.path == '/params':
             data = limits.drop_non_finite(self.read_json())
             with _lock:

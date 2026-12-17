@@ -613,6 +613,8 @@ class Handler(webui.AppHandler):
             self.send_error(404)
 
     def do_POST(self):
+        if self.refuse_cross_site():
+            return
         data = limits.drop_non_finite(self.read_json())
         with _lock:
             cfg = dict(_cfg)
