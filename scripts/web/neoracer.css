@@ -346,7 +346,7 @@ pre.nr-code, .nr-code { background: var(--nr-well); color: var(--nr-ink-2); font
 .nr-footer b { font-weight: 500; }
 /* the firmware span: a click swaps the short version for the board's whole answer */
 .nr-footer b[title] { cursor: pointer; }
-body.nr-footed { position: relative; min-height: 100dvh; }
+body.nr-footed { position: relative; box-sizing: border-box; min-height: 100vh; min-height: 100dvh; }
 body.nr-footed > .nr-footer { position: absolute; left: 0; right: 0; bottom: 0; }
 /* the logo in every page header is the home shortcut (/ui/home.js) */
 .nr-header .nr-logo:hover img { opacity: 0.8; }
