@@ -91,4 +91,4 @@ The NeoRacer mux forwards /drive with no software deadman. The handset's mode sw
 
 ## Car specifics
 
-This dashboard is set for the NeoRacer: the LakiBeam faces forward over 360 degrees at 1440 points with the rear 90 degrees blank, and its measured mount yaw comes from frames.yaml (`laser_yaw_deg`, with the car profile's value on top) through LIDAR_MOUNT_YAW_DEG. Positive steering on /drive turns the car left (REP-103), speed feedback comes from /odom, and the unit runs on ROS Humble. Both signs were verified physically on the car.
+This dashboard is set for the NeoRacer: the LakiBeam faces forward over 360 degrees at 1440 points with the rear 90 degrees blank, and its measured mount yaw comes from frames.yaml (`laser_yaw_deg`, with the car profile's value on top) through `frames.laser_mount()`, read once at start as LASER_YAW. Positive steering on /drive turns the car left (REP-103), speed feedback comes from /odom, and the unit runs on ROS Humble. Both signs were verified physically on the car.

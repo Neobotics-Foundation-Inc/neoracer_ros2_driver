@@ -45,7 +45,7 @@ from typing import Any
 from ackermann_msgs.msg import AckermannDriveStamped
 import cv2
 from nav_msgs.msg import Odometry
-from neoracer_ros2_driver import apps
+from neoracer_ros2_driver import apps, imaging
 import numpy as np
 import rclpy
 from rclpy.node import Node
@@ -206,12 +206,7 @@ class LineFollowNode(Node):
             return
         self._last_proc = now
 
-        if msg.encoding == 'jpeg':
-            arr = cv2.imdecode(np.frombuffer(bytes(msg.data), np.uint8), cv2.IMREAD_COLOR)
-        else:
-            arr = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.width, -1)
-            if msg.encoding == 'rgb8':
-                arr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+        arr = imaging.bgr(msg)
         if arr is None:
             return
         self._res = (arr.shape[1], arr.shape[0])

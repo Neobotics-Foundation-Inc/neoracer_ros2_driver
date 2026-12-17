@@ -33,7 +33,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import map_control as mc
-from neoracer_ros2_driver import apps, autonomy as au
+from neoracer_ros2_driver import apps, autonomy as au, frames
 from neoracer_ros2_driver.maps import map_root, valid_name
 import numpy as np
 import sysinfo
@@ -148,16 +148,6 @@ def scan_to_map(
         ranges, angle_min, angle_increment, (lx, ly, pose[2] + laser[2]), *SCAN_RANGE_M, points
     )
     return [[round(float(a), 2), round(float(b), 2)] for a, b in zip(x, y, strict=True)]
-
-
-def laser_mount(frames: dict[str, float] | None) -> tuple[float, float, float] | None:
-    if frames is None:
-        return None
-    return (
-        frames.get('laser_x_mm', 0.0) / 1000.0,
-        frames.get('laser_y_mm', 0.0) / 1000.0,
-        math.radians(frames.get('laser_yaw_deg', 0.0)),
-    )
 
 
 @dataclass
@@ -371,7 +361,7 @@ class Viewer:
         self.map_version = 0
         self.sys: dict[str, Any] = {}
         self._host = HostReadings()
-        self._laser = laser_mount(mc.current_frames())
+        self._laser = frames.laser_mount(mc.current_frames())
         threading.Thread(target=self._watch, daemon=True).start()
 
     def _spin(self) -> None:
@@ -457,7 +447,7 @@ class Viewer:
 
     def _on_scan(self, msg: Any) -> None:
         now = time.monotonic()
-        if now - self._scan_at < SCAN_PERIOD_SEC or self.pose is None or self._laser is None:
+        if now - self._scan_at < SCAN_PERIOD_SEC or self.pose is None:
             return
         self._scan_at = now
         points = scan_to_map(

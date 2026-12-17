@@ -46,7 +46,9 @@ from `/ui/`, which each server answers through `scripts/webui.py`. Each page
 has the Dark and Light themes, `lost.js` covers a page whose server has
 stopped with a link back to the apps page on 8080, and `battery.js` asks that
 page for the battery guard's level and shows its banner while the battery is
-low.
+low. Web teleop and wall follow draw the lidar with `lidar.js`, one top-down
+view with the car in the middle, nose up, rings every meter and the wheel to
+zoom; smart follow keeps a canvas of its own.
 
 `/drive` comes from a timer, never from a browser post. In webteleop a
 command older than `cmd_timeout` reads as released, so a closed tab, a
@@ -114,28 +116,30 @@ save them. eps keeps its ledger there too, and camlabel's dataset is
 
 ## Lidar convention
 
-`LIDAR_MOUNT_YAW_DEG` is the raw scan angle that points at the car's nose:
+Lab angles are 0 at the nose and positive to the car's right. A ray at raw
+scan angle r points r + yaw counterclockwise from the nose, where yaw is the
+lidar's mount from the car's frames (`laser_yaw_deg` in `config/frames.yaml`,
+with the car profile's `params/frames.yaml` on top, where the lidar
+calibration writes it), so:
 
 ```
-student_deg = LIDAR_MOUNT_YAW_DEG - raw_deg
+lab_deg = -(raw_deg + laser_yaw_deg)      wrapped to -180..180
 ```
 
 The NeoRacer's LakiBeam faces forward over 360 degrees at 1440 points, with
-the rear 90 degrees always blank (inf). Its measured mount yaw is
-`laser_yaw_deg` in `config/frames.yaml`, with the car profile's
-`params/frames.yaml` on top, where the lidar calibration writes it; positive
-turns left. A ray at raw angle r points at r + laser_yaw in base_link, so the
-nose sits at raw -laser_yaw, and wallfollow and webteleop set the constant to
-that when they start, reading frames.yaml the way the 8080 overview does
-(`scripts/overview.py`). The fleet value is 0, which is the plain negation the
-NeoRacer dashboards always used. Upstream's RPLIDAR faces aft, which is why
-upstream ships 180 here.
-
-Indices and angles come from each message's `angle_min` and `angle_increment`
-and wrap modulo the point count, which is right for a full turn; the blank
-rear rays read as open space. eps and smartfollow keep the plain negation,
-which is the same at the fleet yaw. linefollow, camlabel and pursuit do not
-read the lidar.
+the rear 90 degrees always blank (inf): the shipped yaw is 0, the calibrated
+one within a few degrees of it, and a missing value reads as 0. An object in
+front reports at raw 0, one off the car's right at raw -90. Upstream's
+RPLIDAR faces aft, so upstream ships 180 and defaults to it. Helpers in
+`neoracer_ros2_driver/frames.py`: `laser_mount()`, `student_deg()`,
+`raw_rad()` and `student_scan()`; webteleop and wallfollow read the yaw once
+at start (`LASER_YAW`), and the map viewer and the 8080 page's System Health
+view (`scripts/overview.py`) read the same mount. Indices and angles come
+from each message's `angle_min` and `angle_increment`, so nothing assumes a
+sweep width; the blank rear rays read as open space. webteleop and wallfollow
+read the lidar and draw it with `scripts/web/lidar.js`; eps and smartfollow
+keep the plain negation, which is the same at a yaw of 0; linefollow,
+camlabel and pursuit do not read the lidar.
 
 ## Units
 
@@ -234,10 +238,10 @@ the IMU, the battery and the compass in view, and a text box for the dot
 matrix.
 
 ```
-/camera/color ─▶ _image_cb ──▶ resize ──▶ JPEG ──▶ _preview ──────▶ GET /frame
+/camera/color ─▶ _image_cb ──▶ imaging.bgr, fit_width, jpeg ─▶ _preview ─▶ GET /frame
 
 /edgetpu/inference ─▶ _det_cb ──▶ normalize against _state['res'] ─┐
-/scan ─────────────▶ _scan_cb ─▶ _student_deg, thin by 3 ─────────┤
+/scan ─────────────▶ _scan_cb ─▶ frames.student_scan (thin by 3) ─┤
 /odom ─────────────▶ _odom_cb ────────────────────────────────────┼─▶ _state ─▶ GET /state
                                                                    │
 browser buttons/keys ─▶ POST /cmd ─▶ _cmd ─┐                       │
@@ -267,7 +271,8 @@ browser buttons/keys ─▶ POST /cmd ─▶ _cmd ─┐                       �
   when it differs from the last one written. The NeoRacer's matrix takes no
   pixels and the car has no LED strip, so upstream's pixel and LED editors
   are not here.
-- Charts are drawn by the shared `/ui/charts.js`.
+- Charts are drawn by the shared `/ui/charts.js`, the lidar view by the
+  shared `/ui/lidar.js`.
 
 ## linefollow
 
@@ -342,8 +347,9 @@ switch in the page, since they read the tune panel differently).
 
 - Distances are capped at `lookahead`, so an open doorway reads as `lookahead`
   rather than 12 m of empty room and does not dominate the score.
-- The lidar view draws the rays the controller used and the heading it chose,
-  so a wrong turn is diagnosed by seeing which ray it used.
+- The lidar view (the shared `/ui/lidar.js`) draws the rays the controller
+  used and the heading it chose as its overlay, so a wrong turn is diagnosed
+  by seeing which ray it used.
 
 ## camlabel, pursuit, eps and smartfollow
 

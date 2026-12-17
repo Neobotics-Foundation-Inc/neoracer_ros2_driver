@@ -10,6 +10,7 @@
 <script src="/ui/battery.js?v={{asset}}" defer></script>
 <script src="/ui/lost.js?v={{asset}}" defer></script>
 <script src="/ui/charts.js?v={{asset}}"></script>
+<script src="/ui/lidar.js?v={{asset}}"></script>
 <style>
   /* This page only. The shared pieces are in /ui/neoracer.css. */
   .lidar { aspect-ratio: 1; width: 100%; max-width: 560px; margin-inline: auto; }
@@ -63,8 +64,8 @@
     <div class="nr-view lidar">
       <canvas id="lidar" width="560" height="560"></canvas>
       <div class="zoom">
-        <button type="button" class="nr-btn" onclick="zoom(1 / 1.25)" aria-label="Zoom in"><svg class="nr-icon"><use href="/ui/icons.svg#plus"/></svg></button>
-        <button type="button" class="nr-btn" onclick="zoom(1.25)" aria-label="Zoom out"><svg class="nr-icon"><use href="/ui/icons.svg#minus"/></svg></button>
+        <button type="button" class="nr-btn" onclick="lidar.zoom(1 / 1.25)" aria-label="Zoom in"><svg class="nr-icon"><use href="/ui/icons.svg#plus"/></svg></button>
+        <button type="button" class="nr-btn" onclick="lidar.zoom(1.25)" aria-label="Zoom out"><svg class="nr-icon"><use href="/ui/icons.svg#minus"/></svg></button>
       </div>
       <span class="cap">Range <span id="lidarRange">4.0</span> m</span>
     </div>
@@ -151,43 +152,24 @@ function buildForm(params) {
   $('in_speed').oninput = (e) => { fill(e.target); $('speedval').textContent = e.target.value; post('/params', { speed: parseFloat(e.target.value) }); };
 }
 
-// ---- lidar ----
-let VIEW = 4.0;
-function zoom(f) { VIEW = Math.min(12, Math.max(1, VIEW * f)); }
-$('lidar').addEventListener('wheel', (e) => { e.preventDefault(); zoom(e.deltaY > 0 ? 1.2 : 1 / 1.2); });
+// ---- lidar: the scan, plus the windows or arc the controller reads ----
+const lidar = NrLidar.view($('lidar'), $('lidarRange'));
 function drawLidar(scan, ov) {
-  const c = $('lidar'), x = c.getContext('2d');
-  const cx = c.width / 2, cy = c.height / 2, k = (cx - 10) / VIEW;
-  const L = ov.la ? Math.min(ov.la, VIEW) : VIEW;
-  const fg = ink('--nr-ink'), dim = ink('--nr-ink-3'), red = ink('--nr-red');
-  x.clearRect(0, 0, c.width, c.height);
-  x.strokeStyle = ink('--nr-edge'); x.lineWidth = 1;
-  for (let r = 1; r <= VIEW; r++) { x.beginPath(); x.arc(cx, cy, r * k, 0, 2 * Math.PI); x.stroke(); }
-  // 0 deg is the nose (up); positive degrees are to the right.
-  x.fillStyle = fg;
-  for (const [deg, r] of scan) {
-    const a = deg * Math.PI / 180;
-    x.fillRect(cx + Math.sin(a) * r * k - 1.5, cy - Math.cos(a) * r * k - 1.5, 3, 3);
-  }
-  const ray = (deg, r, color, w) => {
-    const a = deg * Math.PI / 180;
-    x.strokeStyle = color; x.lineWidth = w; x.beginPath();
-    x.moveTo(cx, cy); x.lineTo(cx + Math.sin(a) * r * k, cy - Math.cos(a) * r * k); x.stroke();
-  };
-  if (ov.mode === 'static') {
-    for (const s of [1, -1]) {
-      ray(s * ov.look_angle - ov.window / 2, L, dim, 1);
-      ray(s * ov.look_angle + ov.window / 2, L, dim, 1);
-      ray(s * ov.look_angle, Math.min(s > 0 ? ov.right : ov.left, VIEW), red, 3);
+  lidar.draw(scan, ({ range, ray }) => {
+    const L = ov.la ? Math.min(ov.la, range) : range;
+    const dim = ink('--nr-ink-3'), red = ink('--nr-red');
+    if (ov.mode === 'static') {
+      for (const s of [1, -1]) {
+        ray(s * ov.look_angle - ov.window / 2, L, dim, 1);
+        ray(s * ov.look_angle + ov.window / 2, L, dim, 1);
+        ray(s * ov.look_angle, Math.min(s > 0 ? ov.right : ov.left, range), red, 3);
+      }
+    } else if (ov.mode === 'dynamic') {
+      ray(-ov.width, L, dim, 1);
+      ray(ov.width, L, dim, 1);
+      ray(ov.target_deg, L, red, 3);
     }
-  } else if (ov.mode === 'dynamic') {
-    ray(-ov.width, L, dim, 1);
-    ray(ov.width, L, dim, 1);
-    ray(ov.target_deg, L, red, 3);
-  }
-  x.fillStyle = fg;
-  x.beginPath(); x.moveTo(cx, cy - 10); x.lineTo(cx - 7, cy + 8); x.lineTo(cx + 7, cy + 8); x.fill();
-  $('lidarRange').textContent = VIEW.toFixed(1);
+  });
 }
 
 const shown = new Map();
