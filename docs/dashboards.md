@@ -46,9 +46,9 @@ from `/ui/`, which each server answers through `scripts/webui.py`. Each page
 has the Dark and Light themes, `lost.js` covers a page whose server has
 stopped with a link back to the apps page on 8080, and `battery.js` asks that
 page for the battery guard's level and shows its banner while the battery is
-low. Web teleop and wall follow draw the lidar with `lidar.js`, one top-down
-view with the car in the middle, nose up, rings every meter and the wheel to
-zoom; smart follow keeps a canvas of its own.
+low. Web teleop, wall follow and smart follow draw the lidar with `lidar.js`,
+one top-down view with the car in the middle, nose up, rings every meter and
+the wheel to zoom.
 
 `/drive` comes from a timer, never from a browser post. In webteleop a
 command older than `cmd_timeout` reads as released, so a closed tab, a
@@ -88,8 +88,8 @@ frames, toasts), `api.js` (`NrApi`: POST JSON, and a `/state` poll with one
 request in flight that stops while the tab is hidden), `tune.js`
 (`NrTune.sliders`: live sliders that send at most one `POST /params` per
 60 ms and follow what the app clamped) and `logs.js` (`NrLogs.mount`: the
-Logs section). Web teleop, line follow, wall follow and camera label run on
-it; pursuit, eps and smart follow keep their own copies of the same pieces.
+Logs section). Web teleop, line follow, wall follow, smart follow and camera
+label run on it; pursuit and eps keep their own copies of the same pieces.
 A page keeps its grid columns and what only it draws. Every page also gets
 the footer (`footer.js`: NeoRacer OS, the driver version, and the board's
 firmware version from the 8080 page's `/api/about` once the controller has
@@ -98,10 +98,10 @@ the 8080 page) from `webui.read_page`, so no page links them.
 
 ## Tuning and logs
 
-webteleop, linefollow and wallfollow take both from `scripts/labkit.py`: each
-makes a `Tuning` (its tunables, a clamp function, whole-number and file-only
-keys) and a `RunLog` (its CSV header) and passes them its `_lock`. pursuit,
-eps and smartfollow keep their own copies of the same pattern.
+webteleop, linefollow, wallfollow and smartfollow take both from
+`scripts/labkit.py`: each makes a `Tuning` (its tunables, a clamp function,
+whole-number and file-only keys) and a `RunLog` (its CSV header) and passes
+them its `_lock`. pursuit and eps keep their own copies of the same pattern.
 
 Tuning loads the shipped `<name>.yaml`, then `dashboards/<name>.yaml` in the
 car profile (`~/.config/racecar`, `neoracer_ros2_driver/car_profile.py`) on
@@ -113,9 +113,12 @@ by editing the file. The file it replaces goes to the profile's `history/`.
 The shipped file stays unchanged, so a driver update keeps a car's tuning.
 Slider changes become marks on the charts; a drag of one slider within 1 s is
 one mark. smartfollow's `wall` and `car` blocks and eps's `nominal` block
-merge key by key. A value that reads as NaN or infinity, in either yaml file
+merge key by key; smartfollow reads and writes them through `BlockTuning`, a
+`Tuning` that keeps the block layout at the file and names a setting by its
+block and key (`wall_speed`) in memory and on the wire. A value that reads as
+NaN or infinity, in either yaml file
 or in a posted form, is skipped (`limits.drop_non_finite`, inside
-`Tuning.load` and `Tuning.update` on the kit, and in the other three
+`Tuning.load` and `Tuning.update` on the kit, and in the other two
 dashboards' own code), so the shipped or the old value stays where the clamp
 would have turned it into its top.
 
@@ -148,13 +151,13 @@ one within a few degrees of it, and a missing value reads as 0. An object in
 front reports at raw 0, one off the car's right at raw -90. Upstream's
 RPLIDAR faces aft, so upstream ships 180 and defaults to it. Helpers in
 `neoracer_ros2_driver/frames.py`: `laser_mount()`, `student_deg()`,
-`raw_rad()` and `student_scan()`; webteleop and wallfollow read the yaw once
-at start (`LASER_YAW`), and the map viewer and the 8080 page's System Health
+`raw_rad()` and `student_scan()`; webteleop, wallfollow and smartfollow read
+the yaw once at start (`LASER_YAW`), and the map viewer and the 8080 page's System Health
 view (`scripts/overview.py`) read the same mount. Indices and angles come
 from each message's `angle_min` and `angle_increment`, so nothing assumes a
-sweep width; the blank rear rays read as open space. webteleop and wallfollow
-read the lidar and draw it with `scripts/web/lidar.js`; eps and smartfollow
-keep the plain negation, which is the same at a yaw of 0; linefollow,
+sweep width; the blank rear rays read as open space. webteleop, wallfollow
+and smartfollow read the lidar and draw it with `scripts/web/lidar.js`; eps
+keeps the plain negation, which is the same at a yaw of 0; linefollow,
 camlabel and pursuit do not read the lidar.
 
 ## Units
@@ -384,7 +387,14 @@ switch in the page, since they read the tune panel differently).
   throttle that brakes toward `safety_area`, and keeps its last command when
   the target is lost, never above the speed slider, so a slider at 0 stops
   the car at once. A slider at 0 also drops the held throttle, so a slider
-  raised again leaves the car still until a target is seen.
+  raised again leaves the car still until a target is seen. It runs on the
+  kits as wall follow does: `labkit.Tuning` for its settings (saved in the
+  profile's `dashboards/pursuit.yaml`, the same keys as before),
+  `labkit.drive_msg` with `stopped` for `/drive`, `imaging.bgr` for the
+  camera, and the page kit's sliders, poll and live frames on its page; the
+  page keeps only the detection overlay it draws on the camera canvas. Its
+  settings are all sliders and apply while dragging; Save keeps the live
+  values.
 - eps learns the dynamic gap follower's four gains with a (1+1) evolution
   strategy from one Success or Fail press per run; its ledger resumes a
   session after a restart. Its hyperparameters are a `labkit.Tuning`

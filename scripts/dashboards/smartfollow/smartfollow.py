@@ -27,17 +27,20 @@ follows /drive too, so keep the handset on and flip the switch up to stop.
 The shipped yaml has both speeds at 0.0 so the car cannot drive until a
 slider is raised.
 
-Angles use the student convention (0 = nose, positive = right). On the
-NeoRacer the student angle is minus the raw scan angle (physically verified).
-/drive steering is negated on publish: positive on the wire turns this car
-left (REP-103, physically verified). Speed feedback comes from /odom.
+Angles use the lab convention (0 = nose, positive = right), turned from raw
+scan angles by the car's calibrated lidar yaw; see LASER_YAW. /drive steering
+is negated on publish: positive on the wire turns this car left (REP-103,
+physically verified). Speed feedback comes from /odom.
 
-Saved tuning goes to the car profile (dashboards/smartfollow.yaml) over the
-shipped smartfollow.yaml, and logs go to dashboards/smartfollow/ under the
-data root.
+Tuning and run logs come from the lab kit (scripts/labkit.py). Saved tuning
+goes to the car profile (dashboards/smartfollow.yaml) over the shipped
+smartfollow.yaml, and logs go to dashboards/smartfollow/ under the data
+root. The yaml keeps the wall follower's and the car follower's settings in
+a `wall:` and a `car:` block; in memory and on the wire each key carries
+its block as a prefix (wall_speed, car_speed_kp).
 """
 
-from collections import deque
+from collections.abc import Sequence
 import json
 import math
 from pathlib import Path
@@ -45,12 +48,11 @@ import re
 import sys
 import threading
 import time
+from typing import Any
 
 from ackermann_msgs.msg import AckermannDriveStamped
-import cv2
 from nav_msgs.msg import Odometry
-from neoracer_ros2_driver import apps, car_profile, data_root, limits
-import numpy as np
+from neoracer_ros2_driver import apps, car_profile, frames, imaging, limits
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -62,15 +64,9 @@ PORT = apps.port('smartfollow')
 BASE = Path(__file__).resolve().parent
 # The shared styles, fonts and logos are served from scripts/web/ (webui.py).
 sys.path.insert(0, str(BASE.parents[1]))
-import webui  # noqa: E402, I100
+import labkit  # noqa: E402, I100
+import webui  # noqa: E402
 
-# Shipped defaults stay untouched; saved tuning goes to the per-car file,
-# which loads on top of them, in the car profile (dashboards/<name>.yaml).
-DEFAULTS_PATH = BASE / 'smartfollow.yaml'
-YAML_PATH = car_profile.dashboard_settings('smartfollow')
-LOG_DIR = data_root.current()[0] / 'dashboards' / 'smartfollow'
-
-MAX_SPEED = 1.0  # hard throttle cap, same idea as drive_real.set_max_speed
 SEARCH_STEP = 2  # degrees between candidate headings (wall following)
 HALF_CLEAR = 0.21  # meters, car half-width plus margin, inflates obstacles
 CENTER_BIAS = 0.006  # score penalty per degree off-center, stops ping-pong
@@ -79,11 +75,18 @@ CENTER_BIAS = 0.006  # score penalty per degree off-center, stops ping-pong
 LIVE_HALF_DEG = 135.0
 PUBLISH_RATE_HZ = 15.0  # arbiter and /drive rate
 PREVIEW_RATE_HZ = 15.0
-# The live chart is 420 px wide, so sending all 1200 rows of history on every
-# poll draws several samples into each pixel and costs more than the camera
-# stream does. Thin it to this many points; the log csv keeps every row.
-HIST_POINTS = 300
 
+# The lidar's yaw in base_link from the car's frames (config/frames.yaml, with
+# the car profile's calibrated value on top): about 0 on the NeoRacer, whose
+# LakiBeam faces forward. Lab angles are 0 at the nose and positive to the
+# car's right (frames.student_deg); nothing here assumes a sweep width.
+# Indices wrap modulo the point count, which is right for the LakiBeam's full
+# turn; its blank rear rays read as open space.
+LASER_YAW = frames.laser_mount()[2]
+
+# The yaml's two blocks. A tunable's flat name is the block plus the key:
+# wall_speed is `speed` under `wall:`.
+BLOCKS = ('wall', 'car')
 # Tunable from the dashboard, in the order each panel shows them.
 WALL_KEYS = (
     'speed',
@@ -105,9 +108,14 @@ CAR_KEYS = (
     'score_threshold',
     'max_detections',
 )
+TUNE_KEYS = (
+    'target_hold',
+    *(f'wall_{k}' for k in WALL_KEYS),
+    *(f'car_{k}' for k in CAR_KEYS),
+)
 
 _lock = threading.Lock()
-_params: dict = {}
+_marks = labkit.Marks()
 _state: dict = {
     'scan': [],
     'hist': [],
@@ -130,97 +138,131 @@ _state: dict = {
     'cam_fps': 0.0,
 }
 _preview = b''
-_hist: deque = deque(maxlen=1200)
-# Full rows behind the live chart. POST /logs/save snapshots this to a csv,
-# so a saved log is exactly what was on the screen.
-_rows: deque = deque(maxlen=1200)
-# Parameter-change markers [t, label] shown on the charts, so a run can be
-# judged before vs after a tuning change. Saved into logs as "# mark" lines.
-_marks: deque = deque(maxlen=40)
-_T0 = time.monotonic()
+
+_BLOCK = re.compile(r'^([A-Za-z_]\w*):[ \t]*(#.*)?$')
+_SCALAR = re.compile(r'^([ \t]*)([A-Za-z_]\w*):([ \t]*)[-\d.eE+]+(.*)$')
 
 
-def _now():
-    return round(time.monotonic() - _T0, 2)
-
-
-def _add_mark(label):
-    # Coalesce rapid updates (the speed sliders fire while dragging).
-    if (
-        _marks
-        and _now() - _marks[-1][0] < 1.0
-        and _marks[-1][1].split(' ')[0] == label.split(' ')[0]
-    ):
-        _marks[-1] = [_now(), label]
-    else:
-        _marks.append([_now(), label])
-
-
-def set_max_speed(speed):
+class BlockTuning(labkit.Tuning):
     """
-    Clamp throttle to [0, MAX_SPEED].
+    labkit.Tuning for a yaml that keeps its tunables in blocks.
 
-    Every speed that leaves this program passes through here, so /drive can
-    never carry more than 1.0.
+    smartfollow.yaml holds the wall follower's and the car follower's settings
+    in a `wall:` and a `car:` block, key for key with the dashboards they come
+    from, so `speed` and `speed_kp` can mean one thing in each. In memory and
+    on the wire a key carries its block as a prefix (`wall_speed`), which is
+    what the kit's update() and the page's sliders take; load() and save()
+    translate at the file. Save rewrites the numbers in place, so a key the
+    file lacks is not appended, unlike the kit's save of a flat file.
     """
-    return max(0.0, min(MAX_SPEED, float(speed)))
 
+    def __init__(
+        self,
+        name: str,
+        defaults: Path,
+        keys: Sequence[str],
+        lock: threading.Lock,
+        marks: labkit.Marks,
+        blocks: Sequence[str],
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(name, defaults, keys, lock, marks, **kwargs)
+        self.blocks = tuple(blocks)
 
-def load_params():
-    with _lock:
-        before = json.dumps(_params, sort_keys=True)
-        _params.update(yaml.safe_load(DEFAULTS_PATH.read_text()))
-        if YAML_PATH.exists():
-            profile = limits.drop_non_finite(yaml.safe_load(YAML_PATH.read_text()) or {})
-            for k, v in profile.items():
-                # The wall and car blocks merge key by key, so a car file
-                # that names one value keeps the shipped others.
-                if isinstance(_params.get(k), dict):
-                    # A block left empty in the car file keeps the shipped one.
-                    _params[k] = {**_params[k], **(v if isinstance(v, dict) else {})}
-                else:
-                    _params[k] = v
-        _params.setdefault('target_hold', 0.7)
-        for group in ('wall', 'car'):
-            _params[group]['speed'] = set_max_speed(_params[group]['speed'])
-        _params['car']['max_detections'] = max(1, int(_params['car']['max_detections']))
-        if before != '{}' and before != json.dumps(_params, sort_keys=True):
-            _add_mark('yaml load')
+    def _flat(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Return `data` with each block's keys prefixed by the block name."""
+        out: dict[str, Any] = {}
+        for key, value in data.items():
+            if key in self.blocks:
+                # A block left empty in the car file keeps the shipped one.
+                if isinstance(value, dict):
+                    out.update({f'{key}_{k}': v for k, v in value.items()})
+            else:
+                out[key] = value
+        return out
 
+    def load(self) -> None:
+        """Read the shipped file, then the profile file on top; mark a reload that changed."""
+        with self._lock:
+            before = json.dumps(self.params, sort_keys=True)
+            # Both files pass through the NeoRacer's guard, as in the kit, so
+            # a `.nan` in the profile file leaves the shipped value.
+            shipped = self._flat(yaml.safe_load(self.defaults.read_text()))
+            self.params.update(limits.drop_non_finite(shipped))
+            if self.path.exists():
+                saved = self._flat(yaml.safe_load(self.path.read_text()) or {})
+                self.params.update(limits.drop_non_finite(saved))
+            self._clean(self.params)
+            if before != '{}' and before != json.dumps(self.params, sort_keys=True):
+                self._marks.add('yaml load')
 
-def save_params():
-    """
-    Rewrite the numeric values in place so the yaml comments survive.
+    def save(self) -> None:
+        """
+        Write the current values into the profile file, each into the block it came from.
 
-    Walks the file line by line tracking which block it is inside, so a key
-    that exists in both blocks (speed, speed_kp) is written back to the one
-    it came from.
-    """
-    if not YAML_PATH.exists():
-        car_profile.write_text(YAML_PATH, DEFAULTS_PATH.read_text())
-    header = re.compile(r'^([A-Za-z_]\w*):[ \t]*(#.*)?$')
-    scalar = re.compile(r'^([ \t]*)([A-Za-z_]\w*):([ \t]*)[-\d.eE+]+(.*)$')
-    out, group = [], None
-    with _lock:
-        for raw in YAML_PATH.read_text().splitlines(keepends=True):
-            line = raw.rstrip('\n')
-            h = header.match(line)
-            if h:
-                group = h.group(1)
-                out.append(raw)
-                continue
-            m = scalar.match(line)
-            if m:
-                indent, key, gap, tail = m.groups()
-                src = _params.get(group) if indent else _params
-                if not indent:
-                    group = None
-                v = src.get(key) if isinstance(src, dict) else None
-                if isinstance(v, (int, float)):
-                    out.append(f'{indent}{key}:{gap}{v}{tail}\n')
+        Walks the file line by line tracking which block it is inside, so a
+        key that exists in both blocks (speed, speed_kp) is written back to
+        the one it came from. Comments and spacing survive.
+        """
+        if not self.path.exists():
+            car_profile.write_text(self.path, self.defaults.read_text())
+        out: list[str] = []
+        block = None
+        with self._lock:
+            for raw in self.path.read_text().splitlines(keepends=True):
+                line = raw.rstrip('\n')
+                header = _BLOCK.match(line)
+                if header:
+                    block = header.group(1)
+                    out.append(raw)
                     continue
-            out.append(raw)
-    car_profile.write_text(YAML_PATH, ''.join(out))
+                m = _SCALAR.match(line)
+                if m:
+                    indent, key, gap, tail = m.groups()
+                    if not indent:
+                        block = None
+                    name = f'{block}_{key}' if indent else key
+                    v = None if indent and block not in self.blocks else self.params.get(name)
+                    if (
+                        name not in self.fixed
+                        and isinstance(v, (int, float))
+                        and not isinstance(v, bool)
+                    ):
+                        out.append(f'{indent}{key}:{gap}{v}{tail}\n')
+                        continue
+                out.append(raw)
+        car_profile.write_text(self.path, ''.join(out))
+
+
+def _clean(p: dict[str, Any]) -> None:
+    """Clamp the two speeds, target_hold and max_detections into range. Caller holds _lock."""
+    for block in BLOCKS:
+        p[f'{block}_speed'] = labkit.clamp_speed(p[f'{block}_speed'])
+    p['target_hold'] = max(0.0, float(p['target_hold']))
+    p['car_max_detections'] = max(1, int(p['car_max_detections']))
+
+
+# Shipped defaults in smartfollow.yaml; saved tuning in the car profile
+# (dashboards/smartfollow.yaml), loaded on top.
+TUNING = BlockTuning(
+    'smartfollow',
+    BASE / 'smartfollow.yaml',
+    TUNE_KEYS,
+    _lock,
+    _marks,
+    BLOCKS,
+    clean=_clean,
+    int_keys=('car_max_detections',),
+)
+_params = TUNING.params
+# Each row ends in the controller that drove it: 1 car following, 0 wall following.
+LOG = labkit.RunLog('smartfollow', 't,error,steer,speed_cmd,speed_ms,state', _marks)
+
+
+def _block(name: str) -> dict[str, Any]:
+    """Return one block's settings by their bare names (wall_kp -> kp). Caller holds _lock."""
+    prefix, n = f'{name}_', len(name) + 1
+    return {k[n:]: v for k, v in _params.items() if k.startswith(prefix)}
 
 
 def read_model_name(config_dir=None):
@@ -287,7 +329,7 @@ class SmartFollowNode(Node):
     def _mean_at(self, msg, deg, window):
         """Average range (m) in a `window`-deg cone at `deg` (0 = nose, + = right)."""
         n = len(msg.ranges)
-        center = round((math.radians(-deg) - msg.angle_min) / msg.angle_increment)
+        center = round((frames.raw_rad(deg, LASER_YAW) - msg.angle_min) / msg.angle_increment)
         half = max(1, round(math.radians(window / 2) / msg.angle_increment))
         vals = [msg.ranges[(center + k) % n] for k in range(-half, half + 1)]
         vals = [r for r in vals if msg.range_min < r < msg.range_max]
@@ -296,7 +338,7 @@ class SmartFollowNode(Node):
 
     def _scan_cb(self, msg):
         with _lock:
-            p = dict(_params['wall'])
+            p = _block('wall')
         # Headings stay inside the lidar's live span, and a width of 0 or less
         # does not raise in the callback.
         p['width'] = max(SEARCH_STEP, min(float(p['width']), LIVE_HALF_DEG))
@@ -363,14 +405,7 @@ class SmartFollowNode(Node):
             'steer': round(cmd, 3),
             'speed_cmd': round(self._wall_speed_cmd, 3),
         }
-        scan = [
-            [
-                round(-math.degrees(msg.angle_min + i * msg.angle_increment), 1),
-                round(msg.ranges[i], 3),
-            ]
-            for i in range(0, len(msg.ranges), 3)
-            if msg.range_min < msg.ranges[i] < msg.range_max
-        ]
+        scan = frames.student_scan(msg, LASER_YAW)
         with _lock:
             _state.update({'scan': scan, 'overlay': overlay})
 
@@ -386,29 +421,21 @@ class SmartFollowNode(Node):
         if now - self._last_preview < 1.0 / PREVIEW_RATE_HZ:
             return
         self._last_preview = now
-        if msg.encoding == 'jpeg':
-            arr = cv2.imdecode(np.frombuffer(bytes(msg.data), np.uint8), cv2.IMREAD_COLOR)
-        else:
-            arr = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.width, -1)
-            if msg.encoding == 'rgb8':
-                arr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+        arr = imaging.bgr(msg)
         if arr is None:
             return
-        h, w = arr.shape[:2]
-        self._res = (w, h)
+        self._res = (arr.shape[1], arr.shape[0])
         with _lock:
-            p = dict(_params)
-        pw = int(p['preview_width'])
-        small = cv2.resize(arr, (pw, max(1, round(pw * h / w))))
-        quality = [cv2.IMWRITE_JPEG_QUALITY, int(p['preview_quality'])]
+            width, quality = int(_params['preview_width']), int(_params['preview_quality'])
+        data = imaging.jpeg(imaging.fit_width(arr, width), quality)
         with _lock:
-            _preview = cv2.imencode('.jpg', small, quality)[1].tobytes()
+            _preview = data
 
     # ---- car following: detections -> steering and throttle ----
 
     def _det_cb(self, msg):
         with _lock:
-            p = dict(_params['car'])
+            p = _block('car')
         dets = []
         for d in msg.detections:
             score, label = 1.0, ''
@@ -472,7 +499,7 @@ class SmartFollowNode(Node):
         now = time.monotonic()
         with _lock:
             hold = float(_params['target_hold'])
-            caps = {g: set_max_speed(_params[g]['speed']) for g in ('car', 'wall')}
+            caps = {g: labkit.clamp_speed(_params[f'{g}_speed']) for g in BLOCKS}
         # A slider at 0 also drops its controller's held throttle, so a slider
         # raised again leaves the car still until a fresh target or scan.
         if caps['car'] <= 1e-3:
@@ -496,15 +523,11 @@ class SmartFollowNode(Node):
         # is asked to move. The page and the log below keep the controller's
         # own command, so a car on a stand shows its numbers.
         stopped = caps['car' if car else 'wall'] <= 1e-3
+        self._pub.publish(labkit.drive_msg(speed, steer, stopped=stopped))
 
-        out = AckermannDriveStamped()
-        out.drive.speed = set_max_speed(speed)
-        out.drive.steering_angle = 0.0 if stopped else float(-steer)  # wire positive = left
-        self._pub.publish(out)
-
-        t, flag = _now(), 1 if car else 0
-        _rows.append(f'{t},{error:.4f},{steer:.4f},{speed:.3f},{self._enc:.3f},{flag}\n')
-        _hist.append([t, round(error, 4), flag])
+        t, flag = labkit.now(), 1 if car else 0
+        LOG.rows.append(f'{t},{error:.4f},{steer:.4f},{speed:.3f},{self._enc:.3f},{flag}\n')
+        LOG.hist.append([t, round(error, 4), flag])
         with _lock:
             _state.update(
                 {
@@ -513,36 +536,14 @@ class SmartFollowNode(Node):
                     'error': round(error, 4),
                     'steer': round(steer, 3),
                     'speed_cmd': round(speed, 3),
-                    'hist': _thin(_hist),
+                    # An even sample of the rows. A state flip shorter than
+                    # the stride (under 0.3 s at 15 Hz) can be missed on the
+                    # chart's band; target_hold holds a handover longer.
+                    'hist': LOG.thin(),
                     'marks': list(_marks),
                     'enc_speed': round(self._enc, 3),
                 }
             )
-
-
-def _thin(hist):
-    """
-    Even sample of `hist` down to HIST_POINTS, newest row always kept.
-
-    The newest row carries the state the chart's band is drawn from, so it is
-    appended when the stride would have skipped it. A state flip shorter than
-    the stride can be missed; at 15 Hz that is under 0.3 s, and target_hold
-    holds a handover for longer than that.
-    """
-    rows = list(hist)
-    stride = max(1, len(rows) // HIST_POINTS)
-    if stride == 1:
-        return rows
-    sent = rows[::stride]
-    if sent[-1] is not rows[-1]:
-        sent.append(rows[-1])
-    return sent
-
-
-def _log_number(name):
-    """Log7.csv -> 7, so lists sort numerically. Anything else sorts first."""
-    m = re.match(r'Log(\d+)\.csv$', name)
-    return int(m.group(1)) if m else 0
 
 
 class Handler(webui.AppHandler):
@@ -565,73 +566,28 @@ class Handler(webui.AppHandler):
             with _lock:
                 body = json.dumps({**_state, 'params': _params})
             self.send(200, body.encode(), 'application/json')
-        elif self.path == '/logs':
-            names = sorted((f.name for f in LOG_DIR.glob('*.csv')), key=_log_number)
-            self.send(200, json.dumps(names).encode(), 'application/json')
-        elif self.path.startswith('/logs/'):
-            f = LOG_DIR / Path(self.path).name
-            if f.is_file():
-                self.send(200, f.read_bytes(), 'text/csv')
-            else:
-                self.send_error(404)
-        else:
+        elif not LOG.get(self):
             self.send_error(404)
 
     def do_POST(self):
         if self.refuse_cross_site():
             return
         if self.path == '/params':
-            data = limits.drop_non_finite(self.read_json())
-            with _lock:
-                changed = []
-                if 'target_hold' in data:
-                    v = max(0.0, float(data['target_hold']))
-                    if _params.get('target_hold') != v:
-                        _params['target_hold'] = v
-                        changed.append(f'target_hold {v:g}')
-                changed += _update_group('wall', WALL_KEYS, data.get('wall', {}))
-                changed += _update_group('car', CAR_KEYS, data.get('car', {}))
-                _params['car']['max_detections'] = max(1, int(_params['car']['max_detections']))
-                if changed:
-                    _add_mark(', '.join(changed))
-        elif self.path == '/logs/save':
-            LOG_DIR.mkdir(parents=True, exist_ok=True)
-            latest = max((_log_number(f.name) for f in LOG_DIR.glob('Log*.csv')), default=0)
-            name = f'Log{latest + 1}.csv'
-            rows = list(_rows)
-            tmin = float(rows[0].split(',')[0]) if rows else 0.0
-            with open(LOG_DIR / name, 'w') as f:
-                f.write('t,error,steer,speed_cmd,speed_ms,state\n')
-                f.writelines(f'# mark,{t},{label}\n' for t, label in list(_marks) if t >= tmin)
-                f.writelines(rows)
-            self.send(200, name.encode(), 'text/plain')
+            TUNING.update(self.read_json())
+        elif LOG.post(self):
             return
         elif self.path == '/save':
-            save_params()
+            TUNING.save()
         elif self.path == '/load':
-            load_params()
+            TUNING.load()
         else:
             self.send_error(404)
             return
         self.send(200, b'ok', 'text/plain')
 
 
-def _update_group(group, keys, data):
-    """Apply a posted parameter block. Caller holds _lock."""
-    changed = []
-    for k in keys:
-        if k in data:
-            v = float(data[k])
-            if k == 'speed':
-                v = set_max_speed(v)
-            if _params[group].get(k) != v:
-                _params[group][k] = v
-                changed.append(f'{group}.{k} {v:g}')
-    return changed
-
-
 def main():
-    load_params()
+    TUNING.load()
     rclpy.init()
     node = SmartFollowNode()
     print(f'Smart follow dashboard on http://0.0.0.0:{PORT}')

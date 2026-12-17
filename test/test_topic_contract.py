@@ -102,8 +102,8 @@ CAMERA_READERS = (
     End(LIB, 'library/real/camera_real.py:96 (depth 1, on the first read)', BE),
     _dash('camlabel', 'camlabel', 79),
     _dash('linefollow', 'linefollow', 180),
-    _dash('pursuit', 'pursuit', 120),
-    _dash('smartfollow', 'smartfollow', 254),
+    _dash('pursuit', 'pursuit', 123),
+    _dash('smartfollow', 'smartfollow', 296),
     _dash('webteleop', 'teleop', 207),
     End('inference_node', 'neoracer_ros2_driver/inference_node.py:264', BE),
     _overview(65),
@@ -111,14 +111,14 @@ CAMERA_READERS = (
 ODOM_READERS = (
     _dash('eps', 'eps', 426),
     _dash('linefollow', 'linefollow', 181),
-    _dash('smartfollow', 'smartfollow', 253),
+    _dash('smartfollow', 'smartfollow', 295),
     _dash('webteleop', 'teleop', 216),
     _dash('wallfollow', 'wallfollow', 104),
 )
 SCAN_READERS = (
     End(LIB, 'library/real/lidar_real.py:40 (qos_profile_sensor_data)', BE),
+    _dash('smartfollow', 'smartfollow', 294),
     _dash('eps', 'eps', 425),
-    _dash('smartfollow', 'smartfollow', 252),
     _dash('webteleop', 'teleop', 215),
     _dash('wallfollow', 'wallfollow', 103),
     _overview(66),
@@ -137,8 +137,8 @@ DRIVE_WRITERS = (End(LIB, 'library/real/drive_real.py:27 (depth 1)', REL),) + tu
     for name, script, line in (
         ('eps', 'eps', 424),
         ('linefollow', 'linefollow', 179),
-        ('pursuit', 'pursuit', 119),
-        ('smartfollow', 'smartfollow', 251),
+        ('pursuit', 'pursuit', 122),
+        ('smartfollow', 'smartfollow', 293),
         ('webteleop', 'teleop', 206),
         ('wallfollow', 'wallfollow', 102),
     )
@@ -318,8 +318,8 @@ TABLE = (
         publishers=(End('inference_node', 'neoracer_ros2_driver/inference_node.py:143', REL),),
         subscribers=(
             End(LIB, 'library/real/vision_real.py:39 (depth 10)', BE),
-            _dash('pursuit', 'pursuit', 121, 'depth 10', REL),
-            _dash('smartfollow', 'smartfollow', 255, 'depth 10', REL),
+            _dash('pursuit', 'pursuit', 124, 'depth 10', REL),
+            _dash('smartfollow', 'smartfollow', 297, 'depth 10', REL),
             _dash('webteleop', 'teleop', 212, 'qos_profile_sensor_data'),
         ),
         evidence=(
