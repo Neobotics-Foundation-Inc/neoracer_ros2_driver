@@ -27,7 +27,7 @@ Dashboard: `http://<car-ip>:8085`.
 | `racecar service enable smartfollow` | start at every boot |
 | `racecar service logs smartfollow` | follow the log |
 
-Saved tuning goes to the car profile, `~/.config/racecar/dashboards/smartfollow.yaml`, which loads on top of the shipped `smartfollow.yaml`, block by block. The shipped file keeps the defaults, so a driver update keeps the car's tuning. Logs go to `dashboards/smartfollow/` under the data root (`~/neoracer_data`).
+Tuning and run logs come from the lab kit, `scripts/labkit.py`, as on the other lab dashboards. Saved tuning goes to the car profile, `~/.config/racecar/dashboards/smartfollow.yaml`, which loads on top of the shipped `smartfollow.yaml`, block by block. The shipped file keeps the defaults, so a driver update keeps the car's tuning. Logs go to `dashboards/smartfollow/` under the data root (`~/neoracer_data`).
 
 ## State machine
 
@@ -54,16 +54,16 @@ Handover is on the command only. The gap follower keeps regulating throttle agai
 
 Top row, the two sensor views side by side at the same width, then the state box across the rest:
 
-- Lidar view: scan points, the search arc, the heading the gap follower picked, scroll to zoom. The heading dims while the car follower is driving, so the line the wall follower would have taken stays visible.
+- Lidar view: the shared top-down view (`scripts/web/lidar.js`) with the car in the middle, nose up, rings every meter, the zoom buttons and the wheel to zoom; on top of it the search arc and the heading the gap follower picked. The heading dims while the car follower is driving, so the line the wall follower would have taken stays visible.
 - Camera view: detection boxes, the target in red, the yellow dashed stop size (safety_area), and the center line the steering chases. It renders at the pursuit dashboard's width from the same 320 px preview, so it costs the browser no more than pursuit does.
-- State box: CAR FOLLOWING (red) or WALL FOLLOWING (solid ink), why, and the `target_hold` input.
+- State box: CAR FOLLOWING (red) or WALL FOLLOWING (solid ink), why, and the `target_hold` slider.
 
-The state box carries the live error vs setpoint chart under it. Both controllers report a normalized -1 to +1 error, so one axis serves the whole run; the strip along the bottom is red where the car follower was driving. Yellow markers land at every parameter change. The chart is drawn from an even sample of the history rather than every row; the saved csv keeps all of them.
+The state box carries the live error vs setpoint chart under it. Both controllers report a normalized -1 to +1 error, so one axis serves the whole run; the strip along the bottom is red where the car follower was driving. Markers land at every parameter change. The chart is drawn from an even sample of the history rather than every row; the saved csv keeps all of them.
 
 Second row, full width:
 
-- Tune panel: the wallfollow fields and the pursuit fields in their original order, one group per column. Each has its own speed slider, applying live while dragging; the rest apply on Apply.
-- Save and Load write and read the car profile's smartfollow.yaml. Reset (top bar) re-reads it.
+- Tune panel: the wallfollow settings and the pursuit settings in their original order, one group per column, all sliders (`NrTune.sliders`). A slider applies while it is dragged; the car clamps what it is sent and the slider follows.
+- Save writes the values the car is running now to the car profile's smartfollow.yaml; Load and Reset (top bar) re-read it.
 - Save log snapshots what is on the live chart to LogN.csv, including a state column. Load log defaults to the latest save, markers and the state strip included.
 
 ## Parameters
@@ -76,7 +76,7 @@ smartfollow.yaml holds the two parameter sets in separate blocks, key for key wi
 | `car:` | speed, speed_kp, safety_area, angle_kp, angle_kd, score_threshold, max_detections | pursuit.yaml |
 | top level | target_hold, camera_topic, detections_topic, preview_width, preview_quality | new, plus pursuit's topics and preview settings |
 
-`speed` and `speed_kp` exist in both blocks and mean different things, which is why the blocks are nested rather than flattened. Copy tuned values straight across: the wallfollow keys go under `wall:`, the pursuit keys under `car:`. Static wall-follow mode is not carried over; this dashboard is always the dynamic gap follower, so `mode` and `look_angle` are gone.
+`speed` and `speed_kp` exist in both blocks and mean different things, which is why the blocks are nested rather than flattened. In the service and on the page each key carries its block as a prefix (`wall_speed`, `car_speed_kp`): that is what `POST /params` takes and what `GET /state` returns under `params`. The file keeps the blocks: `BlockTuning` in `smartfollow.py` is the lab kit's `Tuning` with the block layout at the file. Copy tuned values straight across: the wallfollow keys go under `wall:`, the pursuit keys under `car:`. Static wall-follow mode is not carried over; this dashboard is always the dynamic gap follower, so `mode` and `look_angle` are gone.
 
 ## Known conflicts on the car
 
@@ -91,7 +91,7 @@ The detections come from the driver's inference node, which is off at boot, so t
 
 ## Tests
 
-`test/test_dashboard_smartfollow.py` in the driver drives both callbacks and the arbiter with hand-built LaserScan and Detection2DArray messages, so no ROS graph and no car are needed. It covers the gap follower's steering sign and throttle ramp, target selection and the safety_area brake, the handover both ways across target_hold, the steering negation on /drive, and the car profile round trip that keeps `speed` and `speed_kp` in their own blocks.
+`test/test_dashboard_smartfollow.py` in the driver drives both callbacks and the arbiter with hand-built LaserScan and Detection2DArray messages, so no ROS graph and no car are needed. It covers the gap follower's steering sign and throttle ramp, target selection and the safety_area brake, the handover both ways across target_hold, the steering negation on /drive, the car profile round trip that keeps `speed` and `speed_kp` in their own blocks, the lidar yaw from the car's frames, the camera decode through `imaging.bgr`, a saved log's state column and marks, and the page's use of the shared kit.
 
 ## Safety
 
