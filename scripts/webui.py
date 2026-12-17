@@ -42,7 +42,7 @@ PREFIX = '/ui/'
 CACHE_CONTROL = 'max-age=300'
 # Pages link the shared files as /ui/<file>?v={{asset}}; bump this when a file
 # in scripts/web/ changes, so browsers fetch the new copy at once.
-ASSET_VERSION = '8'
+ASSET_VERSION = '9'
 TYPES = {
     '.css': 'text/css; charset=utf-8',
     '.js': 'text/javascript; charset=utf-8',
@@ -59,7 +59,7 @@ PAGE_TAGS = (
 )
 # Shared files whose text gets the placeholders filled.
 FILLED = ('.js',)
-# Larger request bodies are refused; no app takes more than a few KiB.
+# A larger request body gets 413; no app takes more than a few KiB.
 MAX_BODY = 65536
 # A spin that returns this often lets a stop request end the loop.
 SPIN_TIMEOUT_SEC = 0.5
