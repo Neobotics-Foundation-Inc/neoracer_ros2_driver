@@ -1,7 +1,7 @@
 /* Top-down lidar view: the car in the middle, nose up, rings every meter.
-   Served at /ui/lidar.js by scripts/webui.py. Colors come from the page's
-   CSS variables (neoracer.css). Points come in the lab convention: [deg, m],
-   0 at the nose, positive to the right.
+   Served at /ui/lidar.js by scripts/webui.py; needs /ui/ui.js. Colors come
+   from the page's CSS variables (neoracer.css). Points come in the lab
+   convention: [deg, m], 0 at the nose, positive to the right.
 
    const view = NrLidar.view(canvas, rangeEl, {dots})
      view.draw(scan, overlay)  overlay(api) draws on top before the car;
@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   const MIN_M = 1, MAX_M = 12;
-  const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const token = NrUi.token;
 
   function view(canvas, rangeEl, opts = {}) {
     let range = 4.0, last = [[], null];

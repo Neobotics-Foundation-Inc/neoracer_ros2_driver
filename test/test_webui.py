@@ -120,6 +120,20 @@ def test_icons_parse_and_have_ids(webui):
     assert {'power', 'wifi'} <= ids
 
 
+SHARED = (
+    'neoracer.css',
+    'charts.js',
+    'theme.js',
+    'lost.js',
+    'battery.js',
+    'lidar.js',
+    'ui.js',
+    'api.js',
+    'tune.js',
+    'logs.js',
+)
+
+
 def test_pages_link_shared_files_with_the_asset_version(webui):
     # A browser keeps /ui/ files for CACHE_CONTROL; the version query, filled
     # in when the page is sent, makes it fetch a changed neoracer.css or
@@ -136,9 +150,29 @@ def test_pages_link_shared_files_with_the_asset_version(webui):
     assert len(pages) == 13
     for page in (SCRIPTS / n for n in pages):
         text = page.read_text()
-        for name in ('neoracer.css', 'charts.js', 'theme.js', 'lost.js', 'battery.js'):
+        for name in SHARED:
             for link in re.findall(rf'"/ui/{re.escape(name)}[^"]*"', text):
                 assert link == f'"/ui/{name}?v={{{{asset}}}}"', (page.name, link)
+
+
+@pytest.mark.parametrize(
+    'name, global_name',
+    [('ui.js', 'NrUi'), ('api.js', 'NrApi'), ('tune.js', 'NrTune'), ('logs.js', 'NrLogs')],
+)
+def test_kit_scripts_carry_the_tree_names(webui, name, global_name):
+    # Upstream's RcnUi, RcnApi, RcnTune and RcnLogs, under the names the
+    # tree's charts.js and lidar.js set (NrCharts, NrLidar).
+    body, kind = webui.static_file(f'/ui/{name}')
+    text = body.decode()
+    assert kind.startswith('text/javascript')
+    assert f'window.{global_name} = ' in text and 'Rcn' not in text and 'rcn-' not in text
+    # The kit's markup and tokens are the NeoRacer's.
+    assert 'Barlow' not in text and '--rcn-' not in text
+
+
+def test_charts_count_seconds_from_a_saved_log_start(webui):
+    body, _ = webui.static_file('/ui/charts.js')
+    assert b'elapsedTicks' in body and b'recentTicks, elapsedTicks, COLOR' in body
 
 
 def test_app_pages_show_the_low_battery_banner(webui):
@@ -194,12 +228,78 @@ def test_the_health_page_is_titled_and_shows_the_battery():
 class TestFill:
     def test_page_gets_the_version_and_home_port(self, webui, tmp_path):
         page = tmp_path / 'p.html'
-        page.write_text('<link href="/ui/neoracer.css?v={{asset}}"> :{{home}}/')
+        page.write_text('<link href="/ui/neoracer.css?v={{asset}}"> :{{home}}/ {{driver}}')
         text = webui.read_page(page)
         assert f'?v={webui.ASSET_VERSION}"' in text and ':8080/' in text
+        assert f' {webui.driver_version()}' in text and '{{' not in text
 
     def test_unreadable_page_is_an_error_page(self, webui, tmp_path):
         assert 'unreadable' in webui.read_page(tmp_path / 'absent.html')
+
+    def test_every_page_gets_the_footer_and_home_shortcut(self, webui, tmp_path):
+        page = tmp_path / 'p.html'
+        page.write_text('<body><main></main></body>')
+        text = webui.read_page(page)
+        for name in ('footer.js', 'home.js'):
+            assert text.index(f'/ui/{name}?v={webui.ASSET_VERSION}') < text.index('</body>')
+        bare = tmp_path / 'bare.html'
+        bare.write_text('<main></main>')
+        assert webui.read_page(bare).endswith(
+            webui.PAGE_TAGS.replace('{{asset}}', webui.ASSET_VERSION)
+        )
+
+    def test_driver_version_is_the_package_version(self, webui):
+        xml = webui.PACKAGE_XML.read_text()
+        assert webui.driver_version() == re.search(r'<version>([^<]+)<', xml).group(1)
+
+    def test_home_shortcut_closes_the_tab_or_loads_the_home_page(self, webui):
+        body, _ = webui.static_file('/ui/home.js')
+        text = body.decode()
+        assert '{{' not in text and ':8080/' in text
+        assert "hasAttribute('data-home')" in text
+        dashboard = (webui.WEB_DIR.parent / 'dashboard.html').read_text()
+        assert '<body data-home>' in dashboard
+        assert 'window.close()' in text and 'location.href = home' in text
+        # The NeoRacer's logo is already a link, so the script points it home
+        # instead of wrapping upstream's mark in a new one.
+        assert "querySelector('.nr-header .nr-logo')" in text and 'link.href = home' in text
+        assert 'createElement' not in text and 'replaceWith' not in text
+
+    def test_moved_pages_leave_the_shortcut_to_home_js(self):
+        # The pages on the kit carry no script line of their own for the
+        # logo; home.js points every page's logo home. The three NeoRacer
+        # dashboards keep theirs until they move onto the kit.
+        for page in (
+            'dashboards/webteleop/teleop.html',
+            'dashboards/wallfollow/wallfollow.html',
+            'dashboards/linefollow/linefollow.html',
+            'dashboards/camlabel/camlabel.html',
+            'mapview.html',
+        ):
+            text = (SCRIPTS / page).read_text()
+            assert '<a class="nr-logo" href="/"' in text, page
+            assert (
+                "$('home')" not in text and 'id="home"' not in text and ':8080/' not in text
+            ), page
+
+    def test_footer_script_gets_the_versions_and_home_port(self, webui):
+        body, _ = webui.static_file('/ui/footer.js')
+        text = body.decode()
+        assert '{{' not in text and ':8080/api/about' in text
+        assert f'Driver {webui.driver_version()}' in text
+        assert 'NeoRacer OS' in text and 'Copyright' not in text
+        assert 'racecar OS' not in text and 'Teensy' not in text
+
+    def test_footer_draws_the_firmware_only_once_the_board_answered(self, webui):
+        # No "unknown": the span is added when /api/about carries a value,
+        # reads the version out of the build name, and swaps to the whole
+        # answer on a click (the title shows it on hover).
+        text = (webui.WEB_DIR / 'footer.js').read_text()
+        assert 'unknown' not in text.split('*/', 1)[1] and 'if (about.firmware) show(' in text
+        assert "insertAdjacentHTML('beforeend', '<span>Firmware <b></b></span>')" in text
+        assert '/ProjectVer=([^,\\s]+)/' in text and '/_V(\\d+(?:\\.\\d+)*)/' in text
+        assert 'firmware.title = full' in text and "addEventListener('click'" in text
+        assert 'NEORACER_V1.2-20260714-gab06ac4' in text and 'reads "V1.2"' in text
 
     @pytest.mark.parametrize('name', ['battery.js', 'lost.js'])
     def test_shared_scripts_reach_the_home_page(self, webui, name):
@@ -512,6 +612,74 @@ class TestIdleGate:
         gate.touch()
         t[0] += 16.0
         assert not gate.check()
+
+
+# The lab dashboards upstream moved onto the kit, by folder and page.
+LABS = {
+    'teleop': 'webteleop/teleop',
+    'linefollow': 'linefollow/linefollow',
+    'wallfollow': 'wallfollow/wallfollow',
+}
+
+
+def _lab_page(name):
+    return (SCRIPTS / 'dashboards' / f'{LABS[name]}.html').read_text()
+
+
+class TestPageKit:
+    @pytest.mark.parametrize('name', list(LABS))
+    def test_labs_use_the_shared_kit(self, name):
+        text = _lab_page(name)
+        for script in ('ui.js', 'api.js', 'tune.js', 'logs.js'):
+            assert f'/ui/{script}?v=' in text, script
+        for gone in (
+            'function post(',
+            'const $ = (id)',
+            'let busy = false',
+            'function loadLog(',
+            'function toast(',
+            'getComputedStyle(',
+            'label.slider',
+            "'#FF0033'",
+            'Space Grotesk',
+        ):
+            assert gone not in text, gone
+        assert 'NrApi.poll(' in text and 'NrLogs.mount(' in text and 'NrTune.sliders(' in text
+
+    def test_wallfollow_tunes_with_sliders(self):
+        text = _lab_page('wallfollow')
+        assert 'type="number"' not in text and 'Apply' not in text
+
+    @pytest.mark.parametrize('name', list(LABS))
+    def test_every_slider_is_a_setting_the_app_takes(self, name):
+        from conftest import load_dashboard
+
+        folder = LABS[name].split('/')[0]
+        module = load_dashboard(folder, f'{name}.py')
+        keys = set(re.findall(r"\{ key: '(\w+)'", _lab_page(name)))
+        keys |= set(re.findall(r"(?:lo|hi): '(\w+)'", _lab_page(name)))
+        assert keys and keys <= set(module.TUNE_KEYS), keys - set(module.TUNE_KEYS)
+
+    def test_camera_label_and_the_other_pages_share_the_helpers(self):
+        # Camera label has no tuning and no logs; it takes ui.js and api.js,
+        # as do the 8080 page, the launch page, the map viewer and the terminal.
+        for page in (
+            'dashboards/camlabel/camlabel.html',
+            'dashboard.html',
+            'dashboard_launch.html',
+            'mapview.html',
+            'terminal.html',
+        ):
+            text = (SCRIPTS / page).read_text()
+            assert '/ui/ui.js?v={{asset}}' in text and '/ui/api.js?v={{asset}}' in text, page
+            for gone in ('const $ = (id)', "'Lost contact with the car.'", 'localStorage'):
+                assert gone not in text, (page, gone)
+        # lidar.js reads the theme's colors through the kit, so its pages load ui.js first.
+        lidar = (SCRIPTS / 'web' / 'lidar.js').read_text()
+        assert 'NrUi.token' in lidar and 'getComputedStyle' not in lidar
+        for name in ('teleop', 'wallfollow'):
+            text = _lab_page(name)
+            assert text.index('/ui/ui.js') < text.index('/ui/lidar.js'), name
 
 
 def test_every_app_refuses_cross_site_posts():

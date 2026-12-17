@@ -7,6 +7,8 @@
 <link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/ui/neoracer.css?v={{asset}}">
 <script src="/ui/theme.js?v={{asset}}"></script>
+<script src="/ui/ui.js?v={{asset}}"></script>
+<script src="/ui/api.js?v={{asset}}"></script>
 <style>
   /* This page only: the app tiles, the sections that fold, and the status views. */
   /* The battery pills in the bar: hidden until the guard's estimate carries minutes and power. */
@@ -81,7 +83,7 @@
   }
 </style>
 </head>
-<body>
+<body data-home>
 <header class="nr-header">
   <a class="nr-logo" href="/" aria-label="NeoRacer, the apps page">
     <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
@@ -177,18 +179,9 @@ const MISSES = 2;                     // missed polls before the page says it lo
 // a car is renamed and the name tells it apart.
 const DEFAULT_HOST = 'neoracer';
 const shownHost = (name) => (name && name.toLowerCase() !== DEFAULT_HOST ? name : '');
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const icon = (name) => `<svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg#${esc(name)}"/></svg>`;
+const { $, esc, icon, store, setHtml } = NrUi;
+const { post, LOST } = NrApi;
 const num = (v, d = 0) => Number(v).toFixed(d);
-const store = {
-  get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch (err) { return d; } },
-  set: (k, v) => { try { localStorage.setItem(k, v); } catch (err) { /* not remembered */ } },
-};
-
-// Redrawn every 3 s: touch the DOM only when the markup changes.
-const shown = new Map();
-function setHtml(id, html) { if (shown.get(id) !== html) { shown.set(id, html); $(id).innerHTML = html; } }
 
 // One box in the one grammar, as on System Health: its name, its value top
 // right, a word only for a problem, the detail lines under it.
@@ -279,10 +272,10 @@ function renderFeatures(view) {
 }
 async function setFeature(body) {
   try {
-    const r = await (await fetch('/api/feature', { method: 'POST', body: JSON.stringify(body) })).json();
+    const r = await (await post('/api/feature', body)).json();
     $('msg').textContent = r.message;
     featureMessage = r.message;
-  } catch (err) { $('msg').textContent = 'Lost contact with the car.'; }
+  } catch (err) { $('msg').textContent = LOST; }
   update(false);
 }
 function mapviewUrl() {
@@ -597,13 +590,13 @@ $('clear-apps').onclick = async () => {
   if (!confirm('Stop all lab dashboards?')) return;
   $('msg').textContent = 'Stopping lab dashboards...';
   try {
-    const r = await (await fetch('/api/clear-apps', { method: 'POST' })).json();
+    const r = await (await post('/api/clear-apps')).json();
     $('msg').textContent = r.message;
-  } catch (err) { $('msg').textContent = 'Lost contact with the car.'; }
+  } catch (err) { $('msg').textContent = LOST; }
   update(true);
 };
 $('clear-log').onclick = async () => {
-  try { await fetch('/api/clear-log', { method: 'POST' }); } catch (err) { /* shown on the next update */ }
+  try { await post('/api/clear-log'); } catch (err) { /* shown on the next update */ }
   update(true);
 };
 $('refresh').onclick = () => update(true);

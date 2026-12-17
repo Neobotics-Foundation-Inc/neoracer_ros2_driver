@@ -10,21 +10,19 @@
 <script src="/ui/battery.js?v={{asset}}" defer></script>
 <script src="/ui/lost.js?v={{asset}}" defer></script>
 <script src="/ui/charts.js?v={{asset}}"></script>
+<script src="/ui/ui.js?v={{asset}}"></script>
+<script src="/ui/api.js?v={{asset}}"></script>
+<script src="/ui/tune.js?v={{asset}}"></script>
+<script src="/ui/logs.js?v={{asset}}"></script>
 <script src="/ui/lidar.js?v={{asset}}"></script>
 <style>
   /* This page only. The shared pieces are in /ui/neoracer.css. */
   .col { display: flex; flex-direction: column; gap: var(--nr-gap); min-width: 0; }
-  .view { width: 100%; display: block; aspect-ratio: 4 / 3; object-fit: contain; }
   figure { margin: 0; position: relative; }
   #overlay { position: absolute; left: 0; top: 0; pointer-events: none; }
   #overlay[hidden] { display: none; }
   .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 700; font-size: 13px; color: var(--nr-ink-2); }
-  .lidar { aspect-ratio: 1; width: 100%; max-width: 560px; margin-inline: auto; }
-  .zoom { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 6px; }
-  .zoom .nr-btn { width: 36px; min-height: 36px; padding: 0; background: var(--nr-surface-2); }
   .chart { height: 150px; }
-  .log-chart { height: 200px; }
-  .readout { font: 400 13px/20px var(--nr-font-mono); color: var(--nr-ink-2); white-space: pre-wrap; }
   #state, #battery { font-family: var(--nr-font-title); font-size: 22px; font-weight: 700; letter-spacing: 0.04em; text-align: center; }
   .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   @media (max-width: 700px) { .pair { grid-template-columns: 1fr; } }
@@ -38,17 +36,13 @@
   .pad button.down { background: var(--nr-red); border-color: var(--nr-red); color: var(--nr-ink-on-red); }
   .pad button.down .key { color: var(--nr-ink-on-red); }
   .pad .mid { border: 1px dashed var(--nr-glass-edge); border-radius: var(--nr-radius-card); display: flex; align-items: center; justify-content: center; text-align: center; font: 700 12px/16px var(--nr-font-sans); color: var(--nr-ink-2); }
-  label.slider { display: block; color: var(--nr-ink-2); font-weight: 700; font-size: 13px; }
-  label.slider b { color: var(--nr-ink); font-variant-numeric: tabular-nums; }
-  #tuneform { display: grid; gap: 12px; }
   .text-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .text-row .nr-input { max-width: 420px; font-family: var(--nr-font-sans); }
-  select.nr-input { max-width: 220px; }
 </style>
 </head>
 <body>
 <header class="nr-header">
-  <a class="nr-logo" id="home" href="/" aria-label="NeoRacer, back to the apps page">
+  <a class="nr-logo" href="/" aria-label="NeoRacer, back to the apps page">
     <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
     <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
   </a>
@@ -56,8 +50,8 @@
   <h1 class="nr-title">Web Teleop</h1>
   <div class="nr-meta">
     <span class="nr-live wait" id="live"><i></i><span>Waiting</span></span>
-    <button type="button" class="nr-btn quiet small" onclick="reset()" title="Reload saved settings.">Reset</button>
-    <button type="button" class="nr-btn danger small" onclick="stopCar()" title="Set speed to 0.">Stop</button>
+    <button type="button" class="nr-btn quiet small" onclick="reset()" title="Reload saved settings">Reset</button>
+    <button type="button" class="nr-btn danger small" onclick="stopCar()" title="Set speed to 0">Stop</button>
     <div class="nr-seg" role="group" aria-label="Theme">
       <button type="button" data-theme-pick="dark">Dark</button>
       <button type="button" data-theme-pick="light">Light</button>
@@ -82,16 +76,16 @@
       <label class="switch" id="detswitch"><input type="checkbox" id="dettoggle"><span>Detections</span></label>
     </div>
     <figure class="nr-view">
-      <img id="color" class="view" alt="Color camera">
+      <img id="color" class="nr-frame" alt="Color camera">
       <canvas id="overlay"></canvas>
     </figure>
   </section>
 
   <section class="nr-panel nr-span-4" aria-labelledby="t-lidar">
     <h2 class="nr-panel-title" id="t-lidar">Lidar</h2>
-    <div class="nr-view lidar">
-      <canvas id="lidar" width="560" height="560" title="Nose up. Scroll to zoom."></canvas>
-      <div class="zoom">
+    <div class="nr-view nr-lidar">
+      <canvas id="lidar" width="560" height="560" title="Nose up. Scroll to zoom"></canvas>
+      <div class="nr-zoom">
         <button type="button" class="nr-btn" onclick="lidar.zoom(1 / 1.25)" aria-label="Zoom in"><svg class="nr-icon"><use href="/ui/icons.svg#plus"/></svg></button>
         <button type="button" class="nr-btn" onclick="lidar.zoom(1.25)" aria-label="Zoom out"><svg class="nr-icon"><use href="/ui/icons.svg#minus"/></svg></button>
       </div>
@@ -112,7 +106,7 @@
       <div class="nr-legend" id="accLegend"></div>
       <div class="nr-chart chart" id="gyroChart"></div>
       <div class="nr-legend" id="gyroLegend"></div>
-      <div class="readout" id="imu"></div>
+      <div class="nr-readout" id="imu"></div>
     </section>
   </div>
 
@@ -135,8 +129,8 @@
     <h2 class="nr-panel-title" id="t-tune">Tune</h2>
     <div id="tuneform"></div>
     <div class="nr-actions">
-      <button type="button" class="nr-btn primary small" onclick="post('/save').then(() => toast('Saved to the car profile.'))">Save</button>
-      <button type="button" class="nr-btn small" onclick="reset()">Load</button>
+      <button type="button" class="nr-btn primary small" onclick="saveTune()">Save</button>
+      <button type="button" class="nr-btn small" onclick="loadTune()">Load</button>
     </div>
   </section>
 
@@ -152,11 +146,11 @@
   <section class="nr-panel nr-span-4" aria-labelledby="t-compass">
     <h2 class="nr-panel-title" id="t-compass">Compass</h2>
     <div class="compass">
-      <div class="nr-view"><canvas id="compass" width="200" height="200" title="Car points up. Red: magnetic north."></canvas></div>
+      <div class="nr-view"><canvas id="compass" width="200" height="200" title="Car points up. Red: magnetic north"></canvas></div>
       <div>
         <div class="nr-chart chart" id="magChart"></div>
         <div class="nr-legend" id="magLegend"></div>
-        <div class="readout" id="mag"></div>
+        <div class="nr-readout" id="mag"></div>
       </div>
     </div>
   </section>
@@ -170,46 +164,23 @@
     </div>
   </section>
 
-  <section class="nr-panel" aria-labelledby="t-logs">
-    <h2 class="nr-panel-title" id="t-logs">Logs</h2>
-    <div class="nr-actions">
-      <button type="button" class="nr-btn small" onclick="saveLog()">Save log</button>
-      <select class="nr-input" id="logsel" aria-label="Log file"></select>
-      <button type="button" class="nr-btn small" onclick="loadLog()">Load log</button>
-      <span class="nr-note" id="loginfo"></span>
-    </div>
-    <div class="nr-chart log-chart" id="logChart"></div>
-    <div class="nr-legend" id="logLegend"></div>
-  </section>
+  <section class="nr-panel" id="logs" aria-labelledby="t-logs"><h2 class="nr-panel-title" id="t-logs">Logs</h2></section>
 </main>
-<div id="nr-toast" role="status"></div>
 
 <script>
 'use strict';
-const $ = (id) => document.getElementById(id);
+const { $, token, font } = NrUi;
+const { post } = NrApi;
 const { timeChart, legendHtml, recentTicks } = NrCharts;
-// The theme's colors, read when drawing, so the canvases follow Dark and Light.
-const ink = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-$('home').href = `${location.protocol}//${location.hostname}:8080/`;
 const SLIDERS = [
-  { key: 'speed', tip: 'Throttle, 0 to 1.', min: 0, max: 1, step: 0.01 },
-  { key: 'angle', tip: 'Steering, 0 to 1. 1 is full lock.', min: 0, max: 1, step: 0.01 },
+  { key: 'speed', tip: 'Throttle, 0 to 1', min: 0, max: 1, step: 0.01 },
+  { key: 'angle', tip: 'Steering, 0 to 1. 1 is full lock', min: 0, max: 1, step: 0.01 },
 ];
 const KEYS = {
   KeyW: ['fwd', 1], ArrowUp: ['fwd', 1], KeyS: ['fwd', -1], ArrowDown: ['fwd', -1],
   KeyA: ['turn', -1], ArrowLeft: ['turn', -1], KeyD: ['turn', 1], ArrowRight: ['turn', 1],
 };
 const XYZ = [['x', 'a'], ['y', 'b'], ['z', 'c']];
-
-function post(path, body) {
-  return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
-}
-function toast(msg) {
-  const t = $('nr-toast');
-  t.textContent = msg; t.classList.add('show');
-  clearTimeout(window.toastTimer);
-  window.toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
-}
 
 // ---- driving: whatever is held right now, from any source ----
 // Two holds on different axes give a diagonal; two on one axis cancel to 0.
@@ -247,56 +218,16 @@ for (const b of document.querySelectorAll('#pad button')) {
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, () => release_(axis, val));
   b.addEventListener('contextmenu', (e) => e.preventDefault());
 }
-function stopCar() {
-  releaseAll();
-  post('/params', { speed: 0 }).then(() => { $('tuneform').dataset.built = ''; });
-}
-function reset() { post('/load').then(() => { $('tuneform').dataset.built = ''; toast('Loaded.'); }); }
+function stopCar() { releaseAll(); post('/params', { speed: 0 }); }
+function reset() { post('/load'); }
+function saveTune() { post('/save').then(() => NrUi.toast('Saved to the car profile.')); }
+function loadTune() { post('/load').then(() => NrUi.toast('Loaded.')); }
 
 // ---- tune ----
-let pending = {}, sendTimer = null;
-function queue(key, value) {
-  pending[key] = value;
-  if (sendTimer) return;
-  sendTimer = setTimeout(() => { const body = pending; pending = {}; sendTimer = null; post('/params', body); }, 60);
-}
-// The slider's red fill follows its value.
-function fill(el) { el.style.setProperty('--v', `${(el.value - el.min) / (el.max - el.min) * 100}%`); }
-function buildForm(p) {
-  const form = $('tuneform');
-  if (form.dataset.built) return;
-  form.dataset.built = '1';
-  form.innerHTML = SLIDERS.map((s) => `<label class="slider" title="${s.tip}">${s.key} <b id="val_${s.key}">${p[s.key]}</b>
-    <input id="in_${s.key}" type="range" min="${s.min}" max="${s.max}" step="${s.step}" value="${p[s.key]}"></label>`).join('');
-  for (const s of SLIDERS) {
-    const el = $(`in_${s.key}`);
-    fill(el);
-    el.oninput = (e) => { fill(e.target); $(`val_${s.key}`).textContent = e.target.value; queue(s.key, parseFloat(e.target.value)); };
-  }
-}
-function syncForm(p) {
-  if (document.querySelector('input:active')) return;
-  for (const s of SLIDERS) {
-    const el = $(`in_${s.key}`);
-    if (el && parseFloat(el.value) !== p[s.key]) { el.value = p[s.key]; fill(el); $(`val_${s.key}`).textContent = p[s.key]; }
-  }
-}
+const form = NrTune.sliders($('tuneform'), SLIDERS);
 
-// ---- camera: one frame in flight ----
-function liveView(id, path) {
-  const img = $(id);
-  (function tick() {
-    if (document.hidden) { setTimeout(tick, 250); return; }
-    const t = Date.now();
-    const done = () => {
-      img.removeEventListener('load', done); img.removeEventListener('error', done);
-      setTimeout(tick, Math.max(20, 120 - (Date.now() - t)));
-    };
-    img.addEventListener('load', done); img.addEventListener('error', done);
-    img.src = `${path}?${t}`;
-  })();
-}
-liveView('color', '/frame');
+// ---- camera ----
+NrUi.frames($('color'), '/frame', 120);
 
 // ---- detections: boxes arrive as fractions of the frame ----
 // Boxes are red with white names in both themes: they sit on the photo.
@@ -312,14 +243,15 @@ function drawOverlay() {
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   cv.style.width = w + 'px'; cv.style.height = h + 'px';
   const x = cv.getContext('2d');
-  x.font = '600 12px "Space Grotesk", Arial, sans-serif';
+  const red = token('--nr-red');
+  x.font = font(12);
   for (const [bx, by, bw, bh, label, score] of DET.boxes) {
     const px = bx * w, py = by * h, pw = bw * w, ph = bh * h;
-    x.strokeStyle = '#FF0033'; x.lineWidth = 2; x.strokeRect(px, py, pw, ph);
+    x.strokeStyle = red; x.lineWidth = 2; x.strokeRect(px, py, pw, ph);
     const text = score ? `${label} ${Math.round(score * 100)}%` : label;
     if (!text) continue;
     const tw = x.measureText(text).width + 8, above = py >= 15;
-    x.fillStyle = '#FF0033'; x.fillRect(px, above ? py - 15 : py, Math.min(tw, w - px), 15);
+    x.fillStyle = red; x.fillRect(px, above ? py - 15 : py, Math.min(tw, w - px), 15);
     x.fillStyle = '#FFFFFF'; x.fillText(text, px + 4, above ? py - 4 : py + 11);
   }
 }
@@ -332,21 +264,21 @@ const drawLidar = (scan) => lidar.draw(scan);
 // ---- compass: the car points up; turning left by h moves north h clockwise ----
 function drawCompass(heading) {
   const cv = $('compass'), c = cv.getContext('2d'), w = cv.width, r = w / 2 - 16;
-  const fg = ink('--nr-ink'), red = ink('--nr-red');
+  const fg = token('--nr-ink'), red = token('--nr-red');
   c.clearRect(0, 0, w, w);
   c.save(); c.translate(w / 2, w / 2);
-  c.strokeStyle = ink('--nr-edge'); c.beginPath(); c.arc(0, 0, r, 0, 2 * Math.PI); c.stroke();
+  c.strokeStyle = token('--nr-edge'); c.beginPath(); c.arc(0, 0, r, 0, 2 * Math.PI); c.stroke();
   c.fillStyle = fg; c.beginPath(); c.moveTo(0, -18); c.lineTo(-7, 10); c.lineTo(7, 10); c.fill();
   c.rotate(heading * Math.PI / 180);
   c.fillStyle = red; c.beginPath(); c.moveTo(0, -r + 6); c.lineTo(-7, -r + 22); c.lineTo(7, -r + 22); c.fill();
-  c.font = '700 14px "Space Grotesk", Arial, sans-serif'; c.textAlign = 'center'; c.fillText('N', 0, -r + 38);
+  c.font = font(14, 700); c.textAlign = 'center'; c.fillText('N', 0, -r + 38);
   c.restore();
-  c.fillStyle = fg; c.font = '600 13px "Space Grotesk", Arial, sans-serif'; c.textAlign = 'center';
+  c.fillStyle = fg; c.font = font(13); c.textAlign = 'center';
   c.fillText(`${heading.toFixed(1)} deg`, w / 2, w - 4);
 }
 
 // ---- dot matrix: text only on the NeoRacer's 8x8 panel ----
-function sendText() { post('/text', { text: $('matrixText').value }).then(() => toast('Sent to the dot matrix.')); }
+function sendText() { post('/text', { text: $('matrixText').value }).then(() => NrUi.toast('Sent to the dot matrix.')); }
 
 // ---- charts ----
 // Battery arrives at 1 Hz; keep the last minute in the page.
@@ -385,10 +317,8 @@ function drawCharts(d) {
     [{ name: 'Current', style: 'a', axis: 'l', unit: 'A', digits: 2, minSpan: 0.2, pts: amps.map((r) => [r[0], r[2]]) }], bt, { gapSec: 3 });
   setLegend('ampLegend', [{ name: amps.length ? 'Current (A)' : 'Current: no sensor on this car', style: 'a' }]);
 }
-const shown = new Map();
 function setLegend(id, items) {
-  const html = items.map((s) => (s.style ? legendHtml([s]) : `<span>${s.name}</span>`)).join('');
-  if (shown.get(id) !== html) { shown.set(id, html); $(id).innerHTML = html; }
+  NrUi.setHtml(id, items.map((s) => (s.style ? legendHtml([s]) : `<span>${s.name}</span>`)).join(''));
 }
 
 // Live while the car answers; No answer after a second of missed polls.
@@ -411,89 +341,54 @@ function beat(ok) {
 // ---- state ----
 const WORDS = { '1': 'FORWARD', '-1': 'BACK' }, TURNS = { '1': 'RIGHT', '-1': 'LEFT' };
 const fmt = (v) => v.map((n) => (n >= 0 ? ' ' : '') + n.toFixed(3)).join('  ');
-let busy = false;
-function update() {
-  if (busy) return;
-  busy = true;
-  fetch('/state').then((r) => r.json()).then((d) => {
-    busy = false;
-    beat(true);
-    $('thr').textContent = d.speed_cmd;
-    $('steer').textContent = d.steer;
-    $('enc').textContent = d.enc_speed;
-    $('fps').textContent = d.cam_fps;
-    $('res').textContent = d.res[0] ? `${d.res[0]}x${d.res[1]}` : 'none';
+NrApi.poll('/state', 120, (d) => {
+  beat(true);
+  $('thr').textContent = d.speed_cmd;
+  $('steer').textContent = d.steer;
+  $('enc').textContent = d.enc_speed;
+  $('fps').textContent = d.cam_fps;
+  $('res').textContent = d.res[0] ? `${d.res[0]}x${d.res[1]}` : 'none';
 
-    DET.boxes = d.dets || [];
-    detToggle.disabled = !d.params.detections_topic;
-    $('detswitch').title = !d.params.detections_topic
-      ? 'No detector set up.'
-      : !d.det_ok ? 'No detections. Turn detections on from the apps page (inference is off at boot).'
-        : `${d.dets.length} detection(s) at ${d.det_fps} Hz.`;
-    drawOverlay();
+  DET.boxes = d.dets || [];
+  detToggle.disabled = !d.params.detections_topic;
+  $('detswitch').title = !d.params.detections_topic
+    ? 'No detector set up'
+    : !d.det_ok ? 'No detections. Turn detections on from the apps page (inference is off at boot)'
+      : `${d.dets.length} detection(s) at ${d.det_fps} Hz`;
+  drawOverlay();
 
-    const box = $('state');
-    const words = [WORDS[d.fwd], TURNS[d.turn]].filter(Boolean).join(' ');
-    box.textContent = d.timed_out ? 'TIMED OUT' : (words || 'STOPPED');
-    box.className = 'nr-status ' + (d.timed_out ? 'warn' : (words ? 'ok' : 'off'));
-    box.title = d.timed_out ? `No command for ${d.params.cmd_timeout} s. Driving zero.`
-      : d.params.speed === 0 ? 'Speed is 0.' : `Measured ${d.enc_speed} m/s.`;
+  const box = $('state');
+  const words = [WORDS[d.fwd], TURNS[d.turn]].filter(Boolean).join(' ');
+  box.textContent = d.timed_out ? 'TIMED OUT' : (words || 'STOPPED');
+  box.className = 'nr-status ' + (d.timed_out ? 'warn' : (words ? 'ok' : 'off'));
+  box.title = d.timed_out ? `No command for ${d.params.cmd_timeout} s. Driving zero`
+    : d.params.speed === 0 ? 'Speed is 0' : `Measured ${d.enc_speed} m/s`;
 
-    buildForm(d.params);
-    syncForm(d.params);
-    drawLidar(d.scan);
-    drawCharts(d);
-    const volts = d.volts === undefined || d.volts === null ? null : d.volts;
-    $('battery').textContent = volts === null ? 'No battery reading'
-      : (d.amps === null || d.amps === undefined) ? `${volts.toFixed(2)} V` : `${volts.toFixed(2)} V · ${d.amps.toFixed(2)} A`;
-    $('battery').className = 'nr-status ' + (volts === null ? 'warn' : 'info');
-    if (d.accel) $('imu').textContent = `accel ${fmt(d.accel)}\ngyro  ${fmt(d.gyro)}`;
-    if (d.mag) {
-      const norm = Math.hypot(...d.mag);
-      $('mag').textContent = `field ${d.mag.map((v) => v.toFixed(2)).join('  ')} uT  |B| ${norm.toFixed(2)}\nheading ${d.heading.toFixed(1)} deg`;
-      drawCompass(d.heading);
-    }
-  }).catch(() => { busy = false; beat(false); });
-}
+  form.sync(d.params);
+  drawLidar(d.scan);
+  drawCharts(d);
+  const volts = d.volts === undefined || d.volts === null ? null : d.volts;
+  $('battery').textContent = volts === null ? 'No battery reading'
+    : (d.amps === null || d.amps === undefined) ? `${volts.toFixed(2)} V` : `${volts.toFixed(2)} V · ${d.amps.toFixed(2)} A`;
+  $('battery').className = 'nr-status ' + (volts === null ? 'warn' : 'info');
+  if (d.accel) $('imu').textContent = `accel ${fmt(d.accel)}\ngyro  ${fmt(d.gyro)}`;
+  if (d.mag) {
+    const norm = Math.hypot(...d.mag);
+    $('mag').textContent = `field ${d.mag.map((v) => v.toFixed(2)).join('  ')} uT  |B| ${norm.toFixed(2)}\nheading ${d.heading.toFixed(1)} deg`;
+    drawCompass(d.heading);
+  }
+}, () => beat(false));
 
-// ---- logs ----
-const logTicks = (t0) => Object.assign((a, b) => {
-  const span = b - a, step = NrCharts.niceTicks(0, span, 5)[1] || 1, out = [];
-  for (let s = 0; s <= span + 1e-6; s += step) out.push([a + s, `${(a + s - t0).toFixed(0)} s`]);
-  return out;
-}, { label: (t) => `${(t - t0).toFixed(1)} s` });
-function loadLog() {
-  const f = $('logsel').value;
-  if (!f) return;
-  fetch('/logs/' + f).then((r) => r.text()).then((txt) => {
-    const lines = txt.trim().split('\n');
-    const marks = lines.filter((l) => l.startsWith('# mark')).map((l) => { const p = l.split(','); return [parseFloat(p[1]), p.slice(2).join(',')]; });
-    const rows = lines.filter((l) => !l.startsWith('#')).slice(1).map((l) => l.split(',').map(Number));
-    const moving = rows.filter((r) => r[1] || r[2]).length;
-    $('loginfo').textContent = `${f}: ${rows.length} rows, ${marks.length} changes, ${moving} with a button down`;
-    if (!rows.length) return;
-    const t0 = rows[0][0], t1 = rows[rows.length - 1][0];
-    timeChart($('logChart'), t0, t1, [
-      { name: 'Encoder', style: 'a', axis: 'l', unit: 'm/s', digits: 2, minSpan: 0.2, pts: rows.map((r) => [r[0], r[5]]) },
-      { name: 'Throttle', style: 'b', axis: 'r', unit: '', digits: 2, pts: rows.map((r) => [r[0], r[3]]) },
-      { name: 'Steer', style: 'c', axis: 'r', unit: '', digits: 2, pts: rows.map((r) => [r[0], r[4]]) },
-    ], logTicks(t0), { gapSec: 0.5, fixed: { r: [-1, 1] }, marks });
-    setLegend('logLegend', [{ name: 'Encoder (m/s, left)', style: 'a' }, { name: 'Throttle (right)', style: 'b' }, { name: 'Steer (right)', style: 'c' }]);
-  });
-}
-function saveLog() { post('/logs/save').then(() => { refreshLogs(true); toast('Log saved.'); }); }
-function refreshLogs(loadLatest) {
-  fetch('/logs').then((r) => r.json()).then((names) => {
-    const sel = $('logsel');
-    sel.innerHTML = names.map((n) => `<option>${n}</option>`).join('');
-    sel.selectedIndex = names.length - 1;
-    if (loadLatest && names.length) loadLog();
-  });
-}
-refreshLogs(false);
-
-update();
-setInterval(update, 120);
+NrLogs.mount($('logs'), (rows, marks, name) => ({
+  info: `${name}: ${rows.length} rows, ${marks.length} changes, ${rows.filter((r) => r[1] || r[2]).length} with a button down`,
+  series: [
+    { name: 'Encoder', style: 'a', axis: 'l', unit: 'm/s', digits: 2, minSpan: 0.2, pts: rows.map((r) => [r[0], r[5]]) },
+    { name: 'Throttle', style: 'b', axis: 'r', unit: '', digits: 2, pts: rows.map((r) => [r[0], r[3]]) },
+    { name: 'Steer', style: 'c', axis: 'r', unit: '', digits: 2, pts: rows.map((r) => [r[0], r[4]]) },
+  ],
+  opts: { fixed: { r: [-1, 1] } },
+  legend: [{ name: 'Encoder (m/s, left)', style: 'a' }, { name: 'Throttle (right)', style: 'b' }, { name: 'Steer (right)', style: 'c' }],
+}));
 </script>
 </body>
 </html>

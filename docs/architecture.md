@@ -62,7 +62,7 @@ battery_guard -> /dotmatrix/alert -> led_matrix  (the level's word, ahead of the
   `/camera/color`, `/edgetpu/inference`, `/dotmatrix/text`, `/dotmatrix/alert`, `/drive`, the
   scalar `/encoder/speed`, `/battery/voltage`, `/rc/channels`,
   `/diagnostics` (the controller's link report, the inference node's health),
-  `/controller/firmware` (the board's firmware version, latched)
+  `/controller/firmware` (the board's firmware version, latched; the 8080 page reads it for `/api/about`)
   and `/battery/estimate` (the battery guard's level).
 - TF: the static tree from `base_link` (frames), `odom -> base_link` from the
   controller, and `map -> odom` from slam_toolbox or AMCL in the autonomy launch.
@@ -149,8 +149,9 @@ Every app's server is built on `scripts/webui.py`:
 | `Server`, `serve()` | Threaded server that logs a dropped connection as one line, an optional spin thread, SIGINT and SIGTERM taken back from rclpy, then `cleanup` and the join |
 | `ros_spinner`, `spin_until_stopped` | Executor loop that logs an error and spins on; ends quietly at shutdown. The EventsExecutor where `rclpy.experimental` exists; on Humble the default executor |
 | `IdleGate` | Something kept open while a page asks for it: the 8080 monitoring, its sensor panels and the map viewer's subscriptions |
-| `fill`, `read_page`, `static_file` | `{{asset}}` (`ASSET_VERSION`) and `{{home}}` (the 8080 port) filled in pages and shared scripts |
+| `fill`, `read_page`, `static_file` | `{{asset}}` (`ASSET_VERSION`), `{{home}}` (the 8080 port) and `{{driver}}` (the `package.xml` version) filled in pages and shared scripts; `read_page` adds `web/footer.js` (NeoRacer OS, the driver version, the board's firmware version from 8080 `/api/about` once the controller has read it) and `web/home.js` (the header's `.nr-logo` link goes home: closes the tab, else loads 8080; skipped on a page whose `<body>` has `data-home`) before `</body>` |
 | `same_origin`, `sibling_origin`, `AppHandler.refuse_cross_site` | Origin checks for page-only calls and for CORS from the other app ports; every app's `do_POST` calls `refuse_cross_site` first, so a POST from another site's page gets 403 (the terminal keeps its own check on `same_origin`) |
+| `scripts/web/` `ui.js`, `api.js`, `tune.js`, `logs.js` | The page side: helpers, POST and `/state` polling, tuning sliders, the Logs section (`docs/dashboards.md`) |
 
 A new app is one entry, its unit, and for 8080 start and stop its lines in
 `scripts/sudoers.d-neoracer`; `test/test_apps.py` checks that the drop-in

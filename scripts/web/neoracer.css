@@ -220,7 +220,7 @@ code, pre, .nr-mono { font-family: var(--nr-font-mono); }
 .nr-badge.ok { background: var(--nr-ok); color: var(--nr-ink-on-ok); }
 .nr-badge.warn { background: var(--nr-warn); color: var(--nr-ink-on-warn); }
 .nr-badge.err { background: var(--nr-red); color: var(--nr-ink-on-red); }
-.nr-badge.off { background: var(--nr-surface-2); color: var(--nr-ink-2); }
+.nr-badge.off, .nr-badge.info { background: var(--nr-surface-2); color: var(--nr-ink-2); }
 
 /* ── The summary: the page's numbers in its own ink turned over, no status color ── */
 .nr-summary { container-type: inline-size; background: var(--nr-ink); color: var(--nr-page); border-radius: var(--nr-radius-panel); padding: 24px 28px; }
@@ -320,6 +320,36 @@ pre.nr-code, .nr-code { background: var(--nr-well); color: var(--nr-ink-2); font
 #nr-lost { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: var(--nr-page); padding: var(--nr-space-4); }
 #nr-lost .box { max-width: 420px; text-align: center; display: grid; gap: var(--nr-space-3); justify-items: center; }
 #nr-lost .nr-mark { height: 40px; width: auto; }
+
+/* ── App pages: what the lab dashboards share beyond the panels above. A page
+   keeps its grid columns and what only it draws. ── */
+/* a camera frame or a drawing inside a view */
+.nr-view .nr-frame { width: 100%; height: auto; display: block; aspect-ratio: 4 / 3; object-fit: contain; }
+/* the lidar view: square, the car in the middle */
+.nr-view.nr-lidar { aspect-ratio: 1; width: 100%; max-width: 560px; margin-inline: auto; }
+/* + and - zoom buttons over a view's top right corner */
+.nr-zoom { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.nr-zoom .nr-btn { width: 36px; min-height: 36px; padding: 0; background: var(--nr-surface-2); }
+/* numbers as the controller prints them */
+.nr-readout { font: 400 13px/20px var(--nr-font-mono); color: var(--nr-ink-2); white-space: pre-wrap; }
+.nr-actions select.nr-input { max-width: 220px; }
+/* tuning sliders from /ui/tune.js: the name, the value, the range under them */
+.nr-slider { display: block; color: var(--nr-ink-2); font-weight: 700; font-size: 13px; }
+.nr-slider b { color: var(--nr-ink); font-variant-numeric: tabular-nums; }
+.nr-slider + .nr-slider { margin-top: 12px; }
+
+/* ── The footer from /ui/footer.js. A flex-column page keeps it last in the
+   flow; any other page pins it to the bottom edge of a body at least one
+   screen tall (body.nr-footed) ── */
+.nr-footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 20px; flex-shrink: 0; padding: 2px 20px 3px;
+  font: 500 11px/15px var(--nr-font-sans); color: var(--nr-ink-2); opacity: 0.55; }
+.nr-footer b { font-weight: 500; }
+/* the firmware span: a click swaps the short version for the board's whole answer */
+.nr-footer b[title] { cursor: pointer; }
+body.nr-footed { position: relative; box-sizing: border-box; min-height: 100vh; min-height: 100dvh; }
+body.nr-footed > .nr-footer { position: absolute; left: 0; right: 0; bottom: 0; }
+/* the logo in every page header is the home shortcut (/ui/home.js) */
+.nr-header .nr-logo:hover img { opacity: 0.8; }
 
 /* ── Page layout: one 12-column grid on wide windows, one column on phones ── */
 .nr-main { padding: var(--nr-gap) var(--nr-gap) 48px; display: grid; gap: var(--nr-gap); grid-template-columns: repeat(12, minmax(0, 1fr)); }
