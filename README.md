@@ -714,7 +714,10 @@ sudo apt update && sudo apt upgrade -y
 
 ## Changelog
 
-See [CHANGELOG.md](./CHANGELOG.md).
+See [CHANGELOG.md](./CHANGELOG.md). Most recent:
+
+- **0.9.2** (2026-12-17): one app registry (`config/apps.yaml`) for the 8080 tiles, `racecar service` and the unit install; the 8080 page, the map viewer, the terminal and the lab dashboards on one server base (`scripts/webui.py`) and one page kit (`scripts/web/`); the six lab dashboards that drive share tuning, live sliders and their `/drive` message, and four of them their run logs; the pages that show the lidar turn its angles through one set of yaw helpers (`neoracer_ros2_driver/frames.py`), and the student library at `v0.9.2-neobotics` now applies the car's calibrated lidar yaw too; one camera decoder for every page; the board's firmware version on `/controller/firmware`, shown with the driver version in a footer on every page; the logo in every page header goes home; the 8080 page, the map viewer and the lab dashboards answer a POST from another site with 403; the integrated odometry skips a sample that is not a finite number; `racecar calibrate dynamics` adds reverse runs and a 0.875 m/s run; fixes to the battery levels `racecar health power` reads and to the car profile paths of `racecar log` and the camera and inference choice.
+- **0.9.1** (2026-12-08): a warning-only battery guard, with its words on the terminals, the 8x8 display and every page the car serves; a speed cap; the ESP32 link report; a terminal app on port 8091; `racecar health`; a clock and network pill on the 8080 page. The old `/battery` topic goes.
 
 ## License
 

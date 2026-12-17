@@ -388,6 +388,22 @@ TABLE = (
         ),
     ),
     Row(
+        '/pit/firmware',
+        'std_msgs/msg/String',
+        absent=(
+            "no Teensy; the board's firmware version is the controller's answer on "
+            '/controller/firmware'
+        ),
+    ),
+    Row(
+        '/pit/stall',
+        'diagnostic_msgs/msg/DiagnosticStatus',
+        absent=(
+            'no Teensy, and the board reports no stall protection state; a stalled link shows '
+            'as the gap values and the level of the controller: esp32 link report on /diagnostics'
+        ),
+    ),
+    Row(
         '/autonomy/status',
         'diagnostic_msgs/msg/DiagnosticStatus',
         publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:209 (latched)', REL, TL),),
@@ -654,10 +670,7 @@ TABLE = (
         evidence=(
             (CONTROLLER, "create_publisher(Float32, '/battery/voltage', qos_profile_sensor_data)"),
         ),
-        note=(
-            'racecar status reads it; the library reads /battery/state since '
-            'v0.9.0-neobotics (F07)'
-        ),
+        note='racecar status reads it; the library reads /battery/state since v0.9.0-neobotics',
     ),
     Row(
         '/rc/link',
