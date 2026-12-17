@@ -109,7 +109,7 @@ CAMERA_READERS = (
     _overview(65),
 )
 ODOM_READERS = (
-    _dash('eps', 'eps', 398),
+    _dash('eps', 'eps', 426),
     _dash('linefollow', 'linefollow', 181),
     _dash('smartfollow', 'smartfollow', 295),
     _dash('webteleop', 'teleop', 216),
@@ -117,8 +117,8 @@ ODOM_READERS = (
 )
 SCAN_READERS = (
     End(LIB, 'library/real/lidar_real.py:40 (qos_profile_sensor_data)', BE),
-    _dash('eps', 'eps', 397),
     _dash('smartfollow', 'smartfollow', 294),
+    _dash('eps', 'eps', 425),
     _dash('webteleop', 'teleop', 215),
     _dash('wallfollow', 'wallfollow', 103),
     _overview(66),
@@ -135,7 +135,7 @@ SCAN_READERS = (
 DRIVE_WRITERS = (End(LIB, 'library/real/drive_real.py:27 (depth 1)', REL),) + tuple(
     _dash(name, script, line, 'depth 1', REL)
     for name, script, line in (
-        ('eps', 'eps', 396),
+        ('eps', 'eps', 424),
         ('linefollow', 'linefollow', 179),
         ('pursuit', 'pursuit', 122),
         ('smartfollow', 'smartfollow', 293),
