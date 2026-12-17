@@ -57,10 +57,8 @@ import time
 from typing import Any
 
 from ackermann_msgs.msg import AckermannDriveStamped
-import cv2
 from nav_msgs.msg import Odometry
-from neoracer_ros2_driver import apps
-import numpy as np
+from neoracer_ros2_driver import apps, frames, imaging
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -78,10 +76,8 @@ except ImportError:
 PORT = apps.port('webteleop')
 BASE = Path(__file__).resolve().parent
 # The shared styles, fonts and logos are served from scripts/web/ (webui.py).
-# overview.py reads the lidar's mount from frames.yaml for the 8080 page.
 sys.path.insert(0, str(BASE.parents[1]))
 import labkit  # noqa: E402, I100
-import overview  # noqa: E402
 import webui  # noqa: E402
 
 PUBLISH_RATE_HZ = 15.0  # /drive rate, independent of the browser
@@ -90,30 +86,11 @@ PREVIEW_RATE_HZ = 15.0
 TUNE_KEYS = ('speed', 'angle')
 
 
-def lidar_mount_yaw_deg(config_dir: Path | None = None) -> float:
-    """
-    Return the raw scan angle that points at the car's nose, in degrees.
-
-    The NeoRacer's LakiBeam faces forward: scan zero is the nose, over 360
-    degrees at 1440 points, with the rear 90 degrees blank. frames.yaml holds
-    its measured mount yaw (laser_yaw_deg, positive turns left), with the car
-    profile's value on top, which is where the lidar calibration writes it.
-    A ray at raw angle r points at r + laser_yaw in base_link, so the nose is
-    at raw -laser_yaw. config_dir None reads the installed config, as the
-    8080 overview does; a config that cannot be read gives 0.
-    """
-    return -math.degrees(overview.laser_mount_from_config(config_dir)[2])
-
-
-# Raw scan angle that points at the car's nose, in degrees:
-#
-#     student_deg = LIDAR_MOUNT_YAW_DEG - raw_deg
-#
-# Upstream's RPLIDAR faces aft and uses 180 here. Nothing here assumes a
-# sweep width; the angle comes from the message's own angle_min and
-# angle_increment. Same convention and constant as wallfollow.py, which
-# steers on it.
-LIDAR_MOUNT_YAW_DEG = lidar_mount_yaw_deg()
+# The lidar's yaw in base_link from the car's frames (config/frames.yaml, with
+# the car profile's calibrated value on top): about 0 on the NeoRacer, whose
+# LakiBeam faces forward. Lab angles are 0 at the nose and positive to the
+# car's right (frames.student_deg); nothing here assumes a sweep width.
+LASER_YAW = frames.laser_mount()[2]
 
 # Detections older than this are dropped rather than left frozen on the
 # frame. The overlay is only honest if a stale box disappears.
@@ -314,19 +291,9 @@ class TeleopNode(Node):
         if text is not None:
             self._pub_text.publish(String(data=text))
 
-    @staticmethod
-    def _student_deg(msg: LaserScan, i: int) -> float:
-        """Student angle of ray `i`: 0 the nose, positive the car's right."""
-        raw = math.degrees(msg.angle_min + i * msg.angle_increment)
-        return (LIDAR_MOUNT_YAW_DEG - raw + 180.0) % 360.0 - 180.0
-
     def _scan_cb(self, msg: LaserScan) -> None:
         # Every third ray is plenty for a 420 px view.
-        scan = [
-            [round(self._student_deg(msg, i), 1), round(msg.ranges[i], 3)]
-            for i in range(0, len(msg.ranges), 3)
-            if msg.range_min < msg.ranges[i] < msg.range_max
-        ]
+        scan = frames.student_scan(msg, LASER_YAW)
         with _lock:
             _state['scan'] = scan
 
@@ -349,12 +316,7 @@ class TeleopNode(Node):
         if now - self._last_preview < 1.0 / PREVIEW_RATE_HZ:
             return
         self._last_preview = now
-        if msg.encoding == 'jpeg':
-            arr = cv2.imdecode(np.frombuffer(bytes(msg.data), np.uint8), cv2.IMREAD_COLOR)
-        else:
-            arr = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.width, -1)
-            if msg.encoding == 'rgb8':
-                arr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+        arr = imaging.bgr(msg)
         if arr is None:
             return
         h, w = arr.shape[:2]
@@ -362,10 +324,9 @@ class TeleopNode(Node):
         with _lock:
             p = dict(_params)
         pw = int(p['preview_width'])
-        small = cv2.resize(arr, (pw, max(1, round(pw * h / w))))
-        quality = [cv2.IMWRITE_JPEG_QUALITY, int(p['preview_quality'])]
+        frame = imaging.jpeg(imaging.fit_width(arr, pw), p['preview_quality'])
         with _lock:
-            _preview = cv2.imencode('.jpg', small, quality)[1].tobytes()
+            _preview = frame
             _state['res'] = [w, h]
 
     def _det_cb(self, msg: Any) -> None:

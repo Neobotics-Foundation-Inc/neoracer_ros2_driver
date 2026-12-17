@@ -10,6 +10,7 @@
 <script src="/ui/battery.js?v={{asset}}" defer></script>
 <script src="/ui/lost.js?v={{asset}}" defer></script>
 <script src="/ui/charts.js?v={{asset}}"></script>
+<script src="/ui/lidar.js?v={{asset}}"></script>
 <style>
   /* This page only. The shared pieces are in /ui/neoracer.css. */
   .col { display: flex; flex-direction: column; gap: var(--nr-gap); min-width: 0; }
@@ -91,8 +92,8 @@
     <div class="nr-view lidar">
       <canvas id="lidar" width="560" height="560" title="Nose up. Scroll to zoom."></canvas>
       <div class="zoom">
-        <button type="button" class="nr-btn" onclick="zoom(1 / 1.25)" aria-label="Zoom in"><svg class="nr-icon"><use href="/ui/icons.svg#plus"/></svg></button>
-        <button type="button" class="nr-btn" onclick="zoom(1.25)" aria-label="Zoom out"><svg class="nr-icon"><use href="/ui/icons.svg#minus"/></svg></button>
+        <button type="button" class="nr-btn" onclick="lidar.zoom(1 / 1.25)" aria-label="Zoom in"><svg class="nr-icon"><use href="/ui/icons.svg#plus"/></svg></button>
+        <button type="button" class="nr-btn" onclick="lidar.zoom(1.25)" aria-label="Zoom out"><svg class="nr-icon"><use href="/ui/icons.svg#minus"/></svg></button>
       </div>
       <span class="cap">Range <span id="lidarRange">4.0</span> m</span>
     </div>
@@ -325,25 +326,8 @@ function drawOverlay() {
 window.addEventListener('resize', drawOverlay);
 
 // ---- lidar ----
-let VIEW = 4.0;
-function zoom(f) { VIEW = Math.min(12, Math.max(1, VIEW * f)); }
-$('lidar').addEventListener('wheel', (e) => { e.preventDefault(); zoom(e.deltaY > 0 ? 1.2 : 1 / 1.2); });
-function drawLidar(scan) {
-  const c = $('lidar'), x = c.getContext('2d');
-  const cx = c.width / 2, cy = c.height / 2, k = (cx - 10) / VIEW;
-  x.clearRect(0, 0, c.width, c.height);
-  x.strokeStyle = ink('--nr-edge'); x.lineWidth = 1;
-  for (let r = 1; r <= VIEW; r++) { x.beginPath(); x.arc(cx, cy, r * k, 0, 2 * Math.PI); x.stroke(); }
-  // 0 deg is the nose (up); positive degrees are to the right.
-  x.fillStyle = ink('--nr-red');
-  for (const [deg, r] of scan) {
-    const a = deg * Math.PI / 180;
-    x.fillRect(cx + Math.sin(a) * r * k - 1.5, cy - Math.cos(a) * r * k - 1.5, 3, 3);
-  }
-  x.fillStyle = ink('--nr-ink');
-  x.beginPath(); x.moveTo(cx, cy - 10); x.lineTo(cx - 7, cy + 8); x.lineTo(cx + 7, cy + 8); x.fill();
-  $('lidarRange').textContent = VIEW.toFixed(1);
-}
+const lidar = NrLidar.view($('lidar'), $('lidarRange'), { dots: '--nr-red' });
+const drawLidar = (scan) => lidar.draw(scan);
 
 // ---- compass: the car points up; turning left by h moves north h clockwise ----
 function drawCompass(heading) {

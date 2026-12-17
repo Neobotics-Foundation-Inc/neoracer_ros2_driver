@@ -85,6 +85,26 @@ def test_a_jpeg_frame_is_kept_whole_and_previewed(cl, monkeypatch):
     assert small.shape[:2] == (240, 320)
 
 
+def test_an_undecodable_frame_is_dropped(cl, monkeypatch):
+    # A frame imaging.bgr cannot decode leaves the last good one in place,
+    # so Snap never saves it and the preview never shows it.
+    monkeypatch.setattr(cl, '_cfg', {'preview_width': 320, 'preview_quality': 45})
+    monkeypatch.setattr(cl.Node, '__init__', lambda self, name: None)
+    monkeypatch.setattr(cl.CameraNode, 'create_subscription', lambda *a, **k: None, raising=False)
+    node = cl.CameraNode()
+    good = jpeg_frame()
+    node._cb(good)
+    preview = cl._preview
+    bad = Image()
+    bad.encoding = 'jpeg'
+    bad.width, bad.height = 320, 240
+    bad.data = b'not a jpeg'
+    node._cb(bad)
+    assert cl._live == bytes(good.data)
+    assert cl._preview == preview
+    assert cl._cam_res == [640, 480]
+
+
 def test_snap_then_label_writes_a_yolo_dataset(cl, server, dataset, monkeypatch):
     monkeypatch.setattr(cl, '_live', bytes(jpeg_frame().data))
     assert json.loads(post(server + '/snap')) == {'n': 1}

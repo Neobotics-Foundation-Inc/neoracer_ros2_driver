@@ -16,12 +16,11 @@ Two forms, selected by `mode` in wallfollow.yaml (file edit only, no UI switch):
   dynamic: steer toward the most open heading in a front arc, with obstacles
            inflated by the car's half-width. side_weight biases one side.
 
-Angles use the student convention (0 = nose, positive = right). The mapping
-from a raw scan angle to that convention is LIDAR_MOUNT_YAW_DEG, read from the
-LakiBeam's mount in frames.yaml; see the constant. /drive steering is negated
-on publish: positive on the wire turns this car left (REP-103, physically
-verified; the car steered mirrored without the negation). Speed feedback comes
-from /odom.
+Angles use the lab convention (0 = nose, positive = right), turned from raw
+scan angles by the car's calibrated lidar yaw; see LASER_YAW. /drive steering
+is negated on publish: positive on the wire turns this car left (REP-103,
+physically verified; the car steered mirrored without the negation). Speed
+feedback comes from /odom.
 """
 
 import json
@@ -34,7 +33,7 @@ from typing import Any
 
 from ackermann_msgs.msg import AckermannDriveStamped
 from nav_msgs.msg import Odometry
-from neoracer_ros2_driver import apps
+from neoracer_ros2_driver import apps, frames
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -43,10 +42,8 @@ from sensor_msgs.msg import LaserScan
 PORT = apps.port('wallfollow')
 BASE = Path(__file__).resolve().parent
 # The shared styles, fonts and logos are served from scripts/web/ (webui.py).
-# overview.py reads the lidar's mount from frames.yaml for the 8080 page.
 sys.path.insert(0, str(BASE.parents[1]))
 import labkit  # noqa: E402, I100
-import overview  # noqa: E402
 import webui  # noqa: E402
 
 SEARCH_STEP = 2  # degrees between candidate headings (dynamic)
@@ -57,30 +54,13 @@ CENTER_BIAS = 0.006  # score penalty per degree off-center, stops ping-pong
 LIVE_HALF_DEG = 135.0
 
 
-def lidar_mount_yaw_deg(config_dir: Path | None = None) -> float:
-    """
-    Return the raw scan angle that points at the car's nose, in degrees.
-
-    The NeoRacer's LakiBeam faces forward: scan zero is the nose, over 360
-    degrees at 1440 points, with the rear 90 degrees blank. frames.yaml holds
-    its measured mount yaw (laser_yaw_deg, positive turns left), with the car
-    profile's value on top, which is where the lidar calibration writes it.
-    A ray at raw angle r points at r + laser_yaw in base_link, so the nose is
-    at raw -laser_yaw. config_dir None reads the installed config, as the
-    8080 overview does; a config that cannot be read gives 0.
-    """
-    return -math.degrees(overview.laser_mount_from_config(config_dir)[2])
-
-
-# Raw scan angle that points at the car's nose, in degrees:
-#
-#     student_deg = LIDAR_MOUNT_YAW_DEG - raw_deg
-#
-# Upstream's RPLIDAR faces aft and uses 180 here. Nothing else assumes a
-# sweep width: indices come from the message's own angle_min and
-# angle_increment and wrap modulo the point count, which is right for the
-# LakiBeam's full turn; its blank rear rays read as open space.
-LIDAR_MOUNT_YAW_DEG = lidar_mount_yaw_deg()
+# The lidar's yaw in base_link from the car's frames (config/frames.yaml, with
+# the car profile's calibrated value on top): about 0 on the NeoRacer, whose
+# LakiBeam faces forward. Lab angles are 0 at the nose and positive to the
+# car's right (frames.student_deg); nothing here assumes a sweep width.
+# Indices wrap modulo the point count, which is right for the LakiBeam's full
+# turn; its blank rear rays read as open space.
+LASER_YAW = frames.laser_mount()[2]
 
 _lock = threading.Lock()
 _marks = labkit.Marks()
@@ -136,14 +116,13 @@ class WallFollowNode(Node):
     @staticmethod
     def _index_at(msg: LaserScan, deg: float) -> int:
         """Ray index for a student angle (0 = nose, positive = right)."""
-        raw = math.radians(LIDAR_MOUNT_YAW_DEG - deg)
+        raw = frames.raw_rad(deg, LASER_YAW)
         return round((raw - msg.angle_min) / msg.angle_increment) % len(msg.ranges)
 
     @staticmethod
     def _student_deg(msg: LaserScan, i: int) -> float:
-        """Student angle of ray `i`, wrapped to (-180, 180]."""
-        raw = math.degrees(msg.angle_min + i * msg.angle_increment)
-        return (LIDAR_MOUNT_YAW_DEG - raw + 180.0) % 360.0 - 180.0
+        """Lab angle of ray `i`, -180 to 180."""
+        return frames.student_deg(msg.angle_min + i * msg.angle_increment, LASER_YAW)
 
     def _mean_at(self, msg: LaserScan, deg: float, window: float) -> float:
         """Average range (m) in a `window`-deg cone at `deg` (0 = nose, + = right)."""
@@ -260,11 +239,7 @@ class WallFollowNode(Node):
                 'speed_cmd': round(self._speed_cmd, 3),
             }
         )
-        scan = [
-            [round(self._student_deg(msg, i), 1), round(msg.ranges[i], 3)]
-            for i in range(0, len(msg.ranges), 3)
-            if msg.range_min < msg.ranges[i] < msg.range_max
-        ]
+        scan = frames.student_scan(msg, LASER_YAW)
         with _lock:
             _state.update(
                 {
