@@ -1,8 +1,8 @@
 """
 Topic contract: what the student library and the lab dashboards read and write.
 
-The student library at tag v0.9.0-neobotics (Neobotics-Foundation-Inc/
-racecar-neo-library: upstream's v0.9.0-bot with the NeoRacer's changes, the
+The student library at tag v0.9.2-neobotics (Neobotics-Foundation-Inc/
+racecar-neo-library: upstream's v0.9.2-bot with the NeoRacer's changes, the
 version setup_jupyter.sh installs), and the seven NeoRacer lab dashboards
 (camlabel, eps, linefollow, pursuit, smartfollow, wallfollow, webteleop; in
 scripts/dashboards/ since F33, so their references are checked like the
@@ -41,7 +41,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BE, REL = 'best_effort', 'reliable'
 VOL, TL = 'volatile', 'transient_local'
 
-LIB = 'library v0.9.0-neobotics'
+LIB = 'library v0.9.2-neobotics'
 AUTONOMY_NODE = 'neoracer_ros2_driver/autonomy_node.py'
 DASH = 'dashboard'
 
@@ -116,9 +116,9 @@ ODOM_READERS = (
     _dash('wallfollow', 'wallfollow', 104),
 )
 SCAN_READERS = (
-    End(LIB, 'library/real/lidar_real.py:40 (qos_profile_sensor_data)', BE),
-    _dash('smartfollow', 'smartfollow', 294),
+    End(LIB, 'library/real/lidar_real.py:49 (qos_profile_sensor_data)', BE),
     _dash('eps', 'eps', 425),
+    _dash('smartfollow', 'smartfollow', 294),
     _dash('webteleop', 'teleop', 215),
     _dash('wallfollow', 'wallfollow', 103),
     _overview(66),
@@ -702,12 +702,15 @@ TABLE = (
         'TF base_link -> laser',
         'tf2_msgs/msg/TFMessage',
         publishers=(End('robot_state_publisher (frames, /tf_static)', FRAMES_URDF, REL, TL),),
-        subscribers=(End('slam_toolbox and AMCL', AUTONOMY, REL, TL),),
+        subscribers=(
+            End('slam_toolbox and AMCL', AUTONOMY, REL, TL),
+            End(LIB, 'library/real/lidar_real.py:58 (latched)', REL, TL),
+        ),
         evidence=((FRAMES_URDF, '<child link="laser" />'), (TELEOP, "'frames': 'true'")),
         kind='frame',
         note=(
             'added by F05; its yaw is laser_yaw_deg, which the lidar calibration (F36) '
-            'writes to the car profile; library v0.9.2-bot reads its yaw in the 0.9.2 port'
+            'writes to the car profile; the library turns its lidar samples by it'
         ),
     ),
     # -- used by the autonomy node --
@@ -914,6 +917,7 @@ def test_every_library_read_is_covered():
         '/camera/color', '/joy', '/scan', '/imu/fused', '/mag',
         '/encoder/speed', '/battery/state', '/rc/channels', '/edgetpu/inference',
         '/diagnostics', '/autonomy/status', '/autonomy/pose', '/map', '/autonomy/save_map',
+        'TF base_link -> laser',
     }  # fmt: skip
     rows = {r.name: r for r in TABLE}
     for name in library_reads:

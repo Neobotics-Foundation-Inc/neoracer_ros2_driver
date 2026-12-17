@@ -268,12 +268,15 @@ class TestFill:
     def test_moved_pages_leave_the_shortcut_to_home_js(self):
         # The pages on the kit carry no script line of their own for the
         # logo; home.js points every page's logo home. The three NeoRacer
-        # dashboards keep theirs until they move onto the kit.
+        # dashboards moved onto the kit as well.
         for page in (
             'dashboards/webteleop/teleop.html',
             'dashboards/wallfollow/wallfollow.html',
             'dashboards/linefollow/linefollow.html',
             'dashboards/camlabel/camlabel.html',
+            'dashboards/pursuit/pursuit.html',
+            'dashboards/smartfollow/smartfollow.html',
+            'dashboards/eps/eps.html',
             'mapview.html',
         ):
             text = (SCRIPTS / page).read_text()
@@ -619,6 +622,7 @@ LABS = {
     'teleop': 'webteleop/teleop',
     'linefollow': 'linefollow/linefollow',
     'wallfollow': 'wallfollow/wallfollow',
+    'smartfollow': 'smartfollow/smartfollow',
 }
 
 
