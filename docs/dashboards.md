@@ -387,7 +387,14 @@ switch in the page, since they read the tune panel differently).
   throttle that brakes toward `safety_area`, and keeps its last command when
   the target is lost, never above the speed slider, so a slider at 0 stops
   the car at once. A slider at 0 also drops the held throttle, so a slider
-  raised again leaves the car still until a target is seen.
+  raised again leaves the car still until a target is seen. It runs on the
+  kits as wall follow does: `labkit.Tuning` for its settings (saved in the
+  profile's `dashboards/pursuit.yaml`, the same keys as before),
+  `labkit.drive_msg` with `stopped` for `/drive`, `imaging.bgr` for the
+  camera, and the page kit's sliders, poll and live frames on its page; the
+  page keeps only the detection overlay it draws on the camera canvas. Its
+  settings are all sliders and apply while dragging; Save keeps the live
+  values.
 - eps learns the dynamic gap follower's four gains with a (1+1) evolution
   strategy from one Success or Fail press per run; its ledger resumes a
   session after a restart.

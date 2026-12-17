@@ -24,15 +24,13 @@ live frame rate. Saved tuning goes to the car profile
 
 import json
 from pathlib import Path
-import re
 import sys
 import threading
 import time
+from typing import Any
 
 from ackermann_msgs.msg import AckermannDriveStamped
-import cv2
-from neoracer_ros2_driver import apps, car_profile, limits
-import numpy as np
+from neoracer_ros2_driver import apps, car_profile, imaging
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -44,18 +42,14 @@ PORT = apps.port('pursuit')
 BASE = Path(__file__).resolve().parent
 # The shared styles, fonts and logos are served from scripts/web/ (webui.py).
 sys.path.insert(0, str(BASE.parents[1]))
-import webui  # noqa: E402, I100
-
-# Shipped defaults stay untouched; saved tuning goes to the per-car file,
-# which loads on top of them, in the car profile (dashboards/<name>.yaml).
-DEFAULTS_PATH = BASE / 'pursuit.yaml'
-YAML_PATH = car_profile.dashboard_settings('pursuit')
+import labkit  # noqa: E402, I100
+import webui  # noqa: E402
 
 PUBLISH_RATE_HZ = 15.0  # keep-last republish rate toward the mux
 PREVIEW_RATE_HZ = 15.0
 
 _lock = threading.Lock()
-_params: dict = {}
+_marks = labkit.Marks()
 _state: dict = {
     'detections': [],
     'target': None,
@@ -69,26 +63,35 @@ _state: dict = {
 }
 _preview = b''
 
+TUNE_KEYS = (
+    'speed',
+    'speed_kp',
+    'safety_area',
+    'angle_kp',
+    'angle_kd',
+    'score_threshold',
+    'max_detections',
+)
 
-def load_params():
-    with _lock:
-        _params.update(yaml.safe_load(DEFAULTS_PATH.read_text()))
-        if YAML_PATH.exists():
-            _params.update(limits.drop_non_finite(yaml.safe_load(YAML_PATH.read_text()) or {}))
-        _params['speed'] = max(0.0, min(1.0, float(_params['speed'])))
-        _params.setdefault('max_detections', 5)  # older yaml files lack this key
+
+def _clean(p: dict[str, Any]) -> None:
+    """Clamp the speed; keep at least one detection. Caller holds _lock."""
+    p['speed'] = labkit.clamp_speed(p['speed'])
+    p['max_detections'] = max(1, int(p['max_detections']))
 
 
-def save_params():
-    """Rewrite values in place so the yaml comments survive."""
-    if not YAML_PATH.exists():
-        car_profile.write_text(YAML_PATH, DEFAULTS_PATH.read_text())
-    text = YAML_PATH.read_text()
-    with _lock:
-        for k, v in _params.items():
-            if isinstance(v, (int, float)):
-                text = re.sub(rf'(?m)^{k}:\s*[-\d.eE+]+', f'{k}: {v}', text)
-    car_profile.write_text(YAML_PATH, text)
+# Shipped defaults in pursuit.yaml; saved tuning in the car profile
+# (dashboards/pursuit.yaml), loaded on top.
+TUNING = labkit.Tuning(
+    'pursuit',
+    BASE / 'pursuit.yaml',
+    TUNE_KEYS,
+    _lock,
+    _marks,
+    clean=_clean,
+    int_keys=('max_detections',),
+)
+_params = TUNING.params
 
 
 def read_model_name(config_dir=None):
@@ -143,12 +146,7 @@ class PursuitNode(Node):
         if now - self._last_preview < 1.0 / PREVIEW_RATE_HZ:
             return
         self._last_preview = now
-        if msg.encoding == 'jpeg':
-            arr = cv2.imdecode(np.frombuffer(bytes(msg.data), np.uint8), cv2.IMREAD_COLOR)
-        else:
-            arr = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.width, -1)
-            if msg.encoding == 'rgb8':
-                arr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+        arr = imaging.bgr(msg)
         if arr is None:
             return
         h, w = arr.shape[:2]
@@ -156,10 +154,9 @@ class PursuitNode(Node):
         with _lock:
             p = dict(_params)
         pw = int(p['preview_width'])
-        small = cv2.resize(arr, (pw, max(1, round(pw * h / w))))
-        quality = [cv2.IMWRITE_JPEG_QUALITY, int(p['preview_quality'])]
+        frame = imaging.jpeg(imaging.fit_width(arr, pw), p['preview_quality'])
         with _lock:
-            _preview = cv2.imencode('.jpg', small, quality)[1].tobytes()
+            _preview = frame
 
     # ---- detections -> control ----
 
@@ -208,20 +205,18 @@ class PursuitNode(Node):
 
     def _actuate(self):
         with _lock:
-            cap = max(0.0, min(1.0, float(_params['speed'])))
+            cap = labkit.clamp_speed(_params['speed'])
         stopped = cap <= 1e-3
         if stopped:
             # A slider at 0 also drops the held throttle, so a slider raised
             # again with no target in view leaves the car still until one is seen.
             self._speed_cmd = 0.0
-        out = AckermannDriveStamped()
         # A held command never outruns the slider, so a slider at 0 also stops
         # a car that has lost its target. At 0 the steering is 0 too, so the
         # servo holds still; the page keeps the controller's own command.
-        out.drive.speed = min(float(self._speed_cmd), cap)
-        # Wire positive = left on this car.
-        out.drive.steering_angle = 0.0 if stopped else float(-self._steer_cmd)
-        self._pub.publish(out)
+        self._pub.publish(
+            labkit.drive_msg(min(self._speed_cmd, cap), self._steer_cmd, stopped=stopped)
+        )
 
     def _update_state(self, dets, target, error, area):
         with _lock:
@@ -265,25 +260,11 @@ class Handler(webui.AppHandler):
         if self.refuse_cross_site():
             return
         if self.path == '/params':
-            data = limits.drop_non_finite(self.read_json())
-            with _lock:
-                for k in (
-                    'speed',
-                    'speed_kp',
-                    'safety_area',
-                    'angle_kp',
-                    'angle_kd',
-                    'score_threshold',
-                    'max_detections',
-                ):
-                    if k in data:
-                        _params[k] = float(data[k])
-                _params['speed'] = max(0.0, min(1.0, _params['speed']))
-                _params['max_detections'] = max(1, int(_params['max_detections']))
+            TUNING.update(self.read_json())
         elif self.path == '/save':
-            save_params()
+            TUNING.save()
         elif self.path == '/load':
-            load_params()
+            TUNING.load()
         else:
             self.send_error(404)
             return
@@ -291,7 +272,7 @@ class Handler(webui.AppHandler):
 
 
 def main():
-    load_params()
+    TUNING.load()
     rclpy.init()
     node = PursuitNode()
     print(f'Pure pursuit dashboard on http://0.0.0.0:{PORT}')

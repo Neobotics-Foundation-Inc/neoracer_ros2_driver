@@ -33,7 +33,7 @@ If no object is found the car KEEPS THE LAST ACTUATED COMMAND, speed and angle b
 
 ## Tuning
 
-All on the dashboard, live: speed (throttle cap, drag slider, applies while dragging), speed_kp (stopping gain), safety_area (bbox area fraction where the car fully stops; the yellow dashed outline on the camera view is this size), angle_kp, angle_kd, score_threshold, max_detections. Save writes the car profile's pursuit.yaml, Reset re-reads it.
+All on the dashboard, live, as sliders that apply while dragging: speed (throttle cap), speed_kp (stopping gain), safety_area (bbox area fraction where the car fully stops; the yellow dashed outline on the camera view is this size), angle_kp, angle_kd, score_threshold, max_detections. Save writes the values the car is running to the car profile's pursuit.yaml; Reset and Load re-read it. The settings code, the `/drive` message and the camera decode are the driver's shared ones (`scripts/labkit.py`, `neoracer_ros2_driver/imaging.py`), the same as the wall follow dashboard uses.
 
 ## Known conflicts on the car
 
