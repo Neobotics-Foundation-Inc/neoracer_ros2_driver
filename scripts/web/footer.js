@@ -4,9 +4,9 @@
    Shows the driver version (filled in when the script is sent) and asks
    the home page on 8080 for the board's firmware version once a minute.
    The firmware span appears only once the board has answered: a car
-   whose board has not answered shows no firmware, never "unknown". A page
-   that is not a flex column becomes one (body.nr-footed), so the footer
-   sits last and at the bottom edge of a body at least one screen tall. */
+   whose board has not answered shows no firmware, never "unknown". On a
+   page that is not a flex column the footer is pinned to the bottom edge
+   (body.nr-footed) and the body keeps room for it. */
 (function () {
   'use strict';
   const PERIOD_MS = 60000;
@@ -17,11 +17,12 @@
   let firmware = null;
   document.body.append(footer);
 
-  // A page that is not a flex column becomes one, with the footer last and
-  // pushed to the bottom edge (body.nr-footed): Safari misplaces an absolute
-  // footer under the pages' constant redraws, and a flex column needs no
-  // padding kept in step with the footer's height.
-  if (getComputedStyle(document.body).display !== 'flex') document.body.classList.add('nr-footed');
+  if (getComputedStyle(document.body).display !== 'flex') {
+    document.body.classList.add('nr-footed');
+    const room = () => { document.body.style.paddingBottom = `${footer.offsetHeight}px`; };
+    room();
+    window.addEventListener('resize', room);
+  }
 
   // The board answers "ProjectVer=<build>, Proto=<version>"; the span reads
   // the version out of the build name ("NEORACER_V1.2-20260714-gab06ac4"
