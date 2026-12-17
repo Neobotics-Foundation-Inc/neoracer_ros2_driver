@@ -6,22 +6,15 @@ import json
 from pathlib import Path
 import sys
 import threading
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 import urllib.request
 
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parent.parent / 'scripts'
-# The lab dashboards, one folder each under scripts/dashboards/.
-DASHBOARDS = ('wallfollow', 'camlabel', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop')
-# Script folders searched by load_script, in order.
-SCRIPT_DIRS = (
-    SCRIPTS,
-    SCRIPTS / 'calibration',
-    SCRIPTS / 'validation',
-    SCRIPTS / 'dashboards',
-    *(SCRIPTS / 'dashboards' / name for name in DASHBOARDS),
-)
+# Script folders searched by load_script, in order. A lab dashboard's own
+# folder is not among them: load_dashboard reads those.
+SCRIPT_DIRS = (SCRIPTS, SCRIPTS / 'calibration', SCRIPTS / 'validation', SCRIPTS / 'dashboards')
 
 
 def load_script(name: str) -> ModuleType:
@@ -44,6 +37,40 @@ def load_script(name: str) -> ModuleType:
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def load_dashboard(name: str, script: str | None = None) -> ModuleType:
+    """
+    Import scripts/dashboards/<name>/<name>.py, registered under the script's stem.
+
+    `script` names the file when it differs from the folder, as webteleop's
+    teleop.py does.
+    """
+    path = SCRIPTS / 'dashboards' / name / (script or f'{name}.py')
+    existing = sys.modules.get(path.stem)
+    if existing is not None and Path(getattr(existing, '__file__', '') or '').resolve() == path:
+        return existing
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[path.stem] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_launch(name: str) -> ModuleType:
+    """Import launch/<name>.launch.py (not registered: launch files are read, never imported)."""
+    path = SCRIPTS.parent / 'launch' / f'{name}.launch.py'
+    spec = importlib.util.spec_from_file_location(f'{name}_launch', path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def completed(stdout: str = '', returncode: int = 0, stderr: str = '') -> SimpleNamespace:
+    """Stand in for the subprocess.CompletedProcess a fake run returns."""
+    return SimpleNamespace(stdout=stdout, returncode=returncode, stderr=stderr)
 
 
 def load_controller() -> ModuleType:
@@ -69,19 +96,23 @@ def load_controller() -> ModuleType:
         sys.modules.pop('neoracer_ros2_driver.controller', None)
 
 
-def post_json(handler: type, path: str, body: dict) -> bytes:
+def post_json(
+    handler: type, path: str, body: dict, headers: dict[str, str] | None = None
+) -> bytes:
     """
     Serve a dashboard's Handler on a free local port, POST `body` as JSON and return the reply.
 
     json.dumps writes a float NaN as NaN and infinity as Infinity, and
     json.loads reads them back, so a test posts what a request made by hand
-    can carry.
+    can carry. `headers` go on the request, for an Origin header.
     """
     server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         url = f'http://127.0.0.1:{server.server_address[1]}{path}'
-        request = urllib.request.Request(url, data=json.dumps(body).encode(), method='POST')
+        request = urllib.request.Request(
+            url, data=json.dumps(body).encode(), method='POST', headers=headers or {}
+        )
         with urllib.request.urlopen(request, timeout=5) as reply:
             return reply.read()
     finally:

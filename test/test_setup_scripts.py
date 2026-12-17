@@ -25,6 +25,7 @@ import subprocess
 import sys
 
 from conftest import load_script
+from neoracer_ros2_driver import apps
 import pytest
 import yaml
 
@@ -565,8 +566,8 @@ class TestStudentLibraryAndLabs:
         assert result.returncode == 0, result.stdout + result.stderr
         clones = [c for c in calls if c.startswith('git clone') and 'neoracer-labs' in c]
         assert len(clones) == 1
-        assert f'--branch {pin or "v0.9.0-neobotics"} ' in clones[0]
-        assert f'Fetching labs ({pin or "v0.9.0-neobotics"})...' in result.stdout
+        assert f'--branch {pin or "v0.9.2-neobotics"} ' in clones[0]
+        assert f'Fetching labs ({pin or "v0.9.2-neobotics"})...' in result.stdout
 
     @pytest.mark.parametrize('refresh', [None, '0'])
     def test_a_rerun_leaves_the_labs_alone_and_does_not_fetch_them(self, tmp_path, refresh):
@@ -846,9 +847,8 @@ class TestSudoers:
     def test_every_unit_in_the_file_is_installed(self):
         named = {unit for _, unit in self.rules()}
         shipped = {p.name for p in SCRIPTS.glob('neoracer-*.service')}
-        shipped |= {
-            p.name[: -len('.in')] for p in (SCRIPTS / 'dashboards').glob('*/neoracer-*.service.in')
-        }
+        # The dashboards' units are rendered from the registry at install.
+        shipped |= {f"{a['unit']}.service" for a in apps.all_apps() if a.get('dir')}
         assert named <= shipped, named - shipped
 
     def test_setup_checks_the_file_before_installing_it(self):
@@ -969,7 +969,9 @@ class TestSetupScript:
         assert 'git clone' not in text and 'git fetch' not in text
 
     def test_verifies_every_substitution_token(self, text):
-        for token in ('@DIR@', 'Environment=HOME='):
+        # A template that stops carrying a token has changed shape; installing
+        # the result anyway would point the unit at the wrong directory.
+        for token in ('@NAME@', '@PORT@', '@DIR@', '@SCRIPT@', 'Environment=HOME='):
             assert token in text
 
     def test_does_not_add_a_discovery_range(self, text):
@@ -980,19 +982,29 @@ class TestSetupScript:
         r = run_setup(tmp_path, tmp_path / 'units', RACECAR_DASHBOARDS='0')
         assert r.returncode == 0 and 'skipping' in r.stdout
 
-    def test_ships_the_seven_dashboards(self, text):
-        listed = text.split('DASHBOARDS=(', 1)[1].split(')', 1)[0].split()
-        assert listed == list(TABLE)
+    def test_dashboards_come_from_the_app_registry(self, text):
+        assert '"$APPS_PY" list --where dir' in text
+        assert 'DASHBOARDS=(' not in text
+        assert [a['id'] for a in apps.all_apps() if a.get('dir')] == list(TABLE)
+
+    def test_one_template_for_every_dashboard(self):
+        body = (DASH / 'neoracer-app.service.in').read_text()
+        assert '/opt/ros/humble' in body and 'jazzy' not in body
+        assert '(port @PORT@)' in body
+        assert body.count('@DIR@') == 2
+        assert 'exec python3 @DIR@/@SCRIPT@' in body
+        assert 'After=neoracer-teleop.service' in body
+        # Like the 8080, 8088 and 8091 units: the data root is known at start.
+        assert 'Wants=neoracer-data.service' in body
+        assert 'After=neoracer-data.service' in body
+        assert 'EnvironmentFile=-/run/racecar/environment' in body
+        assert not list(DASH.glob('*/neoracer-*.service.in'))
 
     @pytest.mark.parametrize('name', list(TABLE))
-    def test_each_template_and_script_carry_the_shared_port(self, name):
-        body = (DASH / name / f'neoracer-{name}.service.in').read_text()
-        assert '/opt/ros/humble' in body and 'jazzy' not in body
-        assert f'(port {TABLE[name]})' in body
-        assert body.count('@DIR@') == 2
-        assert f'exec python3 @DIR@/{STEMS[name]}.py' in body
+    def test_each_script_reads_its_port_from_the_registry(self, name):
         script = (DASH / name / f'{STEMS[name]}.py').read_text()
-        assert re.search(rf'^PORT = {TABLE[name]}$', script, re.M)
+        assert re.search(rf"^PORT = apps\.port\('{name}'\)$", script, re.M)
+        assert apps.port(name) == TABLE[name]
 
     def test_installs_rendered_units_and_reruns_quietly(self, tmp_path):
         units = tmp_path / 'units'
@@ -1000,10 +1012,13 @@ class TestSetupScript:
         r = run_setup(tmp_path, units)
         assert r.returncode == 0, r.stdout + r.stderr
         tree = tmp_path / 'dashboards'
-        for name in TABLE:
+        for name, port in TABLE.items():
             body = (units / f'neoracer-{name}.service').read_text()
             assert f'WorkingDirectory={tree / name}' in body
             assert f'exec python3 {tree / name}/{STEMS[name]}.py' in body
+            assert f'(port {port})' in body
+            assert 'Description=NeoRacer ' in body and '@' not in body
+            assert 'ROS_AUTOMATIC_DISCOVERY_RANGE' not in body
             assert f'racecar service start {name}' in r.stdout
         again = run_setup(tmp_path, units)
         assert again.stdout.count('already up to date') == len(TABLE)

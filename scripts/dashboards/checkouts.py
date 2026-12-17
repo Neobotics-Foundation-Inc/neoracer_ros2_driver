@@ -44,20 +44,17 @@ import subprocess
 import sys
 from typing import Any
 
-from neoracer_ros2_driver import car_profile, data_root
+from neoracer_ros2_driver import apps, car_profile, data_root
 import yaml
 
 HERE = Path(__file__).resolve().parent
 MIGRATED = '.migrated'
-# id: (old repository, the name of its yaml, tuning and log folder)
+# id: (old repository, the name of its yaml, tuning and log folder). Each old
+# repository was named after its script, which config/apps.yaml still names.
 DASHBOARDS = {
-    'wallfollow': ('wallfollow_dashboard', 'wallfollow'),
-    'camlabel': ('camlabel_dashboard', 'camlabel'),
-    'pursuit': ('pursuit_dashboard', 'pursuit'),
-    'eps': ('eps_dashboard', 'eps'),
-    'smartfollow': ('smartfollow_dashboard', 'smartfollow'),
-    'linefollow': ('linefollow_dashboard', 'linefollow'),
-    'webteleop': ('teleop_dashboard', 'teleop'),
+    a['id']: (f"{Path(a['script']).stem}_dashboard", Path(a['script']).stem)
+    for a in apps.all_apps()
+    if a.get('dir')
 }
 # What eps kept beside its code: the session ledger, its archives, and the
 # mark that the starting point is set.

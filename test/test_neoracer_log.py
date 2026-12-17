@@ -251,6 +251,15 @@ class TestConfig:
         path.write_text('# a comment\nDIR=/data\n\n')
         assert rl.load_config(path) == {'DIR': '/data'}
 
+    def test_files_live_in_the_car_profile(self, car_profile_dir):
+        assert rl.config_file() == car_profile_dir / 'log.conf'
+        assert rl.state_file() == car_profile_dir / 'log.state'
+
+    def test_default_path_is_the_profile(self, car_profile_dir):
+        rl.save_config({'DIR': '/data'})
+        assert rl.load_config() == {'DIR': '/data'}
+        assert [f.name for f in car_profile_dir.iterdir()] == ['log.conf']
+
 
 class TestState:
     def test_roundtrip(self, tmp_path):
@@ -327,16 +336,12 @@ class TestCli:
         with pytest.raises(SystemExit):
             rl.build_parser().parse_args(['start', '--storage', 'leveldb'])
 
-    def test_start_refuses_a_storage_the_car_lacks(self, tmp_path, monkeypatch, capsys):
-        monkeypatch.setattr(rl, 'STATE_FILE', tmp_path / 'absent')
+    def test_start_refuses_a_storage_the_car_lacks(self, monkeypatch, capsys):
         monkeypatch.setattr(rl, 'load_config', lambda *a, **k: {'STORAGE': 'leveldb'})
         assert rl.main(['start']) == 1
         assert "storage 'leveldb' is not one this car can record" in capsys.readouterr().err
 
-    def test_start_refuses_when_exclude_drops_every_named_topic(
-        self, tmp_path, monkeypatch, capsys
-    ):
-        monkeypatch.setattr(rl, 'STATE_FILE', tmp_path / 'absent')
+    def test_start_refuses_when_exclude_drops_every_named_topic(self, monkeypatch, capsys):
         monkeypatch.setattr(rl, 'load_config', lambda *a, **k: {})
         assert rl.main(['start', '--topics', '/scan', '--exclude', '/sc.*']) == 1
         assert 'nothing to record' in capsys.readouterr().err
@@ -353,7 +358,6 @@ class TestCli:
             def __init__(self, argv, **kwargs):
                 started.update(kwargs, argv=argv)
 
-        monkeypatch.setattr(rl, 'STATE_FILE', tmp_path / 'log.state')
         monkeypatch.setattr(rl, 'load_config', lambda *a, **k: {})
         monkeypatch.setattr(rl, 'choose_storage', lambda *a: ('mcap', ''))
         monkeypatch.setattr(rl, 'bandwidth_warning', lambda *a: None)
@@ -380,22 +384,19 @@ class TestCli:
         args = rl.build_parser().parse_args(['stop'])
         assert args.timeout == 15.0
 
-    def test_status_reports_not_recording(self, tmp_path, monkeypatch, capsys):
-        monkeypatch.setattr(rl, 'STATE_FILE', tmp_path / 'absent')
+    def test_status_reports_not_recording(self, capsys):
         assert rl.main(['status']) == 0
         assert 'not recording' in capsys.readouterr().out
 
-    def test_status_json_when_idle(self, tmp_path, monkeypatch, capsys):
-        monkeypatch.setattr(rl, 'STATE_FILE', tmp_path / 'absent')
+    def test_status_json_when_idle(self, capsys):
         rl.main(['status', '--json'])
         assert json.loads(capsys.readouterr().out) == {'recording': False}
 
-    def test_stale_state_is_cleared(self, tmp_path, monkeypatch):
+    def test_stale_state_is_cleared(self, tmp_path):
         # A recorder killed by a reboot leaves state behind; treating that as
         # "recording" would make stop and status lie.
-        path = tmp_path / 'log.state'
-        rl.write_state({'pid': 999999, 'bag': str(tmp_path / 'b'), 'started': 0}, path)
-        monkeypatch.setattr(rl, 'STATE_FILE', path)
+        path = rl.state_file()
+        rl.write_state({'pid': 999999, 'bag': str(tmp_path / 'b'), 'started': 0})
         assert rl.active_state() is None
         assert rl.read_state(path) is None
 

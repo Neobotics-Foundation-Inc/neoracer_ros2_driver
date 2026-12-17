@@ -2,6 +2,7 @@
 
 import gzip
 import http.client
+from http.server import ThreadingHTTPServer
 import json
 import math
 from pathlib import Path
@@ -127,12 +128,6 @@ class TestMapsFromDisk:
 
 
 class TestLiveData:
-    def test_laser_mount(self, mv):
-        assert mv.laser_mount(None) is None
-        frames = {'laser_x_mm': 238.3, 'laser_y_mm': 0.0, 'laser_yaw_deg': 180.0}
-        x, y, yaw = mv.laser_mount(frames)
-        assert (x, y) == pytest.approx((0.2383, 0.0)) and yaw == pytest.approx(math.pi)
-
     def test_scan_to_map_places_returns(self, mv):
         # Car at (1, 0) facing +y; laser 0.2 m ahead, facing aft. Beam 0 (the laser's +x)
         # points down -y from the laser at (1, 0.2): 1 m out lands at (1, -0.8).
@@ -346,16 +341,18 @@ class BusyJob:
 def server(mv, root):
     mv.Handler.viewer = FakeViewer()
     mv.Handler.job = BusyJob()
-    srv = mv.ThreadingHTTPServer(('127.0.0.1', 0), mv.Handler)
+    srv = ThreadingHTTPServer(('127.0.0.1', 0), mv.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv
     srv.shutdown()
     srv.server_close()
 
 
-def request(srv, method, path, body=None):
+def request(srv, method, path, body=None, headers=None):
     conn = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=5)
-    conn.request(method, path, body=None if body is None else json.dumps(body))
+    conn.request(
+        method, path, body=None if body is None else json.dumps(body), headers=headers or {}
+    )
     res = conn.getresponse()
     data = res.read()
     conn.close()
@@ -416,6 +413,12 @@ class TestHttp:
         res, _ = request(server, 'POST', '/api/trail/clear', {})
         assert res.status == 200 and mv.Handler.viewer.cleared == 1
 
+    def test_a_post_from_another_site_is_refused(self, mv, server):
+        pose, foreign = {'x': 1, 'y': 2, 'yaw': 0.5}, {'Origin': 'http://evil.example'}
+        res, data = request(server, 'POST', '/api/pose', pose, foreign)
+        assert res.status == 403 and data == b'Not allowed from this page.'
+        assert mv.Handler.viewer.poses == []
+
     def test_unknown_path(self, server):
         assert request(server, 'GET', '/nope')[0].status == 404
         assert request(server, 'POST', '/nope', {})[0].status == 404
@@ -437,9 +440,11 @@ class TestNeoRacerPage:
     def test_uses_only_icons_the_shared_set_has(self, mv, page):
         icons = (mv.webui.WEB_DIR / 'icons.svg').read_text()
         ids = set(re.findall(r'<symbol id="([\w-]+)"', icons))
-        # Icons in the markup, the status pills' icons, and each button's glyph.
+        # Icons in the markup, the status pills' icons (the kit's STATUS_ICON
+        # in ui.js, which the page's pills draw), and each button's glyph.
+        kit = (mv.webui.WEB_DIR / 'ui.js').read_text()
         used = set(re.findall(r'icons\.svg#([\w-]+)"', page))
-        used |= set(re.findall(r"(?:ok|warn|err|off): '([\w-]+)'", page))
+        used |= set(re.findall(r"(?:ok|warn|err|off|info): '([\w-]+)'", kit))
         used |= set(re.findall(r", '([\w-]+)'\)\);", page))
         assert {'plus', 'check', 'save', 'target', 'layers'} <= used
         assert used <= ids, used - ids

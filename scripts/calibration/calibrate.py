@@ -71,16 +71,18 @@ STEERING_SETUP = (
     'Use a clear area of about 3 by 3 meters surrounded by walls or furniture.\n' + DEADMAN
 )
 DYNAMICS_SETUP = (
-    'Use a clear straight path of about 4 meters with walls or furniture nearby.\n'
+    'Use a clear straight path of about 5 meters with walls or furniture nearby.\n'
+    'Three runs drive the car backward along the path. Keep 5 meters clear behind the car.\n'
     'Use a clear area of about 3 by 3 meters for driving circles.\n' + DEADMAN
 )
 NOTHING_TO_SET_UP = 'Setup: none. This step is not installed.'
-# calibrate_dynamics.py writes these; per straight run (suffixes 025, 05, 10 for
-# 0.62, 0.75 and 1.0 m/s, upstream's names) and per side.
+# calibrate_dynamics.py writes these; per straight run (suffixes 025, 05, 075, 10
+# for 0.62, 0.75, 0.875 and 1.0 m/s forward and rev025, rev05, rev10 for 0.62,
+# 0.75 and 1.0 m/s in reverse, upstream's names) and per side.
 DYNAMICS_KEYS = tuple(
     [
         f'{name}_{tag}'
-        for tag in ('025', '05', '10')
+        for tag in ('025', '05', '075', '10', 'rev025', 'rev05', 'rev10')
         for name in ('steady_speed_mps', 'rise_90_s', 'stop_distance_mm', 'stop_time_s')
     ]
     + [

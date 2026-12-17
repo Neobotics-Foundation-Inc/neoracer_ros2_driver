@@ -1,7 +1,7 @@
 """
 Unit tests for scripts/health_watch.py and the shake and poke steps in scripts/health.py.
 
-Ported from upstream's test_health_watch.py at v0.9.1. The inputs are the
+Ported from upstream's test_health_watch.py at v0.9.2. The inputs are the
 Jetson's: the kernel lines a tegra-xusb port logs, the SoC's over-current
 counters in place of the throttle bits, the INA3221 input rail in place of
 the Pi's 5 V input, the controller's link report keys, a 30 Hz /scan and no
@@ -38,6 +38,9 @@ class TestKernelEvents:
             ('usb 2-1-port2: over-current condition', 'usb'),
             ('nvme nvme0: I/O tag 591 (824f) QID 3 timeout, completion polled', 'nvme'),
             ('pcieport 0005:00:00.0: AER: Corrected error received: 0005:01:00.0', 'pcie'),
+            ('Buffer I/O error on dev nvme0n1p1, logical block 0', 'nvme'),
+            ('nvme nvme0: Identify Controller failed (-4)', 'nvme'),
+            ('tegra194-pcie 14160000.pcie: link reset', 'pcie'),
         ],
     )
     def test_faults(self, line, kind):
@@ -54,6 +57,10 @@ class TestKernelEvents:
     )
     def test_ordinary_lines(self, line):
         assert watch.kernel_event(line) is None
+
+    def test_health_uses_the_same_patterns(self):
+        assert health.NVME_ERROR == watch.NVME_ERROR
+        assert health.PCIE_ERROR == watch.PCIE_ERROR
 
     def test_no_under_voltage_pattern(self):
         # The Jetson's kernel logs no such line; the input rail thread watches the supply.

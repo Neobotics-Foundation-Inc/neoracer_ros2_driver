@@ -24,9 +24,10 @@ level, lower under load and higher at rest, does not cycle in and out of
 it. Stale or implausible readings never warn, and an implausible reading
 never counts in the median, so the board's reading on USB power alone,
 about 1 V, never pulls the median down once a pack is connected. Every
-reading is appended to a CSV under <data root>/health/battery/, flushed per
-line so a power cut loses at most one. Runs as neoracer-battery-guard.service,
-independent of teleop.
+reading is appended to a CSV under <data root>/health/battery/ from a writer
+thread, flushed per line, so a drive that stalls never holds up the level and
+a power cut loses at most the rows still queued. Runs as
+neoracer-battery-guard.service, independent of teleop.
 
 Bench check from the driver folder, with the service stopped:
 --warn-cell-volts 4.3 raises the first level above the pack voltage for the
@@ -40,7 +41,7 @@ import argparse
 from collections import deque
 from collections.abc import Sequence
 import csv
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import logging
 from math import isfinite
 import os
@@ -57,7 +58,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from battery_alert import Announcer  # noqa: E402
 import battery_display  # noqa: E402
-from neoracer_ros2_driver import car_profile, data_root  # noqa: E402
+from neoracer_ros2_driver import battery, data_root  # noqa: E402
 from neoracer_ros2_driver.battery import (  # noqa: E402
     BatteryConfig,
     CapacityLearner,
@@ -248,7 +249,13 @@ def csv_name(stamp: str, bench: bool) -> str:
 
 
 class CsvLog:
-    """Append rows to a CSV, flushed and synced per row so a power cut loses at most one."""
+    """
+    Append rows to a CSV from a writer thread, flushed and synced per row.
+
+    write() only queues the row. A data drive that stalls (an NVMe sync can
+    block for 30 s) then holds up the log, never the guard's tick or its
+    /battery/estimate. A power cut loses at most the rows still queued.
+    """
 
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -256,16 +263,27 @@ class CsvLog:
         self.path = path
         self._file: IO[str] = open(path, 'a', newline='', buffering=1)
         self._writer = csv.writer(self._file, lineterminator='\n')
+        self._rows: queue.Queue[list[Any] | None] = queue.Queue()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
         if new:
             self.write(CSV_FIELDS)
 
     def write(self, row: Sequence[Any]) -> None:
-        self._writer.writerow(row)
-        self._file.flush()
-        os.fsync(self._file.fileno())
+        self._rows.put(list(row))
 
-    def close(self) -> None:
-        self._file.close()
+    def _run(self) -> None:
+        while (row := self._rows.get()) is not None:
+            self._writer.writerow(row)
+            self._file.flush()
+            os.fsync(self._file.fileno())
+
+    def close(self, timeout: float = 5.0) -> None:
+        """Write what is queued, waiting at most `timeout`, then close the file."""
+        self._rows.put(None)
+        self._thread.join(timeout)
+        if not self._thread.is_alive():
+            self._file.close()
 
 
 def csv_row(sample: Sample | None, guard: Guard, event: str) -> list[str]:
@@ -288,16 +306,13 @@ def csv_row(sample: Sample | None, guard: Guard, event: str) -> list[str]:
 def load_config(
     warn_cell_volts: float | None = None, floor_cell_volts: float | None = None
 ) -> BatteryConfig:
-    """Return config/battery.yaml with the car profile's override on top."""
-    from ament_index_python.packages import get_package_share_directory
-
-    config_dir = Path(get_package_share_directory('neoracer_ros2_driver')) / 'config'
-    params = car_profile.node_params('battery', 'battery_guard', config_dir)
+    """Return the battery settings, with --warn-cell-volts and --floor-cell-volts on top."""
+    cfg = battery.load_config()
     if warn_cell_volts is not None:
-        params['warn_cell_volts'] = warn_cell_volts
+        cfg = replace(cfg, warn_cell_volts=warn_cell_volts)
     if floor_cell_volts is not None:
-        params['floor_cell_volts'] = floor_cell_volts
-    return BatteryConfig.from_params(params)
+        cfg = replace(cfg, floor_cell_volts=floor_cell_volts)
+    return cfg
 
 
 def main(argv: list[str] | None = None) -> int:

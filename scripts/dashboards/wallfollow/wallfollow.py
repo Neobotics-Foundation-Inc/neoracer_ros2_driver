@@ -16,21 +16,16 @@ Two forms, selected by `mode` in wallfollow.yaml (file edit only, no UI switch):
   dynamic: steer toward the most open heading in a front arc, with obstacles
            inflated by the car's half-width. side_weight biases one side.
 
-Angles use the student convention (0 = nose, positive = right). The mapping
-from a raw scan angle to that convention is LIDAR_MOUNT_YAW_DEG, read from the
-LakiBeam's mount in frames.yaml; see the constant. /drive steering is negated
-on publish: positive on the wire turns this car left (REP-103, physically
-verified; the car steered mirrored without the negation). Speed feedback comes
-from /odom.
+Angles use the lab convention (0 = nose, positive = right), turned from raw
+scan angles by the car's calibrated lidar yaw; see LASER_YAW. /drive steering
+is negated on publish: positive on the wire turns this car left (REP-103,
+physically verified; the car steered mirrored without the negation). Speed
+feedback comes from /odom.
 """
 
-from collections import deque
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import math
 from pathlib import Path
-import re
-import signal
 import sys
 import threading
 import time
@@ -38,29 +33,19 @@ from typing import Any
 
 from ackermann_msgs.msg import AckermannDriveStamped
 from nav_msgs.msg import Odometry
-from neoracer_ros2_driver import car_profile, data_root, limits
+from neoracer_ros2_driver import apps, frames
 import rclpy
-from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
-import yaml
 
-PORT = 8081
+PORT = apps.port('wallfollow')
 BASE = Path(__file__).resolve().parent
 # The shared styles, fonts and logos are served from scripts/web/ (webui.py).
-# overview.py reads the lidar's mount from frames.yaml for the 8080 page.
 sys.path.insert(0, str(BASE.parents[1]))
-import overview  # noqa: E402, I100
+import labkit  # noqa: E402, I100
 import webui  # noqa: E402
 
-# Shipped defaults stay untouched; saved tuning goes to the per-car file,
-# which loads on top of them, in the car profile (dashboards/<name>.yaml).
-DEFAULTS_PATH = BASE / 'wallfollow.yaml'
-YAML_PATH = car_profile.dashboard_settings('wallfollow')
-LOG_DIR = data_root.current()[0] / 'dashboards' / 'wallfollow'
-
-MAX_SPEED = 1.0  # hard throttle cap, same idea as drive_real.set_max_speed
 SEARCH_STEP = 2  # degrees between candidate headings (dynamic)
 HALF_CLEAR = 0.21  # meters, car half-width plus margin, inflates obstacles
 CENTER_BIAS = 0.006  # score penalty per degree off-center, stops ping-pong
@@ -69,101 +54,46 @@ CENTER_BIAS = 0.006  # score penalty per degree off-center, stops ping-pong
 LIVE_HALF_DEG = 135.0
 
 
-def lidar_mount_yaw_deg(config_dir: Path | None = None) -> float:
-    """
-    Return the raw scan angle that points at the car's nose, in degrees.
-
-    The NeoRacer's LakiBeam faces forward: scan zero is the nose, over 360
-    degrees at 1440 points, with the rear 90 degrees blank. frames.yaml holds
-    its measured mount yaw (laser_yaw_deg, positive turns left), with the car
-    profile's value on top, which is where the lidar calibration writes it.
-    A ray at raw angle r points at r + laser_yaw in base_link, so the nose is
-    at raw -laser_yaw. config_dir None reads the installed config, as the
-    8080 overview does; a config that cannot be read gives 0.
-    """
-    return -math.degrees(overview.laser_mount_from_config(config_dir)[2])
-
-
-# Raw scan angle that points at the car's nose, in degrees:
-#
-#     student_deg = LIDAR_MOUNT_YAW_DEG - raw_deg
-#
-# Upstream's RPLIDAR faces aft and uses 180 here. Nothing else assumes a
-# sweep width: indices come from the message's own angle_min and
-# angle_increment and wrap modulo the point count, which is right for the
-# LakiBeam's full turn; its blank rear rays read as open space.
-LIDAR_MOUNT_YAW_DEG = lidar_mount_yaw_deg()
+# The lidar's yaw in base_link from the car's frames (config/frames.yaml, with
+# the car profile's calibrated value on top): about 0 on the NeoRacer, whose
+# LakiBeam faces forward. Lab angles are 0 at the nose and positive to the
+# car's right (frames.student_deg); nothing here assumes a sweep width.
+# Indices wrap modulo the point count, which is right for the LakiBeam's full
+# turn; its blank rear rays read as open space.
+LASER_YAW = frames.laser_mount()[2]
 
 _lock = threading.Lock()
-_params: dict = {}
+_marks = labkit.Marks()
 _state: dict = {'scan': [], 'hist': [], 'overlay': {}, 'enc_speed': 0.0}
-_hist: deque = deque(maxlen=600)
-# Full rows behind the live chart. POST /logs/save snapshots this to a csv,
-# so a saved log is exactly what was on the screen.
-_rows: deque = deque(maxlen=600)
-# Parameter-change markers [t, label] shown on the charts, so a run can be
-# judged before vs after a tuning change. Saved into logs as "# mark" lines.
-_marks: deque = deque(maxlen=40)
-_T0 = time.monotonic()
+
+TUNE_KEYS = (
+    'speed',
+    'kp',
+    'kd',
+    'speed_kp',
+    'speed_kd',
+    'window',
+    'lookahead',
+    'look_angle',
+    'width',
+    'side_weight',
+)
 
 
-def _now() -> float:
-    return round(time.monotonic() - _T0, 2)
+def _clean(p: dict[str, Any]) -> None:
+    """Clamp the speed; read the mode as 0 static or 1 dynamic. Caller holds _lock."""
+    p['speed'] = labkit.clamp_speed(p['speed'])
+    # Older yamls spell the mode out.
+    p['mode'] = 1 if str(p['mode']).strip() in ('1', 'dynamic') else 0
 
 
-def _add_mark(label: str) -> None:
-    # Coalesce rapid updates (the speed slider fires while dragging).
-    if (
-        _marks
-        and _now() - _marks[-1][0] < 1.0
-        and _marks[-1][1].split(' ')[0] == label.split(' ')[0]
-    ):
-        _marks[-1] = [_now(), label]
-    else:
-        _marks.append([_now(), label])
-
-
-def set_max_speed(speed: float) -> float:
-    """
-    Clamp throttle to [0, MAX_SPEED].
-
-    Every speed that leaves this program passes through here, so /drive can
-    never carry more than 1.0.
-    """
-    return max(0.0, min(MAX_SPEED, float(speed)))
-
-
-def load_params() -> None:
-    with _lock:
-        before = dict(_params)
-        _params.update(yaml.safe_load(DEFAULTS_PATH.read_text()))
-        if YAML_PATH.exists():
-            _params.update(limits.drop_non_finite(yaml.safe_load(YAML_PATH.read_text()) or {}))
-        _params['speed'] = set_max_speed(_params['speed'])
-        _params.setdefault('lookahead', 3.0)  # older yaml files lack these keys
-        _params.setdefault('max_mps', 4.0)
-        _params.setdefault('speed_kp', 0.18)
-        _params.setdefault('speed_kd', 0.05)
-        # 0 = static, 1 = dynamic. Older yamls spell the mode out.
-        _params['mode'] = 1 if str(_params['mode']).strip() in ('1', 'dynamic') else 0
-        if before and before != _params:
-            _add_mark('yaml load')
-
-
-def save_params() -> None:
-    """Rewrite the numeric values in place so the yaml comments survive."""
-    if not YAML_PATH.exists():
-        car_profile.write_text(YAML_PATH, DEFAULTS_PATH.read_text())
-    text = YAML_PATH.read_text()
-    with _lock:
-        for k, v in _params.items():
-            if k == 'mode':
-                continue
-            if re.search(rf'(?m)^{k}:', text):
-                text = re.sub(rf'(?m)^{k}:\s*[-\d.eE+]+', f'{k}: {v}', text)
-            else:
-                text += f'{k}: {v}\n'
-    car_profile.write_text(YAML_PATH, text)
+# Shipped defaults in wallfollow.yaml; saved tuning in the car profile
+# (dashboards/wallfollow.yaml), loaded on top.
+TUNING = labkit.Tuning(
+    'wallfollow', BASE / 'wallfollow.yaml', TUNE_KEYS, _lock, _marks, clean=_clean, fixed=('mode',)
+)
+_params = TUNING.params
+LOG = labkit.RunLog('wallfollow', 't,error,steer,speed_cmd,speed_ms', _marks, maxlen=600)
 
 
 class WallFollowNode(Node):
@@ -186,14 +116,13 @@ class WallFollowNode(Node):
     @staticmethod
     def _index_at(msg: LaserScan, deg: float) -> int:
         """Ray index for a student angle (0 = nose, positive = right)."""
-        raw = math.radians(LIDAR_MOUNT_YAW_DEG - deg)
+        raw = frames.raw_rad(deg, LASER_YAW)
         return round((raw - msg.angle_min) / msg.angle_increment) % len(msg.ranges)
 
     @staticmethod
     def _student_deg(msg: LaserScan, i: int) -> float:
-        """Student angle of ray `i`, wrapped to (-180, 180]."""
-        raw = math.degrees(msg.angle_min + i * msg.angle_increment)
-        return (LIDAR_MOUNT_YAW_DEG - raw + 180.0) % 360.0 - 180.0
+        """Lab angle of ray `i`, -180 to 180."""
+        return frames.student_deg(msg.angle_min + i * msg.angle_increment, LASER_YAW)
 
     def _mean_at(self, msg: LaserScan, deg: float, window: float) -> float:
         """Average range (m) in a `window`-deg cone at `deg` (0 = nose, + = right)."""
@@ -295,17 +224,14 @@ class WallFollowNode(Node):
             self._speed_cmd = max(0.0, min(1.0, p['speed'] + self._trim))
         self._last_speed_error = serr
 
-        out = AckermannDriveStamped()
-        out.drive.speed = set_max_speed(self._speed_cmd)
         # With the slider at 0 the steering is 0 too, so the servo holds still
         # until the car is asked to move. The overlay and the log below keep
         # the controller's own command, so a car on a stand shows its numbers.
-        out.drive.steering_angle = 0.0 if stopped else float(-cmd)  # wire positive = left
-        self._pub.publish(out)
+        self._pub.publish(labkit.drive_msg(self._speed_cmd, cmd, stopped=stopped))
 
-        t = _now()
-        _rows.append(f'{t},{error:.4f},{cmd:.4f},{self._speed_cmd:.3f},{self._enc:.3f}\n')
-        _hist.append([t, round(error, 4)])
+        t = labkit.now()
+        LOG.rows.append(f'{t},{error:.4f},{cmd:.4f},{self._speed_cmd:.3f},{self._enc:.3f}\n')
+        LOG.hist.append([t, round(error, 4)])
         overlay.update(
             {
                 'error': round(error, 4),
@@ -313,152 +239,57 @@ class WallFollowNode(Node):
                 'speed_cmd': round(self._speed_cmd, 3),
             }
         )
-        scan = [
-            [round(self._student_deg(msg, i), 1), round(msg.ranges[i], 3)]
-            for i in range(0, len(msg.ranges), 3)
-            if msg.range_min < msg.ranges[i] < msg.range_max
-        ]
+        scan = frames.student_scan(msg, LASER_YAW)
         with _lock:
             _state.update(
                 {
                     'scan': scan,
                     'overlay': overlay,
-                    'hist': list(_hist),
+                    'hist': list(LOG.hist),
                     'marks': list(_marks),
                     'enc_speed': round(self._enc, 3),
                 }
             )
 
 
-def _log_number(name: str) -> int:
-    """Log7.csv -> 7, so lists sort numerically. Anything else sorts first."""
-    m = re.match(r'Log(\d+)\.csv$', name)
-    return int(m.group(1)) if m else 0
-
-
-class Handler(BaseHTTPRequestHandler):
+class Handler(webui.AppHandler):
     def do_GET(self) -> None:
-        asset = webui.static_file(self.path)
-        if asset is not None:
-            self.send_response(200)
-            self.send_header('Content-Type', asset[1])
-            self.send_header('Content-Length', str(len(asset[0])))
-            self.send_header('Cache-Control', webui.CACHE_CONTROL)
-            self.end_headers()
-            self.wfile.write(asset[0])
+        if self.serve_asset():
             return
         # The page also answers with a query string. theme.js reads ?theme=,
         # which a link from another port can carry: each port keeps its own storage.
         if self.path.split('?', 1)[0] == '/':
-            self._send((BASE / 'wallfollow.html').read_bytes(), 'text/html; charset=utf-8')
+            self.page(BASE / 'wallfollow.html')
         elif self.path == '/state':
             with _lock:
                 body = json.dumps({**_state, 'params': _params})
-            self._send(body.encode(), 'application/json')
-        elif self.path == '/logs':
-            names = sorted((f.name for f in LOG_DIR.glob('*.csv')), key=_log_number)
-            self._send(json.dumps(names).encode(), 'application/json')
-        elif self.path.startswith('/logs/'):
-            f = LOG_DIR / Path(self.path).name
-            if f.is_file():
-                self._send(f.read_bytes(), 'text/csv')
-            else:
-                self.send_error(404)
-        else:
+            self.send(200, body.encode(), 'application/json')
+        elif not LOG.get(self):
             self.send_error(404)
 
     def do_POST(self) -> None:
+        if self.refuse_cross_site():
+            return
         if self.path == '/params':
-            body = self.rfile.read(int(self.headers['Content-Length']))
-            data = limits.drop_non_finite(json.loads(body))
-            with _lock:
-                changed = []
-                for k in (
-                    'speed',
-                    'kp',
-                    'kd',
-                    'speed_kp',
-                    'speed_kd',
-                    'window',
-                    'lookahead',
-                    'look_angle',
-                    'width',
-                    'side_weight',
-                ):
-                    if k in data:
-                        v = float(data[k])
-                        if k == 'speed':
-                            v = set_max_speed(v)
-                        if _params.get(k) != v:
-                            _params[k] = v
-                            changed.append(f'{k} {v:g}')
-                if changed:
-                    _add_mark(', '.join(changed))
-        elif self.path == '/logs/save':
-            LOG_DIR.mkdir(parents=True, exist_ok=True)
-            latest = max((_log_number(f.name) for f in LOG_DIR.glob('Log*.csv')), default=0)
-            name = f'Log{latest + 1}.csv'
-            rows = list(_rows)
-            tmin = float(rows[0].split(',')[0]) if rows else 0.0
-            with open(LOG_DIR / name, 'w') as f:
-                f.write('t,error,steer,speed_cmd,speed_ms\n')
-                f.writelines(f'# mark,{t},{label}\n' for t, label in list(_marks) if t >= tmin)
-                f.writelines(rows)
-            self._send(name.encode(), 'text/plain')
+            TUNING.update(self.read_json())
+        elif LOG.post(self):
             return
         elif self.path == '/save':
-            save_params()
+            TUNING.save()
         elif self.path == '/load':
-            load_params()
+            TUNING.load()
         else:
             self.send_error(404)
             return
-        self._send(b'ok', 'text/plain')
-
-    def _send(self, body: bytes, ctype: str) -> None:
-        self.send_response(200)
-        self.send_header('Content-Type', ctype)
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, fmt: str, *args: Any) -> None:
-        pass
-
-
-def _spin(node: Node) -> None:
-    try:
-        rclpy.spin(node)
-    except ExternalShutdownException:
-        pass
+        self.send(200, b'ok', 'text/plain')
 
 
 def main() -> None:
-    load_params()
+    TUNING.load()
     rclpy.init()
     node = WallFollowNode()
-    spin = threading.Thread(target=_spin, args=(node,), daemon=True)
-    spin.start()
-    server = HTTPServer(('0.0.0.0', PORT), Handler)
-
-    # rclpy.init() installs SIGINT/SIGTERM handlers that shut the ROS context
-    # down but leave serve_forever() blocked, so the process outlives the
-    # signal until systemd's TimeoutStopSec expires and SIGKILLs it. Take the
-    # signals back. shutdown() has to run off the serving thread or it
-    # deadlocks waiting for the loop it is called from.
-    def stop(*_: Any) -> None:
-        threading.Thread(target=server.shutdown, daemon=True).start()
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
-
     print(f'Wall-follow dashboard on http://0.0.0.0:{PORT} (mode={_params["mode"]})')
-    server.serve_forever()
-
-    # Unwind the ROS wait before the interpreter tears the context down;
-    # otherwise the spin thread aborts the process from C++.
-    rclpy.shutdown()
-    spin.join(timeout=2)
+    webui.serve(PORT, Handler, spin=webui.ros_spinner(node), cleanup=webui.ros_shutdown)
 
 
 if __name__ == '__main__':

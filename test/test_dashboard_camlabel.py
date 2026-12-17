@@ -12,7 +12,7 @@ import threading
 import urllib.error
 import urllib.request
 
-from conftest import load_script
+from conftest import load_dashboard
 import cv2
 import numpy as np
 import pytest
@@ -21,7 +21,7 @@ from sensor_msgs.msg import Image
 
 @pytest.fixture(scope='module')
 def cl():
-    return load_script('camlabel')
+    return load_dashboard('camlabel')
 
 
 @pytest.fixture
@@ -44,9 +44,9 @@ def server(cl, dataset):
     srv.server_close()
 
 
-def post(url, body=None):
+def post(url, body=None, headers=None):
     data = json.dumps(body).encode() if body is not None else b''
-    req = urllib.request.Request(url, data=data, method='POST')
+    req = urllib.request.Request(url, data=data, method='POST', headers=headers or {})
     with urllib.request.urlopen(req, timeout=5) as r:
         return r.read()
 
@@ -85,6 +85,26 @@ def test_a_jpeg_frame_is_kept_whole_and_previewed(cl, monkeypatch):
     assert small.shape[:2] == (240, 320)
 
 
+def test_an_undecodable_frame_is_dropped(cl, monkeypatch):
+    # A frame imaging.bgr cannot decode leaves the last good one in place,
+    # so Snap never saves it and the preview never shows it.
+    monkeypatch.setattr(cl, '_cfg', {'preview_width': 320, 'preview_quality': 45})
+    monkeypatch.setattr(cl.Node, '__init__', lambda self, name: None)
+    monkeypatch.setattr(cl.CameraNode, 'create_subscription', lambda *a, **k: None, raising=False)
+    node = cl.CameraNode()
+    good = jpeg_frame()
+    node._cb(good)
+    preview = cl._preview
+    bad = Image()
+    bad.encoding = 'jpeg'
+    bad.width, bad.height = 320, 240
+    bad.data = b'not a jpeg'
+    node._cb(bad)
+    assert cl._live == bytes(good.data)
+    assert cl._preview == preview
+    assert cl._cam_res == [640, 480]
+
+
 def test_snap_then_label_writes_a_yolo_dataset(cl, server, dataset, monkeypatch):
     monkeypatch.setattr(cl, '_live', bytes(jpeg_frame().data))
     assert json.loads(post(server + '/snap')) == {'n': 1}
@@ -108,6 +128,14 @@ def test_a_snap_with_no_frame_yet_is_refused(cl, server, monkeypatch):
     with pytest.raises(urllib.error.HTTPError) as err:
         post(server + '/snap')
     assert err.value.code == 503
+
+
+def test_a_post_from_another_site_is_refused(cl, server, dataset, monkeypatch):
+    monkeypatch.setattr(cl, '_live', bytes(jpeg_frame().data))
+    with pytest.raises(urllib.error.HTTPError) as err:
+        post(server + '/snap', headers={'Origin': 'http://evil.example'})
+    assert err.value.code == 403
+    assert list((dataset / 'unlabeled').glob('*')) == []
 
 
 def test_unlabeled_numbers_are_never_reused(cl, dataset):

@@ -5,9 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Terminal · NeoRacer</title>
 <link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v=6">
-<script src="/ui/theme.js?v=6"></script>
-<script src="/ui/battery.js?v=6" defer></script>
+<link rel="stylesheet" href="/ui/neoracer.css?v={{asset}}">
+<script src="/ui/theme.js?v={{asset}}"></script>
+<script src="/ui/ui.js?v={{asset}}"></script>
+<script src="/ui/api.js?v={{asset}}"></script>
+<script src="/ui/battery.js?v={{asset}}" defer></script>
 <style>
   html, body { height: 100%; }
   body { display: flex; flex-direction: column; overflow: hidden; }
@@ -77,9 +79,9 @@
 // Layout: a tree of terminals and splits, saved on the car so a reload or another
 // device opens the same terminals. Terminals are placed absolutely from the tree and
 // never moved in the page: moving an iframe reloads it and reconnects.
-const $ = (id) => document.getElementById(id);
+const { $, esc, store } = NrUi;
 const MAX_PANES = 8;
-const LOST = 'Lost contact with the car.';
+const { LOST } = NrApi;
 // Scroll bar inside each terminal in the NeoRacer colors: grey thumb, red on hover.
 const PANE_STYLE = `
   .xterm-viewport { scrollbar-color: #55565f #000000; scrollbar-width: thin; }
@@ -89,10 +91,6 @@ const PANE_STYLE = `
   .xterm-viewport::-webkit-scrollbar-thumb:hover { background: #ff0033; }
 `;
 const FONT_SIZES = [10, 11, 12, 13, 14, 16, 18, 20, 24];
-const store = {
-  get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch (err) { return d; } },
-  set: (k, v) => { try { localStorage.setItem(k, v); } catch (err) { /* not remembered */ } },
-};
 let layout = null;
 // -1 until the first load, so a car with no saved layout (version 0) still draws.
 let version = -1;
@@ -344,7 +342,6 @@ function presetRow(p, kind) {
   const del = kind === 'user' ? `<button class="delete" data-del="${esc(p.name)}" title="Delete">x</button>` : '';
   return `<div class="row"><button data-apply="${esc(p.name)}" data-kind="${kind}">${esc(p.name)}</button>${del}</div>`;
 }
-function esc(t) { return String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function renderPresets() {
   const mine = presets.user.length
     ? `<div class="group">Your presets</div>${presets.user.map((p) => presetRow(p, 'user')).join('')}` : '';
@@ -417,7 +414,7 @@ $('import-file').onchange = async () => {
 };
 
 async function post(path, body) {
-  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await NrApi.post(path, body);
   if (r.status === 401) location.reload();
   return r;
 }

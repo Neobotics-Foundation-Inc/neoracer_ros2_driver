@@ -6,26 +6,24 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable
 import http.client
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import json
 import logging
 from pathlib import Path
 import shutil
-import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
-from types import FrameType
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
+from neoracer_ros2_driver import apps
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
 from sensor_msgs.msg import BatteryState
+from std_msgs.msg import String
 
 # The shared web assets and the host readings live beside this file. It is run
 # by path, so its folder goes on the path before they are imported.
@@ -40,47 +38,17 @@ import webui  # noqa: E402
 # Configuration
 # ---------------------------------------------------------------------------
 
-PORT = 8080
+PORT = apps.home_port()
 
-# Home page apps. Core apps start at boot, except Terminal, which starts when
-# opened. The lab dashboards start when opened and stop with Clear apps, through
+# Home page apps, from config/apps.yaml (neoracer_ros2_driver/apps.py). Core
+# apps start at boot, except Terminal, which starts when opened. The lab
+# dashboards start when opened and stop with Clear apps, through
 # `sudo -n systemctl` and the sudoers drop-in /etc/sudoers.d/neoracer.
 # `exclusive` apps publish /drive, so one runs at a time. `needs` names what an
 # app reads: the camera, or inference, which turns the camera on too.
-# fmt: off
-APPS: list[dict[str, Any]] = [
-    {'id': 'terminal', 'name': 'Terminal', 'icon': 'terminal', 'port': 8091,
-     'group': 'core', 'unit': 'neoracer-terminal', 'exclusive': False, 'startable': True,
-     'desc': 'Open a terminal'},
-    {'id': 'jupyter', 'name': 'JupyterLab', 'icon': 'notebook', 'port': 8888,
-     'group': 'core', 'unit': 'neoracer-jupyter', 'exclusive': False, 'startable': False,
-     'desc': 'Notebooks and code'},
-    {'id': 'mapview', 'name': 'Map Viewer', 'icon': 'map', 'port': 8088,
-     'group': 'core', 'unit': 'neoracer-mapview', 'exclusive': False, 'startable': False,
-     'desc': 'Build and load maps'},
-    {'id': 'wallfollow', 'name': 'Wall Follow', 'icon': 'wall', 'port': 8081,
-     'group': 'apps', 'unit': 'neoracer-wallfollow', 'exclusive': True, 'startable': True,
-     'desc': 'Follow walls with the lidar'},
-    {'id': 'camlabel', 'name': 'Camera Label', 'icon': 'tag', 'port': 8082,
-     'group': 'apps', 'unit': 'neoracer-camlabel', 'exclusive': False, 'startable': True,
-     'desc': 'Capture camera frames and label them for training', 'needs': 'camera'},
-    {'id': 'pursuit', 'name': 'Pure Pursuit', 'icon': 'target', 'port': 8083,
-     'group': 'apps', 'unit': 'neoracer-pursuit', 'exclusive': True, 'startable': True,
-     'desc': 'Follow a detected target with the camera', 'needs': 'inference'},
-    {'id': 'eps', 'name': 'Policy Search', 'icon': 'refresh', 'port': 8084,
-     'group': 'apps', 'unit': 'neoracer-eps', 'exclusive': True, 'startable': True,
-     'desc': 'Tune a gap follower from the result of each run'},
-    {'id': 'smartfollow', 'name': 'Smart Follow', 'icon': 'merge', 'port': 8085,
-     'group': 'apps', 'unit': 'neoracer-smartfollow', 'exclusive': True, 'startable': True,
-     'desc': 'Follow a detected car, or the walls when none is in view', 'needs': 'inference'},
-    {'id': 'linefollow', 'name': 'Line Follow', 'icon': 'line', 'port': 8086,
-     'group': 'apps', 'unit': 'neoracer-linefollow', 'exclusive': True, 'startable': True,
-     'desc': 'Follow a colored line with the camera', 'needs': 'camera'},
-    {'id': 'webteleop', 'name': 'Web Teleop', 'icon': 'gamepad', 'port': 8087,
-     'group': 'apps', 'unit': 'neoracer-webteleop', 'exclusive': True, 'startable': True,
-     'desc': 'Drive from the browser with camera and lidar'},
-]
+APPS: list[dict[str, Any]] = apps.all_apps()
 
+# fmt: off
 # Features: parts of the car that cost CPU and can be turned off. The camera
 # and detections are teleop subsystems (scripts/features.py); changing one
 # restarts teleop. Autonomy is its own unit, started from the map viewer.
@@ -95,7 +63,6 @@ FEATURES: list[dict[str, Any]] = [
 # fmt: on
 TELEOP_UNIT = 'neoracer-teleop.service'
 AUTONOMY_UNIT = 'neoracer-autonomy.service'
-AUTONOMY_MODE_FILE = Path.home() / '.config' / 'racecar' / 'autonomy.conf'
 MAP_TOOL = [sys.executable, str(Path(__file__).resolve().parent / 'neoracer_map.py')]
 MAP_TOOL_TIMEOUT_SEC = 180.0
 # Time for the sensors to come up after a teleop restart before autonomy resumes.
@@ -103,7 +70,7 @@ TELEOP_SETTLE_SEC = 10.0
 READY_TIMEOUT_SEC = 1.0
 SYSTEMCTL_TIMEOUT_SEC = 30.0
 RATE_WINDOW_SEC = 3.0
-MAPVIEW_PORT = 8088
+MAPVIEW_PORT = apps.port('mapview')
 # /autonomy/status arrives at 1 Hz; older than this, the node has stopped.
 AUTONOMY_STALE_SEC = 5.0
 # The Data, Junction and Throttling chips.
@@ -234,6 +201,13 @@ class _RateSampler(Node):
         self._battery_sub = self.create_subscription(
             BatteryState, '/battery/state', self._record_battery, 10
         )
+        # Latched as the controller publishes it, so this server reads the
+        # board's firmware version even when it starts after teleop. None
+        # until the board has answered; the footer draws nothing until then.
+        self._firmware: str | None = None
+        self._firmware_sub = self.create_subscription(
+            String, '/controller/firmware', self._record_firmware, latched
+        )
 
     def _record(self, topic: str) -> None:
         now = time.monotonic()
@@ -270,6 +244,15 @@ class _RateSampler(Node):
             return None
         volts, stamp = self._battery
         return volts, time.monotonic() - stamp
+
+    def _record_firmware(self, msg: String) -> None:
+        with self._lock:
+            self._firmware = msg.data or None
+
+    def firmware(self) -> str | None:
+        """Return the board's firmware payload as the controller latched it, or None."""
+        with self._lock:
+            return self._firmware
 
     def _record_autonomy(self, msg: DiagnosticStatus) -> None:
         values = {kv.key: kv.value for kv in msg.values}
@@ -640,6 +623,17 @@ def current_battery() -> dict[str, Any] | None:
     return _battery_host(estimate)
 
 
+def about_view(firmware: str | None) -> dict[str, Any]:
+    """
+    Return the page footer's versions: the driver, and the firmware the controller read.
+
+    `firmware` is the payload on /controller/firmware (`ProjectVer=<build>,
+    Proto=<version>`), passed through as a string; the footer derives its
+    short form. None, never a word, until the board has answered.
+    """
+    return {'driver': webui.driver_version(), 'firmware': firmware or None}
+
+
 NETWORK_KINDS = {'ethernet': 'Ethernet', 'wifi': 'Wi-Fi'}
 
 
@@ -705,14 +699,12 @@ def clock_view(now: float) -> dict[str, Any]:
 
 
 def lab_origin(origin: str | None, host: str | None) -> str | None:
-    """Return `origin` when an app page on this car (its own port) may read /api/battery."""
-    if not origin or not host:
-        return None
-    o, h = urlparse(origin), urlparse(f'//{host}')
-    ports = {a['port'] for a in APPS if a['port']}
-    if o.scheme == 'http' and o.hostname == h.hostname and o.port in ports:
-        return origin
-    return None
+    """
+    Return `origin` when an app page on this car (its own port) may read this server's JSON.
+
+    /api/battery and /api/about answer such a page with the CORS header.
+    """
+    return webui.sibling_origin(origin, host, (a['port'] for a in APPS))
 
 
 # Battery state -> (card status, problem word). Below 10.8 V the board has
@@ -945,11 +937,9 @@ def activate(target: str, run: Callable[..., Any] = subprocess.run) -> tuple[boo
 
 def last_run(path: Path | None = None) -> dict[str, str]:
     """Return the mode and map of the last autonomy run from its mode file, or {}."""
-    try:
-        lines = (path or AUTONOMY_MODE_FILE).read_text().splitlines()
-    except OSError:
-        return {}
-    values = dict(line.split('=', 1) for line in lines if '=' in line)
+    from map_control import read_mode_file
+
+    values = read_mode_file(path)
     mode, name = values.get('AUTONOMY_MODE', ''), values.get('AUTONOMY_MAP', '')
     if mode not in ('mapping', 'localization') or not name:
         return {}
@@ -1139,22 +1129,21 @@ def _refresh_network() -> None:
         _latest_status['network'] = network
 
 
-_last_view = 0.0
+_view = webui.IdleGate(VIEW_IDLE_SEC)
 _wake = threading.Event()
 
 
 def note_view() -> bool:
     """Record a page request; return True when monitoring was idle until now."""
-    global _last_view
-    idle = not viewing()
-    _last_view = time.monotonic()
-    if idle:
+    viewing()
+    opened = _view.touch()
+    if opened:
         _wake.set()
-    return idle
+    return opened
 
 
 def viewing() -> bool:
-    return time.monotonic() - _last_view < VIEW_IDLE_SEC
+    return _view.check()
 
 
 def node_status(
@@ -1306,42 +1295,28 @@ _host_poller = sysinfo.HostPoller()
 _host_lock = threading.Lock()
 
 
-def _read_page(path: Path) -> str:
-    """Read a page on each request, so an edited page shows on the next reload."""
-    try:
-        return path.read_text(encoding='utf-8')
-    except OSError as exc:
-        return f'<!DOCTYPE html><body><pre>{path.name} unreadable: {exc}</pre>'
-
-
-def _load_dashboard_html() -> str:
-    return _read_page(_HTML_PATH)
-
-
-DASHBOARD_HTML = _load_dashboard_html()
-
-
-class DashboardHandler(BaseHTTPRequestHandler):
+class DashboardHandler(webui.AppHandler):
     """
     Serve the pages, their JSON, the camera's latest frame, and /ui/ (shared files).
 
     GET: /, /launch and /health are HTML; /api/status, /api/ready, /api/host,
-    /api/battery, /api/overview and /api/history are JSON; /api/overview/color.jpg
-    is the camera frame. POST: /api/open, /api/feature, /api/clear-apps and
+    /api/battery, /api/about, /api/overview and /api/history are JSON;
+    /api/overview/color.jpg is the camera frame. POST: /api/open, /api/feature, /api/clear-apps and
     /api/clear-log.
     """
 
+    cache = 'no-store'
+
     def do_GET(self) -> None:  # noqa: N802
-        asset = webui.static_file(self.path)
+        if self.serve_asset():
+            return
         # Routes compare the path without its query, so /health?theme=light works.
         route = urlparse(self.path).path
         query = parse_qs(urlparse(self.path).query)
-        if asset is not None:
-            self._send(asset[0], asset[1], webui.CACHE_CONTROL)
-        elif route == '/':
-            self._send(_load_dashboard_html().encode(), 'text/html; charset=utf-8', 'no-store')
+        if route == '/':
+            self.page(_HTML_PATH)
         elif route == '/launch':
-            self._send(_read_page(_LAUNCH_PATH).encode(), 'text/html; charset=utf-8', 'no-store')
+            self.page(_LAUNCH_PATH)
         elif route == '/api/status':
             if note_view():
                 # The cached snapshot may be minutes old; refresh what is cheap,
@@ -1351,72 +1326,47 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 _refresh_network()
             if query.get('refresh') == ['1']:
                 _refresh_apps()
-            self._send_json(
-                200,
+            self.send_json(
                 {
                     **get_status(),
                     'battery': current_battery(),
                     'clock': clock_view(time.time()),
                     'features': features_view(),
-                },
+                }
             )
         elif route == '/api/ready':
             app = next((a for a in APPS if a['id'] == query.get('app', [''])[0]), None)
             if app is None:
-                self._send_json(404, {'ready': False})
+                self.send_json({'ready': False}, 404)
             else:
-                self._send_json(200, {'ready': app_ready(app['port']), 'port': app['port']})
+                self.send_json({'ready': app_ready(app['port']), 'port': app['port']}, 200)
         elif route == '/health':
-            self._serve_health()
+            self.page(_HEALTH_PATH)
         elif route == '/api/host':
             self._serve_host()
         elif route == '/api/battery':
             origin = lab_origin(self.headers.get('Origin'), self.headers.get('Host'))
             cors = {'Access-Control-Allow-Origin': origin, 'Vary': 'Origin'} if origin else {}
-            self._send_json(200, {'battery': current_battery()}, cors)
+            self.send_json({'battery': current_battery()}, 200, cors)
+        elif route == '/api/about':
+            origin = lab_origin(self.headers.get('Origin'), self.headers.get('Host'))
+            cors = {'Access-Control-Allow-Origin': origin, 'Vary': 'Origin'} if origin else {}
+            self.send_json(about_view(_sampler.firmware() if _sampler else None), 200, cors)
         elif route == '/api/overview':
             self._serve_overview()
         elif route == '/api/overview/color.jpg':
             self._serve_frame('color')
         elif route == '/api/history':
             data = overview.history_state(_battery_history, _system_history, time.time())
-            self._send_json(200, data)
+            self.send_json(data)
         else:
             self.send_error(404)
-
-    def _send(self, body: bytes, content_type: str, cache: str | None = None) -> None:
-        self.send_response(200)
-        self.send_header('Content-Type', content_type)
-        self.send_header('Content-Length', str(len(body)))
-        if cache:
-            self.send_header('Cache-Control', cache)
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _send_json(self, code: int, data: Any, headers: dict[str, str] | None = None) -> None:
-        body = json.dumps(data).encode()
-        self.send_response(code)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
-        for key, value in (headers or {}).items():
-            self.send_header(key, value)
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _serve_health(self) -> None:
-        try:
-            body = _HEALTH_PATH.read_bytes()
-        except OSError:
-            self.send_error(404)
-            return
-        self._send(body, 'text/html; charset=utf-8', 'no-store')
 
     def _serve_host(self) -> None:
         with _host_lock:
             data = dict(_host_poller.poll())
         data['battery'] = _battery_host()
-        self._send_json(200, data)
+        self.send_json(data)
 
     def _serve_overview(self) -> None:
         feeds = _overview
@@ -1424,7 +1374,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_error(503)
             return
         feeds.touch()
-        self._send_json(200, feeds.state())
+        self.send_json(feeds.state())
 
     def _serve_frame(self, name: str) -> None:
         feeds = _overview
@@ -1434,26 +1384,27 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if frame is None:
             self.send_error(404)
             return
-        self._send(frame, 'image/jpeg', 'no-store')
+        self.send(200, frame, 'image/jpeg', cache='no-store')
 
     def do_POST(self) -> None:  # noqa: N802
+        if self.refuse_cross_site():
+            return
         route = urlparse(self.path).path
         if route == '/api/clear-apps':
             ok, message = clear_apps()
             _refresh_apps()
             log.info('clear apps: %s', message)
-            self._send_json(200 if ok else 400, {'ok': ok, 'message': message})
+            self.send_json({'ok': ok, 'message': message}, 200 if ok else 400)
             return
         if route == '/api/clear-log':
             ok, message = clear_watchdog_log()
-            self._send_json(200 if ok else 400, {'ok': ok, 'message': message})
+            self.send_json({'ok': ok, 'message': message}, 200 if ok else 400)
             return
         if route not in ('/api/open', '/api/feature'):
             self.send_error(404)
             return
         try:
-            length = int(self.headers.get('Content-Length') or 0)
-            body = json.loads(self.rfile.read(length) or b'{}')
+            body = self.read_json()
             target = str(body.get('app', ''))
             action = str(body.get('action', ''))
             feature, on = str(body.get('feature', '')), bool(body.get('on'))
@@ -1462,15 +1413,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             on = False
         if route == '/api/feature':
             ok, message = change_feature(feature, on, action)
-            self._send_json(200 if ok else 400, {'ok': ok, 'message': message})
+            self.send_json({'ok': ok, 'message': message}, 200 if ok else 400)
             return
         ok, message = open_app(target)
         _refresh_apps()
         log.info('open %s: %s', target, message)
-        self._send_json(200 if ok else 400, {'ok': ok, 'message': message})
-
-    def log_message(self, fmt: str, *args: Any) -> None:
-        """Suppress default per-request logging."""
+        self.send_json({'ok': ok, 'message': message}, 200 if ok else 400)
 
 
 # ---------------------------------------------------------------------------
@@ -1501,47 +1449,30 @@ def main() -> None:
     _sampler = sampler
     _overview = overview.Overview(sampler)
 
-    def _spin_sampler() -> None:
-        try:
-            rclpy.spin(sampler)
-        except (KeyboardInterrupt, SystemExit):
-            pass
-        except Exception:  # noqa: BLE001
-            log.exception('rclpy.spin terminated')
-
-    spinner = threading.Thread(target=_spin_sampler, daemon=True)
-    spinner.start()
-    log.info('rclpy sampler spinning')
-
     monitor = threading.Thread(target=_monitor_loop, daemon=True)
     monitor.start()
     log.info('Background monitor started')
 
-    # Threads, so a phone slow to take a camera frame holds up no other request.
-    server = ThreadingHTTPServer(('0.0.0.0', PORT), DashboardHandler)
-    server.daemon_threads = True
-    log.info('Dashboard listening on http://0.0.0.0:%d', PORT)
-
-    def _shutdown(signum: int, _frame: FrameType | None) -> None:
+    def stop() -> None:
         global _monitor_running
-        log.info('Received signal %d, shutting down', signum)
+        log.info('Stopping')
         _monitor_running = False
-        threading.Thread(target=server.shutdown).start()
 
-    signal.signal(signal.SIGTERM, _shutdown)
-    signal.signal(signal.SIGINT, _shutdown)
-
-    try:
-        server.serve_forever()
-    finally:
+    def cleanup() -> None:
+        global _monitor_running
         _monitor_running = False
-        server.server_close()
         monitor.join(timeout=5)
-        # rclpy shutdown wakes the spin thread; destroying the node while it
-        # waits can block or abort the interpreter at exit.
-        rclpy.try_shutdown()
-        spinner.join(timeout=2)
+        webui.ros_shutdown()
         log.info('Dashboard stopped')
+
+    log.info('Dashboard listening on http://0.0.0.0:%d', PORT)
+    # The executor spins once at a time: subscriptions are created and
+    # destroyed from other threads (rates while a page is open, Overview
+    # frames), and a destroy that lands while it builds its wait set raises
+    # once; the next spin rebuilds the set without it.
+    webui.serve(
+        PORT, DashboardHandler, spin=webui.ros_spinner(sampler), on_stop=stop, cleanup=cleanup
+    )
 
 
 if __name__ == '__main__':

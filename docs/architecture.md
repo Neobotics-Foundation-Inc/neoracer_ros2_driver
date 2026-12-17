@@ -13,7 +13,7 @@ one student library serves both cars; see [Topic contract](#topic-contract).
 
 | Module (path) | Responsibility | Depends on |
 | --- | --- | --- |
-| `controller` (neoracer_ros2_driver/controller.py) | ESP32 serial bridge; maps `/motor` to the `v` command, publishes `/imu/fused`, `/odom`, `/odom/integrated` and its TF `odom -> base_link`, `/joy`, `/mag`, `/battery/state`, the scalar `rc.physics` topics, and its link report on `/diagnostics` once a second from the reader thread; `/imu/fused`, `/odom` and `/encoder/speed` go out only while each has a subscriber, read once a second ([Node CPU](#node-cpu)); on a read error it closes the port, waits `reconnect_period_sec` (a value that is not a finite number above 0 is replaced by 1.0) and opens it again; the board stops the motor 0.5 s after the last `v` line it received, so a read error while driving reads as a stop, and the reopen as a restart under the live `/motor` stream. A NaN or infinite `/motor` value reads as 0, each field on its own | controller_lib, controller_link, odometry, pyserial |
+| `controller` (neoracer_ros2_driver/controller.py) | ESP32 serial bridge; maps `/motor` to the `v` command, publishes `/imu/fused`, `/odom`, `/odom/integrated` and its TF `odom -> base_link`, `/joy`, `/mag`, `/battery/state`, the scalar `rc.physics` topics, and its link report on `/diagnostics` once a second from the reader thread; asks the board its firmware version (`fw version`) once after the port opens and after each reopen, as it reads the trim, and latches the answer on `/controller/firmware` and in the link report's `firmware` and `protocol` values; `/imu/fused`, `/odom` and `/encoder/speed` go out only while each has a subscriber, read once a second ([Node CPU](#node-cpu)); on a read error it closes the port, waits `reconnect_period_sec` (a value that is not a finite number above 0 is replaced by 1.0) and opens it again; the board stops the motor 0.5 s after the last `v` line it received, so a read error while driving reads as a stop, and the reopen as a restart under the live `/motor` stream. A NaN or infinite `/motor` value reads as 0, each field on its own | controller_lib, controller_link, odometry, pyserial |
 | `controller_lib` (neoracer_ros2_driver/controller_lib.py) | pure parsing + FlySky-to-Joy mapping (unit-tested) | - |
 | `controller_link` (neoracer_ros2_driver/controller_link.py) | the ESP32 link statistics: lines accepted, parse failures, unknown lines, reconnects, the state frame rate and the longest host-clock gap, as a `DiagnosticStatus` in dictionary form (`controller: esp32 link`; no ROS, unit-tested). The rate sits under the RealSense driver's rate key, so `sysinfo.DIAGNOSTIC_RATE_NAMES` gives `racecar status` and the 8080 page the rate of `/imu/fused`, `/odom` and `/encoder/speed` without a subscription | - |
 | `gamepad_node` (neoracer_ros2_driver/gamepad_node.py) | `/joy` to `/gamepad_drive` | ackermann_msgs |
@@ -24,11 +24,11 @@ one student library serves both cars; see [Topic contract](#topic-contract).
 | `autonomy` (neoracer_ros2_driver/autonomy.py) | pure localized test, scan fit and map files (unit-tested) | numpy, scipy |
 | autonomy launch (launch/autonomy.launch.py) | SLAM on top of teleop: slam_toolbox while mapping; map_server and AMCL under the Nav2 lifecycle manager, or the slam_toolbox localizer, in localization; `autonomy_node` in every mode. Configs `slam_mapping.yaml`, `slam_localization.yaml`, `amcl.yaml` and `autonomy.yaml`, each followed by its car profile override. With `foxglove:=true` it also starts `foxglove_bridge` with `foxglove.yaml` (port 8765, view only); `foxglove_layout.json` is a Lichtblick layout, imported by hand. Run by `racecar launch autonomy` or `neoracer-autonomy.service` (scripts/launch_autonomy.sh, autonomy_args.py, autonomy_stop.py) | slam_toolbox, nav2_amcl, nav2_map_server, nav2_lifecycle_manager, foxglove_bridge |
 | validation (scripts/validation/) | test tools on top of the autonomy launch, run from the source tree: `slam_session.py` runs a mapping or localization session (teleop, the launch, foxglove_bridge, an MCAP bag, a load record of the Jetson) and replays its bag through slam_toolbox or AMCL offline; `slam_eval.py`, `scan_fit.py`, `live_fit.py` and `compare_maps.py` measure loads, poses, scan fits and maps. Records go under the data root's `slam_eval/` | the autonomy launch, sysinfo, numpy, SciPy, Pillow |
-| `racecar map` (scripts/neoracer_map.py, scripts/map_control.py) | the operator front end for mapping and localization: checks the request, writes the mode file `~/.config/racecar/autonomy.conf`, stops and starts `neoracer-autonomy.service` through `sudo -n systemctl`, and waits for `/autonomy/status`. A mapping start reads the speed switch on `/rc/channels` and goes ahead only with it UP; `racecar service start|restart autonomy` runs the same check for a mapping run through the hidden `start-check` action. A start or load stops the lab apps that publish `/drive` | autonomy, maps, rclpy |
-| map viewer (scripts/mapview.py, scripts/mapview.html, neoracer-mapview.service) | the web front end of `racecar map` on port 8088: the live map, the car's pose and trail, the scan, and the autonomy status. Its buttons run `racecar map` as a child process, one at a time. Set pose publishes `/initialpose` and Find me calls `/autonomy/global_localization`; it publishes no `/drive`. It subscribes to `/autonomy/status`, `/autonomy/pose`, `/map` and `/scan` only while a browser polls, and reads the map list and thumbnails from the map folder. Its warnings use the Jetson readers in scripts/sysinfo.py. Setup installs the unit and enables it at boot | map_control, autonomy, maps, sysinfo, webui, rclpy, Pillow |
+| `racecar map` (scripts/neoracer_map.py, scripts/map_control.py) | the operator front end for mapping and localization: checks the request, writes the mode file `~/.config/racecar/autonomy.conf`, stops and starts `neoracer-autonomy.service` through `sudo -n systemctl`, and waits for `/autonomy/status`. A mapping start reads the speed switch on `/rc/channels` and goes ahead only with it UP; `racecar service start|restart autonomy` runs the same check for a mapping run through the hidden `start-check` action. A start or load stops the lab apps that publish `/drive` | apps, autonomy, maps, rclpy |
+| map viewer (scripts/mapview.py, scripts/mapview.html, neoracer-mapview.service) | the web front end of `racecar map` on port 8088: the live map, the car's pose and trail, the scan, and the autonomy status. Its buttons run `racecar map` as a child process, one at a time. Set pose publishes `/initialpose` and Find me calls `/autonomy/global_localization`; it publishes no `/drive`. It subscribes to `/autonomy/status`, `/autonomy/pose`, `/map` and `/scan` only while a browser polls, and reads the map list and thumbnails from the map folder. Its warnings use the Jetson readers in scripts/sysinfo.py. Setup installs the unit and enables it at boot | apps, map_control, autonomy, maps, sysinfo, webui, rclpy, Pillow |
 | battery guard (scripts/battery_guard.py, scripts/battery_alert.py, neoracer_ros2_driver/battery.py, neoracer-battery-guard.service) | the low-battery warning, from boot and apart from teleop: the 30 s median of `/battery/state` against two per-cell levels sets a level (`ok`, `warn`, `floor`) on `/battery/estimate` (latched, 1 Hz), which the 8080 page reads for its badge and its banner, writes a yellow line (first level) or a red line (stronger level) on the user's terminals and in the tmux status bar, sends the level's word to the 8x8 display on `/dotmatrix/alert` (`battery_display.py`), and appends each reading to a CSV under the data root's `health/battery/`. It warns only; the board stops the motor below 10.8 V ([Battery guard](#battery-guard)) | battery, battery_alert, battery_display, car_profile, data_root, rclpy |
 | `racecar health` (scripts/health.py, scripts/health_watch.py) | hardware checks over time with a saved report under the data root's `health/<time>/`: the Jetson's input rail from the INA3221 for 30 s with the SoC's over-current counters before and after, the ARM clock and the battery against the guard's two levels; the controller's ESP32 link report for 30 s; the drive's model, a 256 MB write and read-back in the data root with O_DIRECT, free space, the hwmon temperature when the kernel exposes it, and this boot's kernel log for NVMe, PCIe and USB errors. `shake` and `poke` run timed steps (the car shaken on each axis, each connector in `config/health.yaml` pressed) while the input rail, the over-current counters, the kernel log, a data-root write, the ESP32 link and the scan rate are watched, and charge each event to its step. It reuses `diagnose.Check`, its status words and `nvme_check` ([Hardware health](#hardware-health)) | diagnose, sysinfo, battery, car_profile, data_root, controller_link, rclpy |
-| terminal app (scripts/terminal.py, scripts/terminal.html, scripts/terminal_login.html, neoracer-terminal.service) | shells on the car in the browser on port 8091, behind the racecar user's password through PAM (service `neoracer-terminal`). One `ttyd` child on a Unix socket draws every terminal; each terminal is a tmux session `rcn-<id>` on the socket `neoracer-terminal`, so it outlives a reload. The layout and the car's presets live in the profile's `terminal/`, exports under the data root's `terminal/`. Installed, not enabled: the 8080 Terminal tile starts the unit through `sudo -n systemctl` ([Terminal app](#terminal-app)) | webui, car_profile, data_root, ttyd, tmux, python3-pampy |
+| terminal app (scripts/terminal.py, scripts/terminal.html, scripts/terminal_login.html, neoracer-terminal.service) | shells on the car in the browser on port 8091, behind the racecar user's password through PAM (service `neoracer-terminal`). One `ttyd` child on a Unix socket draws every terminal; each terminal is a tmux session `rcn-<id>` on the socket `neoracer-terminal`, so it outlives a reload. The layout and the car's presets live in the profile's `terminal/`, exports under the data root's `terminal/`. Installed, not enabled: the 8080 Terminal tile starts the unit through `sudo -n systemctl` ([Terminal app](#terminal-app)) | apps, webui, car_profile, data_root, ttyd, tmux, python3-pampy |
 | `camera` (neoracer_ros2_driver/camera.py) | USB webcam to `/camera/color` (JPEG-in-Image) | opencv, numpy |
 | `inference_node` (neoracer_ros2_driver/inference_node.py) | YOLO on `/camera/color` frames to `/edgetpu/inference` (Detection2DArray), paused while `/autonomy/status` reports mapping | inference_lib, ultralytics, torch, vision_msgs |
 | `inference_lib` (neoracer_ros2_driver/inference_lib.py) | pure frame decode + box geometry (unit-tested) | opencv, numpy |
@@ -62,6 +62,7 @@ battery_guard -> /dotmatrix/alert -> led_matrix  (the level's word, ahead of the
   `/camera/color`, `/edgetpu/inference`, `/dotmatrix/text`, `/dotmatrix/alert`, `/drive`, the
   scalar `/encoder/speed`, `/battery/voltage`, `/rc/channels`,
   `/diagnostics` (the controller's link report, the inference node's health),
+  `/controller/firmware` (the board's firmware version, latched; the 8080 page reads it for `/api/about`)
   and `/battery/estimate` (the battery guard's level).
 - TF: the static tree from `base_link` (frames), `odom -> base_link` from the
   controller, and `map -> odom` from slam_toolbox or AMCL in the autonomy launch.
@@ -121,6 +122,44 @@ committed one covers the fleet's stock configuration (SM 8.7, TensorRT
 10.3.0.30, JetPack L4T R36.4.3). A car outside it falls back to the `.pt`
 rather than failing, and logs that it did.
 
+## App registry
+
+`config/apps.yaml` lists every app the car serves in a browser: id, name,
+icon, port, group, unit, whether it publishes `/drive` (`exclusive`), whether
+8080 may start it, what it needs (the camera, or inference), and for lab
+dashboards the folder and script. `neoracer_ros2_driver/apps.py` reads it,
+and runs as a plain script for the shell side.
+
+```
+config/apps.yaml ──▶ apps.py ─┬─▶ dashboard.py   tiles, open_app, Clear apps, CORS ports
+                              ├─▶ map_control.py DRIVING_APPS (stopped by mapping)
+                              ├─▶ each app       its PORT
+                              ├─▶ checkouts.py   the old checkouts' names
+                              └─▶ apps.py list ─┬─▶ setup_dashboards.sh  units from
+                                                │   scripts/dashboards/neoracer-app.service.in
+                                                └─▶ racecar service      one-at-a-time rule,
+                                                    racecar update       the restarts
+```
+
+Every app's server is built on `scripts/webui.py`:
+
+| Piece | Gives |
+|---|---|
+| `AppHandler` | `send`, `send_json`, `read_json` (body read before `do_POST`, at most 64 KiB, so keep-alive stays clean), `page`, `serve_asset` for `/ui/`, HTTP/1.1, no request log |
+| `Server`, `serve()` | Threaded server that logs a dropped connection as one line, an optional spin thread, SIGINT and SIGTERM taken back from rclpy, then `cleanup` and the join |
+| `ros_spinner`, `spin_until_stopped` | Executor loop that logs an error and spins on; ends quietly at shutdown. The EventsExecutor where `rclpy.experimental` exists; on Humble the default executor |
+| `IdleGate` | Something kept open while a page asks for it: the 8080 monitoring, its sensor panels and the map viewer's subscriptions |
+| `fill`, `read_page`, `static_file` | `{{asset}}` (`ASSET_VERSION`), `{{home}}` (the 8080 port) and `{{driver}}` (the `package.xml` version) filled in pages and shared scripts; `read_page` adds `web/footer.js` (NeoRacer OS, the driver version, the board's firmware version from 8080 `/api/about` once the controller has read it) and `web/home.js` (the header's `.nr-logo` link goes home: closes the tab, else loads 8080; skipped on a page whose `<body>` has `data-home`) before `</body>` |
+| `same_origin`, `sibling_origin`, `AppHandler.refuse_cross_site` | Origin checks for page-only calls and for CORS from the other app ports; every app's `do_POST` calls `refuse_cross_site` first, so a POST from another site's page gets 403 (the terminal keeps its own check on `same_origin`) |
+| `scripts/web/` `ui.js`, `api.js`, `tune.js`, `logs.js` | The page side: helpers, POST and `/state` polling, tuning sliders, the Logs section (`docs/dashboards.md`) |
+
+A new app is one entry, its unit, and for 8080 start and stop its lines in
+`scripts/sudoers.d-neoracer`; `test/test_apps.py` checks that the drop-in
+grants start, stop and restart of every startable app. The boot stack is not
+an app list: `setup_services.sh`, `diagnose.py` and the core units in
+`racecar-tool.sh` keep their own, and `test_apps.py` checks that the
+registry's core group agrees with them.
+
 ## Lab dashboards
 
 Seven lab tools ship in the driver, one folder each in `scripts/dashboards/`,
@@ -141,9 +180,9 @@ setup_services.sh
               |-- dashboards/checkouts.py: old checkouts' tuning -> car profile,
               |                            the checkouts -> dashboards/.migrated/
               |
-              `-- scripts/dashboards/<id>/neoracer-<id>.service.in
-                      -> rendered with its folder -> /etc/systemd/system/
-                      -> installed disabled
+              `-- scripts/dashboards/neoracer-app.service.in
+                      -> rendered once per dashboard in config/apps.yaml
+                      -> /etc/systemd/system/ -> installed disabled
 ```
 
 Each dashboard is a single process that subscribes to driver topics and serves
@@ -181,7 +220,7 @@ motor by itself below 10.8 V. Modules:
 | File | Role |
 |---|---|
 | `neoracer_ros2_driver/battery.py` | Upstream's estimator: the per-cell levels and plausible range, the cell count, charge from the curve, power and time left, `CapacityLearner`; no ROS. With a current that is not finite the charge, power and time left are None and the learner skips the sample |
-| `scripts/battery_guard.py` | `Guard` level machine (ok, warn, floor) over the 30 s median voltage, `/battery/estimate`, the CSV log |
+| `scripts/battery_guard.py` | `Guard` level machine (ok, warn, floor) over the 30 s median voltage, `/battery/estimate`, the CSV log written from its own thread |
 | `scripts/battery_alert.py` | A yellow line at the first level and a red line at the stronger one on every terminal of the user and in the tmux status bar (the default socket and the terminal app's socket `neoracer-terminal`); upstream's module with the second level's line and the two colours added |
 | `scripts/battery_display.py` | The 8x8 display's word for each level: LOW and BATT in turn at `warn`, CHARGE and NOW at `floor`, each word sent with three trailing spaces and held for one pass of the panel plus one letter's time (`LETTER_SEC` 0.5 s per letter, measured on a car); the words of upstream's module, without its pixel frames and LED strip pattern |
 
@@ -252,7 +291,8 @@ does for every other unit). Standard library only, plus `pam` from
   both sockets when the session ends.
 - A connection the browser dropped mid-request is one line in the journal,
   `Connection dropped by <address>`, not a traceback; any other error in a
-  request keeps its traceback. The 8080 page's readiness probe reads the
+  request keeps its traceback. The server class is `webui.Server`, which
+  every app serves through. The 8080 page's readiness probe reads the
   whole login page, so the app is not cut off mid-write at a Terminal tile
   start.
 - Each terminal is a tmux session `rcn-<id>` on the socket `neoracer-terminal`
@@ -324,13 +364,15 @@ INA3221 power monitor gives the module's input rail in place of the PMIC's
 EXT5V, and the SoC's over-current counters, read before and after the
 sample, take the place of the throttle bits (an event during the run fails,
 one from earlier in the boot warns). The battery row reads the guard's two
-levels from `config/battery.yaml` with the car profile on top: under the
-first warns, under the stronger fails. The link step is upstream's over the
-controller's report (`controller_link`): a parse failure stands in for a
-CRC failure, an unknown line for skipped bytes. The nvme step keeps the
-write and read-back, the free space and the kernel log, and leaves out
-upstream's mount, data root placement and SMART rows: the Jetson boots from
-its drive, the data root is in the home folder, and the car has no nvme-cli.
+levels through `battery.load_config`, the reader the guard itself uses
+(`config/battery.yaml` from the installed share with the car profile on
+top): under the first warns, under the stronger fails. The link step is
+upstream's over the controller's report (`controller_link`): a parse
+failure stands in for a CRC failure, an unknown line for skipped bytes.
+The nvme step keeps the write and read-back, the free space and the kernel
+log, and leaves out upstream's mount, data root placement and SMART rows:
+the Jetson boots from its drive, the data root is in the home folder, and
+the car has no nvme-cli.
 
 `shake` and `poke` run `health_watch.Watch`: four threads (the input rail
 from the INA3221 about 20 times a second; a 1 s loop for the over-current counters

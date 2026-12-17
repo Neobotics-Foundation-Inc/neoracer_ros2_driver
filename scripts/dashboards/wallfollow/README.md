@@ -34,7 +34,7 @@ Saved tuning goes to the car profile, `~/.config/racecar/dashboards/wallfollow.y
 
 - Lidar view: scan points, the averaging windows or search arc in gray, and the measured rays in red. Scroll or use + and - to zoom.
 - Error chart: the last 30 s of error against the setpoint (cm in static mode, -1 to 1 in dynamic), with dashed lines at parameter changes.
-- Tune panel: speed is a 0 to 1 slider that applies while dragging; the other values apply on Apply.
+- Tune panel: every setting is a slider that applies while dragging. Static mode shows look_angle; dynamic mode shows width and side_weight.
 - Save and Load write and read the car profile's wallfollow.yaml. Reset (top bar) re-reads it. Stop (top bar) sets speed to 0.
 - Save log snapshots the error chart to LogN.csv. Load log draws a saved one with the error and the measured speed.
 
@@ -53,7 +53,7 @@ The speed slider is the throttle. At 0 the steering is 0 too, so the servo holds
 
 ## Parameters
 
-wallfollow.yaml. Save rewrites the numbers in place, so the comments in the file survive.
+wallfollow.yaml. Save rewrites the numbers in place, so the comments in the file survive, and appends a setting the saved file lacks. `mode` is never written.
 
 | Key | Notes |
 | --- | --- |
@@ -91,4 +91,4 @@ The NeoRacer mux forwards /drive with no software deadman. The handset's mode sw
 
 ## Car specifics
 
-This dashboard is set for the NeoRacer: the LakiBeam faces forward over 360 degrees at 1440 points with the rear 90 degrees blank, and its measured mount yaw comes from frames.yaml (`laser_yaw_deg`, with the car profile's value on top) through LIDAR_MOUNT_YAW_DEG. Positive steering on /drive turns the car left (REP-103), speed feedback comes from /odom, and the unit runs on ROS Humble. Both signs were verified physically on the car.
+This dashboard is set for the NeoRacer: the LakiBeam faces forward over 360 degrees at 1440 points with the rear 90 degrees blank, and its measured mount yaw comes from frames.yaml (`laser_yaw_deg`, with the car profile's value on top) through `frames.laser_mount()`, read once at start as LASER_YAW. Positive steering on /drive turns the car left (REP-103), speed feedback comes from /odom, and the unit runs on ROS Humble. Both signs were verified physically on the car.

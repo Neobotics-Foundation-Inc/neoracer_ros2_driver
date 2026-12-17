@@ -19,46 +19,44 @@ ledger.jsonl carrying the full learner state, so a service restart resumes
 exactly where the session left off and Undo restores exactly one step. The
 ledger lives in dashboards/eps/ under the data root, and the settings and
 starting point the page saves go to the car profile (dashboards/eps.yaml)
-over the shipped eps.yaml, so a driver update keeps both.
+over the shipped eps.yaml, so a driver update keeps both. The hyperparameters
+are the dashboard's tuning (labkit.Tuning: load, save and the page's sliders);
+the starting point writes the nominal block itself, which the kit's save does
+not reach.
 
 The car only drives during RUNNING; every other phase publishes zeros.
 Disable the wallfollow service while EPS runs: two gap followers on /drive
 starve each other at the mux. The handset's mode switch is the physical
-gate. Steering is negated on publish: wire positive turns this car left
-(REP-103).
+gate. Steering is negated on publish through labkit.drive_msg: wire positive
+turns this car left (REP-103). Scan angles turn by the car's calibrated lidar
+yaw, as in wallfollow; see LASER_YAW.
 """
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 from pathlib import Path
 import random
-import signal
 import sys
 import threading
 import time
 
 from ackermann_msgs.msg import AckermannDriveStamped
 from nav_msgs.msg import Odometry
-from neoracer_ros2_driver import car_profile, data_root, limits
+from neoracer_ros2_driver import apps, car_profile, data_root, frames, limits
 import rclpy
-from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 import yaml
 
-PORT = 8084
+PORT = apps.port('eps')
 BASE = Path(__file__).resolve().parent
 # The shared styles, fonts and logos are served from scripts/web/ (webui.py).
 sys.path.insert(0, str(BASE.parents[1]))
-import webui  # noqa: E402, I100
+import labkit  # noqa: E402, I100
+import webui  # noqa: E402
 
-# Shipped defaults stay untouched; the settings and the starting point the page
-# saves go to the per-car file, which loads on top of them, in the car profile
-# (dashboards/<name>.yaml). The ledger is the run's record, under the data root.
-DEFAULTS_PATH = BASE / 'eps.yaml'
-YAML_PATH = car_profile.dashboard_settings('eps')
+# The ledger is the run's record, under the data root.
 LOG_DIR = data_root.current()[0] / 'dashboards' / 'eps'
 LEDGER = LOG_DIR / 'ledger.jsonl'
 INIT_MARK = LOG_DIR / '.init_set'  # exists once the starting point is committed
@@ -74,43 +72,70 @@ HALF_CLEAR = 0.21
 # rays are blank and read as open space, so no heading is taken from there.
 LIVE_HALF_DEG = 135.0
 
+# The lidar's yaw in base_link from the car's frames (config/frames.yaml, with
+# the car profile's calibrated value on top): about 0 on the NeoRacer, whose
+# LakiBeam faces forward. Lab angles are 0 at the nose and positive to the
+# car's right (frames.raw_rad); nothing here assumes a sweep width. Indices
+# wrap modulo the point count, which is right for the LakiBeam's full turn.
+LASER_YAW = frames.laser_mount()[2]
+
 _lock = threading.Lock()
-_cfg: dict = {}
+_marks = labkit.Marks()
+
+HYPER_KEYS = (
+    'sigma0',
+    'a_up',
+    'a_down',
+    'sigma_min',
+    'sigma_max',
+    'speed_step',
+    'speed_backoff',
+    'patience',
+    'confirm_runs',
+    'sigma_kick',
+    'speed_floor',
+    'speed_max',
+    'duration_slack',
+)
+# The shipped nominal block; a car file's block merges over it key by key.
+SHIPPED_NOMINAL = yaml.safe_load((BASE / 'eps.yaml').read_text())['nominal']
 
 
-def load_cfg():
-    with _lock:
-        _cfg.update(yaml.safe_load(DEFAULTS_PATH.read_text()))
-        if YAML_PATH.exists():
-            profile = limits.drop_non_finite(yaml.safe_load(YAML_PATH.read_text()) or {})
-            for k, v in profile.items():
-                # The nominal block merges key by key, so a car file that
-                # names one gain keeps the shipped others.
-                if isinstance(_cfg.get(k), dict):
-                    # A block left empty in the car file keeps the shipped one.
-                    _cfg[k] = {**_cfg[k], **(v if isinstance(v, dict) else {})}
-                else:
-                    _cfg[k] = v
-        _cfg.setdefault('max_mps', 4.0)  # older yaml files lack this key
+def _clean(p):
+    """
+    Keep the floors under the ceilings and the counts at 1 or more. Caller holds _lock.
+
+    A car file that names one gain keeps the shipped others, and a nominal
+    block left empty in the car file keeps the shipped one.
+    """
+    p['patience'] = max(1, int(p['patience']))
+    p['confirm_runs'] = max(1, int(p['confirm_runs']))
+    p['sigma_min'] = min(p['sigma_min'], p['sigma_max'])
+    p['speed_floor'] = min(p['speed_floor'], p['speed_max'])
+    block = p.get('nominal')
+    p['nominal'] = {**SHIPPED_NOMINAL, **(block if isinstance(block, dict) else {})}
+
+
+# Shipped defaults in eps.yaml stay untouched; the settings and the starting
+# point the page saves go to the per-car file in the car profile
+# (dashboards/eps.yaml), which loads on top of them.
+TUNING = labkit.Tuning(
+    'eps',
+    BASE / 'eps.yaml',
+    HYPER_KEYS,
+    _lock,
+    _marks,
+    clean=_clean,
+    int_keys=('patience', 'confirm_runs'),
+)
+_cfg = TUNING.params
 
 
 def _profile_text():
     """Return the car profile's eps.yaml, seeded from the shipped one on first use."""
-    if not YAML_PATH.exists():
-        car_profile.write_text(YAML_PATH, DEFAULTS_PATH.read_text())
-    return YAML_PATH.read_text()
-
-
-def save_cfg():
-    """Rewrite values in place so the yaml comments survive."""
-    import re
-
-    text = _profile_text()
-    with _lock:
-        for k, v in _cfg.items():
-            if isinstance(v, (int, float)):
-                text = re.sub(rf'(?m)^{k}:\s*[-\d.eE+]+', f'{k}: {v}', text)
-    car_profile.write_text(YAML_PATH, text)
+    if not TUNING.path.exists():
+        car_profile.write_text(TUNING.path, TUNING.defaults.read_text())
+    return TUNING.path.read_text()
 
 
 def _append_ledger(row):
@@ -421,8 +446,9 @@ class EpsNode(Node):
         self._v_stamp = now
 
     def _mean_at(self, msg, deg, window):
+        """Average range (m) in a `window`-deg cone at `deg` (0 = nose, + = right)."""
         n = len(msg.ranges)
-        center = round((math.radians(-deg) - msg.angle_min) / msg.angle_increment)
+        center = round((frames.raw_rad(deg, LASER_YAW) - msg.angle_min) / msg.angle_increment)
         half = max(1, round(math.radians(window / 2) / msg.angle_increment))
         vals = [msg.ranges[(center + k) % n] for k in range(-half, half + 1)]
         vals = [r for r in vals if msg.range_min < r < msg.range_max]
@@ -500,11 +526,13 @@ class EpsNode(Node):
         )
 
     def _actuate(self):
-        out = AckermannDriveStamped()
-        if self.session.phase == 'RUNNING':
-            out.drive.speed = float(self._speed)
-            out.drive.steering_angle = float(-self._steer)  # wire + = left
-        self._pub.publish(out)
+        # Zeros in every phase but RUNNING; the kit carries the cap and the
+        # steering sign. While a run holds the speed at 0 the steering stays
+        # live, as before.
+        running = self.session.phase == 'RUNNING'
+        self._pub.publish(
+            labkit.drive_msg(self._speed if running else 0.0, self._steer, stopped=not running)
+        )
 
 
 # Set by main(); the HTTP handler and the session read them.
@@ -519,23 +547,6 @@ def implied_pstar(cfg):
         )
     except (ValueError, ZeroDivisionError):
         return None
-
-
-HYPER_KEYS = (
-    'sigma0',
-    'a_up',
-    'a_down',
-    'sigma_min',
-    'sigma_max',
-    'speed_step',
-    'speed_backoff',
-    'patience',
-    'confirm_runs',
-    'sigma_kick',
-    'speed_floor',
-    'speed_max',
-    'duration_slack',
-)
 
 
 def init_locked():
@@ -553,7 +564,12 @@ def init_locked():
 
 
 def write_init_to_yaml(nominal, start_speed, plant):
-    """Persist the starting point so a service restart keeps it."""
+    """
+    Persist the starting point so a service restart keeps it.
+
+    The kit's save rewrites only top-level numbers, so the nominal block's
+    indented gains are written here, with the plant and the floor beside them.
+    """
     text = _profile_text()
     import re
 
@@ -562,26 +578,18 @@ def write_init_to_yaml(nominal, start_speed, plant):
     text = re.sub(r'(?m)^speed_floor: [-\d.eE+]+', f'speed_floor: {start_speed}', text)
     for k, v in plant.items():
         text = re.sub(rf'(?m)^{k}: [-\d.eE+]+', f'{k}: {v}', text)
-    car_profile.write_text(YAML_PATH, text)
+    car_profile.write_text(TUNING.path, text)
 
 
-class Handler(BaseHTTPRequestHandler):
-    protocol_version = 'HTTP/1.1'
+class Handler(webui.AppHandler):
 
     def do_GET(self):
-        asset = webui.static_file(self.path)
-        if asset is not None:
-            self.send_response(200)
-            self.send_header('Content-Type', asset[1])
-            self.send_header('Content-Length', str(len(asset[0])))
-            self.send_header('Cache-Control', webui.CACHE_CONTROL)
-            self.end_headers()
-            self.wfile.write(asset[0])
+        if self.serve_asset():
             return
         # The page also answers with a query string. theme.js reads ?theme=,
         # which a link from another port can carry: each port keeps its own storage.
         if self.path.split('?', 1)[0] == '/':
-            self._send((BASE / 'eps.html').read_bytes(), 'text/html; charset=utf-8')
+            self.page(BASE / 'eps.html')
         elif self.path == '/state':
             ln = session.learner
             recent = [h for h in session.history if h['outcome'] != 'discard'][-20:]
@@ -616,16 +624,19 @@ class Handler(BaseHTTPRequestHandler):
                     'init_locked': init_locked(),
                 }
             )
-            self._send(body.encode(), 'application/json')
+            self.send(200, body.encode(), 'application/json')
         elif self.path == '/ledger':
             data = LEDGER.read_bytes() if LEDGER.exists() else b''
-            self._send(data, 'application/jsonl')
+            self.send(200, data, 'application/jsonl')
         else:
             self.send_error(404)
 
     def do_POST(self):
-        length = int(self.headers.get('Content-Length') or 0)
-        data = limits.drop_non_finite(json.loads(self.rfile.read(length))) if length else {}
+        if self.refuse_cross_site():
+            return
+        # /init writes the nominal block and the plant, which the kit's tuning
+        # does not cover, so the guard runs here too.
+        data = limits.drop_non_finite(self.read_json())
         with _lock:
             cfg = dict(_cfg)
         ok = False
@@ -680,87 +691,37 @@ class Handler(BaseHTTPRequestHandler):
                 INIT_MARK.parent.mkdir(parents=True, exist_ok=True)
                 INIT_MARK.touch()
                 ok = True
-        elif self.path == '/hyper':
+        elif self.path == '/params':
+            TUNING.update(data)
+            # The live sigma is pulled back into the allowed range at once.
             with _lock:
-                for k in HYPER_KEYS:
-                    if k in data:
-                        _cfg[k] = (
-                            float(data[k])
-                            if k not in ('patience', 'confirm_runs')
-                            else max(1, int(data[k]))
-                        )
-                # Sanity: floors can never exceed ceilings, and the live
-                # sigma is pulled back into the allowed range immediately.
-                _cfg['sigma_min'] = min(_cfg['sigma_min'], _cfg['sigma_max'])
-                _cfg['speed_floor'] = min(_cfg['speed_floor'], _cfg['speed_max'])
                 lo, hi = _cfg['sigma_min'], _cfg['sigma_max']
             session.learner.sigma = max(lo, min(hi, session.learner.sigma))
-            with _lock:
-                applied = {k: _cfg[k] for k in HYPER_KEYS}
-            body = json.dumps({'ok': True, 'hyper': applied}).encode()
-            self._send(body, 'application/json')
-            return
+            ok = True
         elif self.path == '/save':
-            save_cfg()
+            TUNING.save()
             ok = True
         elif self.path == '/load':
-            load_cfg()
+            TUNING.load()
             ok = True
         else:
             self.send_error(404)
             return
         body = json.dumps({'ok': ok}).encode()
-        self._send(body, 'application/json')
-
-    def _send(self, body, ctype):
-        self.send_response(200)
-        self.send_header('Content-Type', ctype)
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, fmt, *args):
-        pass
-
-
-def _spin(node):
-    try:
-        rclpy.spin(node)
-    except ExternalShutdownException:
-        pass
+        self.send(200, body, 'application/json')
 
 
 def main():
     global session, node
-    load_cfg()
+    TUNING.load()
     session = Session(dict(_cfg))
     rclpy.init()
     node = EpsNode(session)
-    spin = threading.Thread(target=_spin, args=(node,), daemon=True)
-    spin.start()
-    server = ThreadingHTTPServer(('0.0.0.0', PORT), Handler)
-
-    # rclpy.init() installs SIGINT/SIGTERM handlers that shut the ROS context
-    # down but leave serve_forever() blocked, so the process outlives the
-    # signal until systemd's TimeoutStopSec expires and SIGKILLs it. Take the
-    # signals back. shutdown() has to run off the serving thread or it
-    # deadlocks waiting for the loop it is called from.
-    def stop(*_):
-        threading.Thread(target=server.shutdown, daemon=True).start()
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
-
     print(
         f'EPS dashboard on http://0.0.0.0:{PORT} '
         f'(resumed at episode {session.learner.episode})'
     )
-    server.serve_forever()
-
-    # Unwind the ROS wait before the interpreter tears the context down;
-    # otherwise the spin thread aborts the process from C++.
-    rclpy.shutdown()
-    spin.join(timeout=2)
+    webui.serve(PORT, Handler, spin=webui.ros_spinner(node), cleanup=webui.ros_shutdown)
 
 
 if __name__ == '__main__':

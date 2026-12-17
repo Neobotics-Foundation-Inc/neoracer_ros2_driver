@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const PERIOD_MS = 3000;
-  const url = `${location.protocol}//${location.hostname}:8080/api/battery`;
+  const url = `${location.protocol}//${location.hostname}:{{home}}/api/battery`;
   const CHARGE_NOW = 'Charge now: the battery is nearly empty. The motor stops below 10.8 V.';
   let estimate = null;
   let banner = null;

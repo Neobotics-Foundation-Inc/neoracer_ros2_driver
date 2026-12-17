@@ -47,7 +47,7 @@ import threading
 import time
 from typing import Any
 
-from neoracer_ros2_driver import car_profile
+from neoracer_ros2_driver import car_profile, fileio
 import numpy as np
 import yaml
 
@@ -815,7 +815,7 @@ class Session:
                 print('Teleop did not come up; see logs/teleop.log.')
                 code = 1
                 return code
-            latest = Path.home() / 'logs' / 'latest'
+            latest = fileio.latest_log_dir()
             self.write_meta(teleop_log_dir=str(latest.resolve()) if latest.exists() else None)
             self.start_children('autonomy', 'foxglove', 'bag')
             threading.Thread(target=self.record_load, daemon=True).start()

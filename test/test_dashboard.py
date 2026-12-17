@@ -10,10 +10,13 @@ import threading
 import time
 from types import SimpleNamespace
 
-from conftest import load_script
+from conftest import completed, load_script
+from neoracer_ros2_driver import apps
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parent.parent / 'scripts'
+# The payload on /controller/firmware: the board's reply after its prefix.
+FIRMWARE = 'ProjectVer=NEORACER_V1.2-20260714-gab06ac4, Proto=1.1'
 
 
 @pytest.fixture(scope='module')
@@ -98,6 +101,7 @@ def sampler(dashboard, monkeypatch):
     s._battery = None
     s._autonomy = None
     s._estimate = None
+    s._firmware = None
     s._diagnostic_rates = {}
     s._diagnostic_last_update = {}
     s._link = None
@@ -317,6 +321,34 @@ class TestBattery:
         controller = (SCRIPTS.parent / 'neoracer_ros2_driver' / 'controller.py').read_text()
         assert "'/battery'" not in controller and 'battery_pub' not in controller
 
+
+class TestFirmwareLatch:
+    def test_keeps_the_boards_payload(self, sampler):
+        s, _ = sampler
+        assert s.firmware() is None
+        s._record_firmware(SimpleNamespace(data=FIRMWARE))
+        assert s.firmware() == FIRMWARE
+
+    def test_an_empty_message_reads_as_no_answer(self, sampler):
+        s, _ = sampler
+        s._record_firmware(SimpleNamespace(data=''))
+        assert s.firmware() is None
+
+    def test_the_page_reads_the_topic_latched(self):
+        # The controller publishes once, RELIABLE and TRANSIENT_LOCAL; a server
+        # started after teleop only hears it with the same durability.
+        source = re.sub(r'\s+', '', (SCRIPTS / 'dashboard.py').read_text())
+        call = (
+            "create_subscription(String, '/controller/firmware', self._record_firmware, latched)"
+        )
+        assert call.replace(' ', '') in source
+        latched = (
+            'latched = QoSProfile(depth=1, reliability=QoSReliabilityPolicy.RELIABLE, '
+            'durability=QoSDurabilityPolicy.TRANSIENT_LOCAL,)'
+        )
+        assert latched.replace(' ', '') in source
+        assert 'from std_msgs.msg import String' in (SCRIPTS / 'dashboard.py').read_text()
+
     def test_the_card_keeps_the_voltage_and_the_percent(self, dashboard):
         # The 3S card stays beside the guard's words; CHARGE NOW is
         # the guard's stronger level now, so the card below 10.8 V reads Empty.
@@ -324,25 +356,25 @@ class TestBattery:
             html = (SCRIPTS / page).read_text()
             assert "charge: ['err', 'Empty']" in html and 'of a 3S pack (10.8 to 12.6 V)' in html
             assert 'CHARGE NOW' not in html
-        assert 'batteryBox(data.battery)' in dashboard.DASHBOARD_HTML
+        assert 'batteryBox(data.battery)' in dashboard.webui.read_page(dashboard._HTML_PATH)
 
 
 class TestDashboardHTML:
     def test_html_template_present(self, dashboard):
-        assert '<!DOCTYPE html>' in dashboard.DASHBOARD_HTML
+        assert '<!DOCTYPE html>' in dashboard.webui.read_page(dashboard._HTML_PATH)
 
     def test_html_references_api_endpoint(self, dashboard):
-        html = dashboard.DASHBOARD_HTML
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert "'/api/status'" in html and "'/api/status?refresh=1'" in html
 
     def test_title_says_neoracer(self, dashboard):
-        html = dashboard.DASHBOARD_HTML
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert '<title>NeoRacer</title>' in html
         assert 'RACECAR Neo' not in html and 'UAV Neo' not in html
 
     def test_system_health_section_present(self, dashboard):
         # The target div and the JS field name must agree.
-        html = dashboard.DASHBOARD_HTML
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert 'id="system-health"' in html
         assert 'data.system_health' in html
 
@@ -448,13 +480,13 @@ class FakeRun:
         self.calls.append(argv)
         if argv[:2] == ['systemctl', 'is-active']:
             out = '\n'.join(self.states.get(_short(u), 'inactive') for u in argv[2:])
-            return SimpleNamespace(stdout=out, returncode=0, stderr='')
+            return completed(stdout=out, returncode=0, stderr='')
         assert argv[:3] == ['sudo', '-n', 'systemctl'], argv
         verb, unit = argv[3], argv[4]
         if self.fail == verb:
-            return SimpleNamespace(stdout='', returncode=1, stderr=self.stderr)
+            return completed(stdout='', returncode=1, stderr=self.stderr)
         self.states[_short(unit)] = 'inactive' if verb == 'stop' else 'active'
-        return SimpleNamespace(stdout='', returncode=0, stderr='')
+        return completed(stdout='', returncode=0, stderr='')
 
     def sent(self):
         """Return (verb, unit) for every unit command, in order."""
@@ -466,8 +498,13 @@ LABS = ['wallfollow', 'camlabel', 'pursuit', 'eps', 'smartfollow', 'linefollow',
 
 
 class TestHome:
+    def test_apps_and_ports_come_from_the_registry(self, dashboard):
+        assert dashboard.APPS == apps.all_apps()
+        assert dashboard.PORT == apps.home_port()
+        assert dashboard.MAPVIEW_PORT == apps.port('mapview')
+
     def test_apps_are_the_core_and_the_seven_lab_dashboards(self, dashboard):
-        apps = {a['id']: a for a in dashboard.APPS}
+        by_id = {a['id']: a for a in dashboard.APPS}
         core = [a['id'] for a in dashboard.APPS if a['group'] == 'core']
         assert core == ['terminal', 'jupyter', 'mapview']
         assert [a['id'] for a in dashboard.APPS if a['group'] == 'apps'] == LABS
@@ -477,7 +514,7 @@ class TestHome:
             'camlabel': 8082, 'pursuit': 8083, 'eps': 8084, 'smartfollow': 8085,
             'linefollow': 8086, 'webteleop': 8087,
         }  # fmt: skip
-        for app_id, app in apps.items():
+        for app_id, app in by_id.items():
             assert app['unit'] == f'neoracer-{app_id}'
         exclusive = [a['id'] for a in dashboard.APPS if a['exclusive']]
         assert exclusive == [
@@ -504,13 +541,15 @@ class TestHome:
         assert run.states['neoracer-camlabel'] == 'inactive'
 
     def test_lab_names_match_racecar_service(self):
-        # The tile units are the ones `racecar service` and setup install.
+        # The tile units are the ones `racecar service` and setup install:
+        # the registry's dashboards, which the tool reads by their `dir`.
         tool = (SCRIPTS / 'racecar-tool.sh').read_text()
-        listed = re.search(r'_RC_DASH_UNITS=\(([^)]*)\)', tool).group(1).split()
-        assert sorted(listed) == sorted(f'neoracer-{lab}' for lab in LABS)
+        assert 'list --where dir --fields unit' in tool
+        listed = [a['unit'] for a in apps.all_apps() if a.get('dir')]
+        assert listed == [f'neoracer-{lab}' for lab in LABS]
 
     def test_no_override_or_placeholder_tile(self, dashboard):
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert 'override' not in html.lower()
         assert all(a['unit'] for a in dashboard.APPS)
 
@@ -630,8 +669,8 @@ class TestHome:
         assert errors == []
 
     def test_launch_page_opens_then_waits(self, dashboard):
-        html = dashboard._read_page(dashboard._LAUNCH_PATH)
-        assert "fetch('/api/open'" in html and '/api/ready?app=' in html
+        html = dashboard.webui.read_page(dashboard._LAUNCH_PATH)
+        assert "NrApi.post('/api/open'" in html and '/api/ready?app=' in html
         assert 'location.replace' in html and 'id="cancel"' in html
         assert 'window.close()' in html
         assert 'Try again' not in html
@@ -703,7 +742,7 @@ class TestHome:
                 verb, unit) == ('restart', 'neoracer-teleop.service'), argv  # fmt: skip
 
     def test_page_uses_the_shared_assets(self, dashboard):
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert '/ui/neoracer.css' in html and '/ui/brand/' in html and '/launch?app=' in html
         assert 'class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg"' in html
         assert 'class="for-light" src="/ui/brand/neoracer-logo.svg"' in html
@@ -722,9 +761,10 @@ class TestHttp:
         srv = ThreadingHTTPServer(('127.0.0.1', 0), dashboard.DashboardHandler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
 
-        def request(method, path, body=None):
+        def request(method, path, body=None, headers=None):
             conn = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=5)
-            conn.request(method, path, body=None if body is None else json.dumps(body))
+            body = None if body is None else json.dumps(body)
+            conn.request(method, path, body=body, headers=headers or {})
             resp = conn.getresponse()
             return resp.status, resp.getheader('Content-Type'), resp.read()
 
@@ -750,6 +790,15 @@ class TestHttp:
     def test_unknown_post_routes_are_404(self, server):
         assert server('POST', '/api/override', {'action': 'start'})[0] == 404
 
+    def test_a_post_from_another_site_is_refused(self, server, dashboard, monkeypatch):
+        opened = []
+        monkeypatch.setattr(dashboard, 'open_app', lambda target: (opened.append(target), 'ok'))
+        monkeypatch.setattr(dashboard, '_refresh_apps', lambda: None)
+        foreign = {'Origin': 'http://evil.example'}
+        status, _, body = server('POST', '/api/open', {'app': 'wallfollow'}, foreign)
+        assert status == 403 and body == b'Not allowed from this page.'
+        assert opened == []
+
 
 TELEOP, AUTONOMY = 'neoracer-teleop.service', 'neoracer-autonomy.service'
 
@@ -764,7 +813,7 @@ class TestFeatures:
         assert inference == ['pursuit', 'smartfollow']
 
     def test_every_need_is_a_feature_the_page_turns_on(self, dashboard):
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert "camera: { feature: 'camera'" in html
         assert "inference: { feature: 'detections'" in html
         assert dashboard.features.NEEDS == {'detections': 'camera'}
@@ -808,6 +857,12 @@ class TestFeatures:
         path.write_text('AUTONOMY_MODE=off\nAUTONOMY_MAP=hall\n')
         assert dashboard.last_run(path) == {}
 
+    def test_last_run_follows_the_mode_file_override(self, dashboard, tmp_path, monkeypatch):
+        path = tmp_path / 'other.conf'
+        path.write_text('AUTONOMY_MODE=mapping\nAUTONOMY_MAP=hall\n')
+        monkeypatch.setenv('RACECAR_AUTONOMY_CONF', str(path))
+        assert dashboard.last_run() == {'mode': 'mapping', 'map': 'hall'}
+
 
 class _ToolRun(FakeRun):
     """FakeRun that also answers `racecar map` calls."""
@@ -827,7 +882,7 @@ class _ToolRun(FakeRun):
             if action == 'resume':
                 self.states[_short(AUTONOMY)] = 'active'
             code = self.codes.get(action, 0)
-            return SimpleNamespace(stdout=f'{action} done\n', stderr='', returncode=code)
+            return completed(stdout=f'{action} done\n', stderr='', returncode=code)
         return super().__call__(argv, **kw)
 
 
@@ -942,19 +997,19 @@ class TestFeatureEndpoint:
         finish()
 
     def test_a_topic_launched_off_reads_off_in_the_rates(self, dashboard):
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert "if (r.off) return '<span class=\"nr-badge off\">Off</span>';" in html
         source = Path(dashboard.__file__).read_text()
         assert "rates[topic] = {'hz': None, 'stale': False, 'off': True}" in source
 
     def test_page_has_features(self, dashboard):
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert 'id="features"' in html and 'id="autosheet"' in html
         assert 'needs the camera. Turn it on?' in html
         assert 'needs detections. Turn them on?' in html
 
     def test_camera_and_detections_read_restarting_while_teleop_restarts(self, dashboard):
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert "const RESTARTING = ['starting', 'Restarting', 'Restarting'];" in html
         assert "state === 'activating' && item.restarts ? RESTARTING : APP_STATE[state]" in html
         assert "restarts: f.id !== 'autonomy'" in html
@@ -968,13 +1023,13 @@ class TestFeatureEndpoint:
         assert 'It reads No answer after two requests in a row fail.' in html
 
     def test_the_title_hides_the_default_host_name(self, dashboard):
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert "const DEFAULT_HOST = 'neoracer';" in html
         assert 'name.toLowerCase() !== DEFAULT_HOST' in html
         assert "$('host').textContent = shownHost(data.host);" in html
 
     def test_the_badge_names_the_parts_behind_it(self, dashboard):
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert 'Every box under System status, except Autonomy, is running or turned off.' in html
         assert "${named('Fault', faults)}${named('Check', checks)}Open System status" in html
         assert "n.status !== 'off' && !faults.includes(n)" in html
@@ -1009,7 +1064,7 @@ class TestDrivingAppsAndAutonomy:
         assert dashboard.open_app('camlabel', run)[0] and run.tool == []
 
     def test_page_asks_before_stopping_autonomy(self, dashboard):
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert 'Save it, stop it, and open' in html and 'will close.' in html
 
 
@@ -1040,7 +1095,7 @@ class TestOnDemand:
         assert not s.warming()
 
     def test_view_tracking(self, dashboard, monkeypatch):
-        monkeypatch.setattr(dashboard, '_last_view', 0.0)
+        monkeypatch.setattr(dashboard, '_view', dashboard.webui.IdleGate(dashboard.VIEW_IDLE_SEC))
         dashboard._wake.clear()
         assert dashboard.note_view() is True and dashboard._wake.is_set()
         assert dashboard.viewing()
@@ -1076,7 +1131,9 @@ class TestLink:
             assert topic not in dashboard.RATE_TOPICS
             assert topic in dashboard.DISPLAY_RATE_TOPICS
             assert topic in dashboard.sysinfo.DIAGNOSTIC_RATE_TOPICS
-        assert "['health', 'link', 'Link', 'compute']" in dashboard.DASHBOARD_HTML
+        assert "['health', 'link', 'Link', 'compute']" in dashboard.webui.read_page(
+            dashboard._HTML_PATH
+        )
 
 
 # What the battery guard publishes on /battery/estimate, as the NeoRacer's
@@ -1169,7 +1226,11 @@ class TestBatteryEndpoints:
         monkeypatch.setattr(
             dashboard,
             '_sampler',
-            SimpleNamespace(battery=lambda: (11.05, 1.0), estimate=lambda: (GUARD_VALUES, 0.5)),
+            SimpleNamespace(
+                battery=lambda: (11.05, 1.0),
+                estimate=lambda: (GUARD_VALUES, 0.5),
+                firmware=lambda: FIRMWARE,
+            ),
         )
         srv = ThreadingHTTPServer(('127.0.0.1', 0), dashboard.DashboardHandler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -1218,10 +1279,43 @@ class TestBatteryEndpoints:
         assert server('POST', '/api/shutdown')[0] == 404
         assert server('POST', '/api/battery/cancel')[0] == 404
 
+    def test_about_for_a_lab_page(self, server, dashboard):
+        # The footer on every other port asks this page for the versions.
+        status, body = server('GET', '/api/about', {'Origin': 'http://127.0.0.1:8081'})
+        assert status == 200 and server.cors == 'http://127.0.0.1:8081'
+        assert body == {'driver': dashboard.webui.driver_version(), 'firmware': FIRMWARE}
+
+    def test_about_for_another_site_gets_no_cors_header(self, server):
+        status, body = server('GET', '/api/about', {'Origin': 'http://evil.example'})
+        assert status == 200 and server.cors is None and body['firmware'] == FIRMWARE
+
+    def test_about_before_the_board_answers(self, server, dashboard, monkeypatch):
+        monkeypatch.setattr(dashboard._sampler, 'firmware', lambda: None)
+        status, body = server('GET', '/api/about')
+        assert status == 200 and body['firmware'] is None
+        assert body['driver'] == dashboard.webui.driver_version()
+
+
+class TestAbout:
+    def test_footer_versions(self, dashboard):
+        about = dashboard.about_view(FIRMWARE)
+        assert about == {'driver': dashboard.webui.driver_version(), 'firmware': FIRMWARE}
+        # The payload passes through whole; the footer derives the short form.
+        assert about['firmware'].startswith('ProjectVer=') and ', Proto=' in about['firmware']
+        assert dashboard.about_view(None)['firmware'] is None
+        assert dashboard.about_view('')['firmware'] is None
+
+    def test_without_a_sampler_the_firmware_is_unknown(self, dashboard, monkeypatch):
+        monkeypatch.setattr(dashboard, '_sampler', None)
+        assert dashboard.about_view(None) == {
+            'driver': dashboard.webui.driver_version(),
+            'firmware': None,
+        }
+
 
 class TestBatteryPage:
     def test_header_pills_and_banner(self, dashboard):
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         for element in ('batt-time', 'batt-power', 'battery-banner', 'battery-text'):
             assert f'id="{element}"' in html
         # The pills start hidden and show only with minutes and power in the estimate.
@@ -1232,13 +1326,13 @@ class TestBatteryPage:
         assert 'renderBattery(data.battery);' in html
 
     def test_time_pill_switches_views(self, dashboard):
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert "const PILL_VIEWS = ['percent', 'time', 'clock'];" in html
         assert 'until ${at.toLocaleTimeString' in html
         assert "store.set('nr-battery-view', pillView)" in html
 
     def test_badge_and_banner_words_follow_the_guard_levels(self, dashboard):
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert "if (e && e.level === 'floor') [kind, word] = ['err', 'Charge now'];" in html
         assert "[kind === 'err' ? 'err' : 'warn', 'Low battery']" in html
         assert "'Low battery: Charge or swap the battery.'" in html
@@ -1250,7 +1344,7 @@ class TestBatteryPage:
 
     def test_no_turn_off_tile_and_no_cancel(self, dashboard):
         # No power-off from the Jetson, and the guard only warns.
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         for gone in (
             'poweroff',
             'Turn Off',
@@ -1269,7 +1363,7 @@ class TestBatteryPage:
     def test_hover_tips_end_without_a_period(self, dashboard):
         for item in dashboard.APPS + dashboard.FEATURES:
             assert not item['desc'].endswith('.'), item['id']
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert "replace(/\\.$/, '')" in html
 
 
@@ -1305,7 +1399,7 @@ def _fake_network(devices=NMCLI_DEVICES):
             out = 'infrastructure\nDuck\n'
         else:
             out = devices
-        return SimpleNamespace(returncode=0, stdout=out)
+        return completed(returncode=0, stdout=out)
 
     return run
 
@@ -1386,7 +1480,8 @@ class TestNetwork:
         # it; the request that woke it must not answer without them.
         rows = dashboard.network_view(_fake_network())
         monkeypatch.setattr(dashboard, 'network_view', lambda run=None: rows)
-        monkeypatch.setattr(dashboard, '_last_view', 0.0)  # idle
+        idle = dashboard.webui.IdleGate(dashboard.VIEW_IDLE_SEC)
+        monkeypatch.setattr(dashboard, '_view', idle)
         monkeypatch.setitem(dashboard._latest_status, 'network', [])
         status, body = server('/api/status')
         assert status == 200 and body['network'] == rows
@@ -1402,7 +1497,7 @@ class TestNetwork:
         assert clock['zone'] == time.localtime(1000.0).tm_zone
 
     def test_page_has_the_clock_and_network_pill(self, dashboard):
-        html = dashboard._load_dashboard_html()
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
         for element in ('clock', 'net-pill', 'net-menu', 'net-table'):
             assert f'id="{element}"' in html
         assert "['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']" in html
@@ -1412,3 +1507,17 @@ class TestNetwork:
         assert "pill.innerHTML = icon('wifi') + esc(networkLabel(rows));" in html
         assert html.index('id="net-pill"') < html.index('id="batt-time"')
         assert 'setClock(data.clock);' in html and 'renderNetwork(data.network);' in html
+
+
+class TestBatteryPillsFresh:
+    def test_lost_contact_hides_the_pills(self, dashboard):
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
+        start = html.index('.catch(() => {\n      if (++misses >= MISSES) {')
+        end = start + 500
+        catch = html[start:end]
+        assert "$('batt-time').hidden = true;" in catch
+        assert "$('batt-power').hidden = true;" in catch
+
+    def test_tab_brought_back_updates_at_once(self, dashboard):
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
+        assert "document.addEventListener('visibilitychange'" in html

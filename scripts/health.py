@@ -117,17 +117,12 @@ SPEED_FILE = '.racecar-health-speed'
 SPEED_WARN_WRITE_MBS = 100.0
 SPEED_WARN_READ_MBS = 150.0
 
-# Kernel log lines that mean the drive, its PCIe link or a USB device
-# misbehaved. The board, the display and the router link sit on one USB hub.
-NVME_ERROR = re.compile(
-    r'nvme\S*:?\s.*(timeout|I/O error|resetting controller|controller is down|abort|failed)'
-    r'|Buffer I/O error on dev nvme',
-    re.IGNORECASE,
-)
-PCIE_ERROR = re.compile(
-    r'PCIe Bus Error|AER: (Corrected|Uncorrected|Multiple)|link down|link reset',
-    re.IGNORECASE,
-)
+# Kernel log lines that mean the drive or its PCIe link misbehaved are
+# health_watch's, so shake and poke flag the same lines as nvme. The USB
+# pattern is this file's: the board, the display and the router link sit on
+# one USB hub.
+NVME_ERROR = health_watch.NVME_ERROR
+PCIE_ERROR = health_watch.PCIE_ERROR
 USB_ERROR = re.compile(
     r'usb \S+: device (descriptor read|not accepting address).*error'
     r'|hub_ext_port_status failed'
@@ -252,12 +247,10 @@ def battery_row(samples: Sequence[tuple[float, float]], cfg: BatteryConfig) -> C
 
 
 def battery_config() -> BatteryConfig:
-    """Return the guard's settings: config/battery.yaml with the car profile on top."""
-    from neoracer_ros2_driver import car_profile
-    from neoracer_ros2_driver.battery import BatteryConfig
+    """Return the guard's settings, from the same files the guard reads."""
+    from neoracer_ros2_driver import battery
 
-    params = car_profile.node_params('battery', 'battery_guard', CONFIG_DIR)
-    return BatteryConfig.from_params(params)
+    return battery.load_config()
 
 
 class BatterySampler:

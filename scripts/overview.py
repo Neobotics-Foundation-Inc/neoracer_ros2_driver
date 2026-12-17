@@ -25,11 +25,16 @@ from collections import deque
 from collections.abc import Callable
 import math
 from pathlib import Path
+import sys
 import threading
 import time
 from typing import Any
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from webui import IdleGate  # noqa: E402
 
 IDLE_SEC = 10.0
 CAMERA_IDLE_SEC = 3.0
@@ -69,18 +74,6 @@ def _msg_class(path: str) -> Any:
     return getattr(__import__(f'{pkg}.msg', fromlist=[name]), name)
 
 
-def image_array(msg: Any) -> np.ndarray | None:
-    """Return a raw sensor_msgs/Image as an HxWx3 BGR or HxW mono array, or None."""
-    h, w = msg.height, msg.width
-    buf = np.frombuffer(bytes(msg.data), dtype=np.uint8)
-    if msg.encoding in ('rgb8', 'bgr8'):
-        img = buf.reshape(h, msg.step)[:, : w * 3].reshape(h, w, 3)
-        return img[:, :, ::-1] if msg.encoding == 'rgb8' else img
-    if msg.encoding == 'mono8':
-        return buf.reshape(h, msg.step)[:, :w]
-    return None
-
-
 def scan_points(
     ranges: list[float], angle_min: float, angle_inc: float, mount: tuple[float, float, float]
 ) -> list[list[float]]:
@@ -98,28 +91,14 @@ def scan_points(
 
 def _frames(config_dir: Path | None) -> dict[str, float] | None:
     """Return frames.yaml with the car profile's override, or None when it cannot be read."""
+    from neoracer_ros2_driver import frames
+
+    if config_dir is None:
+        return frames.current()
     try:
-        from neoracer_ros2_driver.frames import load_frames
-
-        if config_dir is None:
-            from ament_index_python.packages import get_package_share_directory
-
-            config_dir = Path(get_package_share_directory('neoracer_ros2_driver')) / 'config'
-        return load_frames(config_dir)
-    except Exception:  # noqa: BLE001  the view still draws, unrotated
+        return frames.load_frames(config_dir)
+    except (OSError, ValueError):  # the view still draws, unrotated
         return None
-
-
-def laser_mount_from_config(config_dir: Path | None) -> tuple[float, float, float]:
-    """Return the lidar's (x, y, yaw) in base_link from frames.yaml, or the origin."""
-    f = _frames(config_dir)
-    if f is None:
-        return (0.0, 0.0, 0.0)
-    return (
-        f.get('laser_x_mm', 0.0) / 1000.0,
-        f.get('laser_y_mm', 0.0) / 1000.0,
-        math.radians(f.get('laser_yaw_deg', 0.0)),
-    )
 
 
 def footprint_from_config(config_dir: Path | None) -> dict[str, float] | None:
@@ -237,36 +216,42 @@ class Overview:
         self._deserialize: Callable[[bytes, Any], Any] = deserialize
         self._lock = threading.Lock()
         self._handles: dict[str, Any] = {}
-        self.last_frame_request = 0.0
         self._latest: dict[str, tuple[bytes, float]] = {}
         self._jpeg: dict[str, tuple[bytes, float]] = {}
         self.imu: deque[list[float]] = deque(maxlen=int(GRAPH_SEC * GRAPH_HZ))
         self.speed: deque[list[float]] = deque(maxlen=int(GRAPH_SEC * GRAPH_HZ))
-        self.active = False
-        self.last_request = 0.0
+        others = [n for n in FEEDS if n not in CAMERAS]
+        cameras = [n for n in CAMERAS if n in FEEDS]
+        self.gate = IdleGate(IDLE_SEC, lambda: self._open(others), self._close)
+        self.cameras = IdleGate(
+            CAMERA_IDLE_SEC, lambda: self._open(cameras), lambda: self._drop(cameras)
+        )
+        # When the feeds last opened, for the page's open_s.
         self.opened = 0.0
-        self._mount = laser_mount_from_config(config_dir)
+        from neoracer_ros2_driver import frames
+
+        # An unreadable config draws the scan unrotated; None would mean the
+        # running stack's frames.
+        self._mount = frames.laser_mount(_frames(config_dir) or {})
         self._footprint = footprint_from_config(config_dir)
         threading.Thread(target=self._sample, daemon=True).start()
 
     # -- subscriptions --
 
+    @property
+    def active(self) -> bool:
+        return self.gate.open
+
     def touch(self) -> None:
         with self._lock:
-            self.last_request = time.monotonic()
-            if not self.active:
-                self._open([n for n in FEEDS if n not in CAMERAS])
-                self.active = True
-                self.opened = self.last_request
+            if self.gate.touch():
+                self.opened = self.gate.last
 
     def touch_cameras(self) -> None:
         with self._lock:
-            self.last_request = self.last_frame_request = time.monotonic()
-            if not self.active:
-                self._open([n for n in FEEDS if n not in CAMERAS])
-                self.active = True
-                self.opened = self.last_request
-            self._open([n for n in CAMERAS if n in FEEDS and n not in self._handles])
+            if self.gate.touch():
+                self.opened = self.gate.last
+            self.cameras.touch()
 
     def _open(self, names: list[str]) -> None:
         from rclpy.qos import qos_profile_sensor_data
@@ -295,7 +280,7 @@ class Overview:
         self._jpeg.clear()
         self.imu.clear()
         self.speed.clear()
-        self.active = False
+        self.cameras.open = False
 
     def _store(self, name: str) -> Callable[[bytes], None]:
         def cb(data: bytes) -> None:
@@ -319,12 +304,9 @@ class Overview:
     def sample_once(self) -> None:
         """Close idle feeds, then add one IMU and one speed sample to the graphs."""
         with self._lock:
-            if self.active and time.monotonic() - self.last_request > IDLE_SEC:
-                self._close()
-            elif time.monotonic() - self.last_frame_request > CAMERA_IDLE_SEC:
-                self._drop([n for n in CAMERAS if n in self._handles])
-            if not self.active:
+            if not self.gate.check():
                 return
+            self.cameras.check()
             now = time.time()
             imu = self._decode('imu')
             if imu is not None:
@@ -377,8 +359,8 @@ class Overview:
         Return a JPEG of the latest frame from camera `name`; cached for max_age s.
 
         A JPEG frame, which is what the NeoRacer's camera node publishes, goes
-        through preview_jpeg. A raw frame (rgb8, bgr8, mono8) is scaled to
-        PREVIEW_WIDTH and encoded, as upstream does.
+        through preview_jpeg. A raw frame (rgb8, bgr8, mono8) is decoded by
+        imaging.bgr, scaled to PREVIEW_WIDTH and encoded, as upstream does.
         """
         with self._lock:
             cached = self._jpeg.get(name)
@@ -397,20 +379,12 @@ class Overview:
                 return None
             data = preview
         else:
-            img = image_array(msg)
+            from neoracer_ros2_driver import imaging
+
+            img = imaging.bgr(msg)
             if img is None:
                 return None
-            import cv2
-
-            scale = PREVIEW_WIDTH / img.shape[1]
-            small = cv2.resize(
-                img,
-                (PREVIEW_WIDTH, max(1, int(img.shape[0] * scale))),
-                interpolation=cv2.INTER_AREA,
-            )
-            data = cv2.imencode('.jpg', small, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])[
-                1
-            ].tobytes()
+            data = imaging.jpeg(imaging.fit_width(img, PREVIEW_WIDTH), JPEG_QUALITY)
         with self._lock:
             self._jpeg[name] = (data, time.monotonic())
         return data

@@ -95,7 +95,7 @@ teleop.yaml:
 | camera_topic, preview_width, preview_quality | `/camera/color` on the latest driver, `/camera` on older cars; live view size and jpeg quality |
 | detections_topic | `vision_msgs/Detection2DArray` for the Detections switch, `/edgetpu/inference` on this driver. Empty on a car with no detector, which disables the switch |
 
-Save rewrites the numbers in place, so the comments in the yaml survive.
+Save rewrites the numbers in place, so the comments in the yaml survive, and appends a setting the saved file lacks.
 
 ## Known conflicts on the car
 

@@ -6,7 +6,7 @@ import sys
 import time
 from types import SimpleNamespace
 
-from conftest import load_script
+from conftest import completed, load_script
 import pytest
 
 sysinfo = load_script('sysinfo')
@@ -68,14 +68,10 @@ CAR_DISK = (123887886336, 27156271104, 90391138304)
 CAR_UPTIME_SEC = 972.50
 
 
-def _completed(stdout, returncode=0):
-    return SimpleNamespace(stdout=stdout, returncode=returncode)
-
-
 @pytest.fixture
 def fake_run(monkeypatch):
     """Replace subprocess.run in sysinfo; set .result or .exc on the returned stub."""
-    stub = SimpleNamespace(result=_completed(''), exc=None, calls=[])
+    stub = SimpleNamespace(result=completed(''), exc=None, calls=[])
 
     def run(cmd, **_kwargs):
         stub.calls.append(cmd)
@@ -243,11 +239,11 @@ class TestUnderVoltageAlarm:
 
 class TestRunCmd:
     def test_returns_stdout(self, fake_run):
-        fake_run.result = _completed('out\n')
+        fake_run.result = completed('out\n')
         assert sysinfo.run_cmd(['true']) == 'out\n'
 
     def test_nonzero_exit_is_empty(self, fake_run):
-        fake_run.result = _completed('partial', returncode=1)
+        fake_run.result = completed('partial', returncode=1)
         assert sysinfo.run_cmd(['false']) == ''
 
     def test_missing_binary_is_empty(self, fake_run):
@@ -344,6 +340,8 @@ class TestDiagnosticRates:
                 SimpleNamespace(key='Actual frequency (Hz)', value='199.0'),
                 SimpleNamespace(key='parse_failures', value='3'),
                 SimpleNamespace(key='hardware', value='ttyACM0'),
+                SimpleNamespace(key='firmware', value='NEORACER_V1.2-20260714-gab06ac4'),
+                SimpleNamespace(key='protocol', value='1.1'),
             ],
         )
         msg = SimpleNamespace(status=[SimpleNamespace(name='inference: yolo', values=[]), status])
@@ -444,7 +442,7 @@ class TestPowerMode:
         assert sysinfo.parse_power_mode('') == (None, None)
 
     def test_read_power_mode_uses_nvpmodel(self, fake_run):
-        fake_run.result = _completed(CAR_NVPMODEL)
+        fake_run.result = completed(CAR_NVPMODEL)
         assert sysinfo.read_power_mode() == ('25W', 1)
         assert fake_run.calls == [['nvpmodel', '-q']]
 
@@ -504,11 +502,11 @@ class TestDisk:
 class TestNtp:
     @pytest.mark.parametrize('stdout,expected', [('yes\n', True), ('no\n', False)])
     def test_synchronized_flag(self, fake_run, stdout, expected):
-        fake_run.result = _completed(stdout)
+        fake_run.result = completed(stdout)
         assert sysinfo.ntp_synchronized() is expected
 
     def test_timedatectl_failure_is_none(self, fake_run):
-        fake_run.result = _completed('', returncode=1)
+        fake_run.result = completed('', returncode=1)
         assert sysinfo.ntp_synchronized() is None
 
 

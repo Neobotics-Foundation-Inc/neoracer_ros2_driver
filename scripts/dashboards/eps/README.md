@@ -28,9 +28,13 @@ Stop the other driving dashboards (wallfollow, pursuit, smartfollow, linefollow,
 
 The staircase speed is the constant throttle while the learned speed gains are zero. With nonzero speed gains, the speed times max_mps, scaled by the road actually available ahead, becomes an m/s target, and speed_kp and speed_kd bend the throttle toward it using the measured speed from /odom, so battery and surface changes are corrected. Odometry silent for half a second drops the correction and leaves the constant throttle.
 
+## Hyperparameters
+
+The Hyperparameters panel is sliders that apply while dragging, in three groups: learning rate, speed staircase and cost function. Hover a slider for what it does. The app keeps sigma_min under sigma_max and speed_floor under speed_max, keeps patience and confirm_runs at 1 or more, pulls the live sigma into the new range at once, and the sliders follow what it holds. Save writes the live values to the car profile's eps.yaml and Load reads it back.
+
 ## Files
 
-eps.yaml holds the shipped learner hyperparameters (hover any panel field for what it does), the plant settings, and the nominal gain vector that scales the search. Save and Set starting point write this car's values to the car profile, `~/.config/racecar/dashboards/eps.yaml`, which loads on top; a driver update leaves that file alone.
+eps.yaml holds the shipped learner hyperparameters, the plant settings, and the nominal gain vector that scales the search. Save and Set starting point write this car's values to the car profile, `~/.config/racecar/dashboards/eps.yaml`, which loads on top; a driver update leaves that file alone. The hyperparameters load and save through the driver's shared tuning code (`scripts/labkit.py`), as the other lab dashboards' settings do: Save rewrites the numbers in place, so the comments survive, and a value that is not a finite number, in the file or in a post, is skipped and the old value kept. Set starting point writes the nominal block itself, which the shared save does not reach.
 
 ledger.jsonl is the session record, one row per label with the full learner state, so a restart resumes where the session left off. It lives in `dashboards/eps/` under the data root (`~/neoracer_data`), with the lock of the starting point beside it; Reset archives it there as ledger_TIMESTAMP.jsonl.
 

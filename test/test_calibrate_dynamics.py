@@ -88,37 +88,68 @@ class TestChain:
 
 class TestKeys:
     def test_speed_tags(self, md):
-        assert [md.speed_tag(v) for v in (0.62, 0.75, 1.0)] == ['025', '05', '10']
+        assert [md.speed_tag(v) for v in (0.62, 0.75, 0.875, 1.0)] == ['025', '05', '075', '10']
+        assert [md.speed_tag(v) for v in (-0.62, -0.75, -1.0)] == ['rev025', 'rev05', 'rev10']
 
     def test_a_speed_that_is_no_run_has_no_tag(self, md):
-        with pytest.raises(ValueError, match='not one of the straight runs'):
-            md.speed_tag(0.3)
+        for mps in (0.3, -0.875):
+            with pytest.raises(ValueError, match='not one of the straight or reverse runs'):
+                md.speed_tag(mps)
 
     def test_the_runs_carry_upstreams_names(self, md):
         assert list(md.RUNS) == [
             'straight025',
             'straight05',
+            'straight075',
             'straight10',
+            'reverse025',
+            'reverse05',
+            'reverse10',
             'circle_right',
             'circle_left',
         ]
         for tag, mps in md.STRAIGHT_MPS.items():
-            assert md.RUNS[f'straight{tag}'][1][0] == mps
+            run = f'reverse{tag[3:]}' if tag.startswith('rev') else f'straight{tag}'
+            assert md.RUNS[run][1][0] == mps
 
     def test_calibrate_lists_every_key_the_tool_writes(self, md):
         cal = load_script('calibrate')
         (step,) = [s for s in cal.STEPS if s.key == 'dynamics']
+        straight = [k for k in md.RUNS if not k.startswith('circle')]
+        assert len(straight) == 7
         written = {
-            f'{n}_{md.speed_tag(r[1][0])}'
-            for r in [md.RUNS[k] for k in ('straight025', 'straight05', 'straight10')]
+            f'{n}_{md.speed_tag(md.RUNS[k][1][0])}'
+            for k in straight
             for n in ('steady_speed_mps', 'rise_90_s', 'stop_distance_mm', 'stop_time_s')
         }
         assert written <= set(step.keys)
+
+    def test_reverse_straight_metrics(self, md):
+        t = np.arange(0.0, 8.0, 0.02)
+        on, off = 2.0, 5.0
+        ramp = -0.75 * np.minimum(1.0, (t - on) / 0.5)
+        v = np.where(t < on, 0.0, np.where(t < off, ramp, 0.0))
+        s = np.concatenate(([0.0], np.cumsum(np.abs(v[1:]) * 0.02)))
+        r = md.straight_metrics(t, v, s, on, off)
+        assert r.steady_mps == pytest.approx(-0.75)
+        assert r.rise_90_s == pytest.approx(0.45, abs=0.03)
+
+    def test_bags_hold_the_topics_the_simulator_fits(self, md):
+        for topic in (
+            '/encoder/speed',
+            '/odom',
+            '/mux_out',
+            '/imu/fused',
+            '/battery/voltage',
+            '/tf',
+        ):
+            assert topic in md.TOPICS
 
     def test_motor_speed_is_read_back_in_mps(self, md, monkeypatch):
         sd = load_script('drive_speed')
         monkeypatch.setattr(md, 'drive_limits', lambda: sd.DriveLimits(6.0, 1.0, 1.0))
         assert md.speed_tag(md.motor_mps(0.62 / 6.0)) == '025'
+        assert md.speed_tag(md.motor_mps(-0.75 / 6.0)) == 'rev05'
         assert md.motor_mps(1.0 / 6.0) == pytest.approx(1.0)
 
 
@@ -162,9 +193,16 @@ class Log:
 
 class TestPlacementText:
     def test_sentences_keep_the_words(self, md):
-        for text in (*md.CIRCLE_PLACE.values(), md.STRAIGHT_PLACE):
+        for text in (*md.CIRCLE_PLACE.values(), md.STRAIGHT_PLACE, md.REVERSE_PLACE):
             assert ' '.join(md.sentences(text)) == text
         assert len(md.sentences(md.CIRCLE_PLACE['circle_right'])) == 3
+
+    def test_reverse_runs_say_to_keep_5_meters_clear_behind_the_car(self, md):
+        for run in ('reverse025', 'reverse05', 'reverse10'):
+            assert md.placement(run) == md.REVERSE_PLACE
+        assert md.placement('straight075') == md.STRAIGHT_PLACE
+        assert md.placement('circle_left') == md.CIRCLE_PLACE['circle_left']
+        assert 'Keep 5 meters clear behind the car.' in md.sentences(md.REVERSE_PLACE)
 
 
 class TestDriveGate:
@@ -401,7 +439,10 @@ class TestSession:
             bag = tmp_path / 'run'
 
         def analyze(bag):
-            raise ValueError('0.50 m/s is not one of the straight runs (0.62, 0.75, 1 m/s)')
+            raise ValueError(
+                '0.50 m/s is not one of the straight or reverse runs '
+                '(0.62, 0.75, 0.875, 1, -0.62, -0.75, -1 m/s)'
+            )
 
         monkeypatch.setattr(md, 'Driver', Driver)
         monkeypatch.setattr(md, 'file_limits', lambda: {})
