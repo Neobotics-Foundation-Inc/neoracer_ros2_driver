@@ -1,5 +1,9 @@
 """
-Parameter guards shared by the nodes: a number, a finite number, a finite number above 0.
+Declare a node's parameters: one table of defaults, or one guarded double at a time.
+
+`declare_params` declares every name in a table with its default, as
+upstream's nodes do. The guards below declare one double parameter each: a
+number, a finite number, a finite number above 0.
 
 A double parameter declared with a float default is strictly typed: a
 hand-edited ``speed_cap: 1`` arrives from the YAML as an int, and the node
@@ -12,9 +16,21 @@ controller, the throttle node and the display node use them.
 """
 
 import math
+from typing import Any
 
 from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.node import Node
+
+
+def declare_params(node: Node, defaults: dict[str, Any]) -> dict[str, Any]:
+    """
+    Declare every name in `defaults` with its default; return {name: value in effect}.
+
+    The value is what the launch YAML set, else the default. A default's type
+    fixes the parameter's type, as with declare_parameter.
+    """
+    declared = node.declare_parameters('', list(defaults.items()))
+    return {p.name: p.value for p in declared}
 
 
 def declare_float_param(node: Node, name: str, default: float) -> float:
