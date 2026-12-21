@@ -40,6 +40,7 @@
 set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/setup_lib.sh"
 SYSTEMD_DIR="${RACECAR_SYSTEMD_DIR:-/etc/systemd/system}"
 
 SERVICES=(
@@ -99,13 +100,8 @@ for svc in "${SERVICES[@]}" "${INSTALL_ONLY[@]}"; do
     if [[ ! -e "$dst" ]]; then
         first_install[$svc]=1
     fi
-    if cmp -s "$src" "$dst" 2>/dev/null; then
-        echo "  $svc: already up to date"
-    else
-        sudo install -m 0644 "$src" "$dst"
-        echo "  $svc: installed/updated"
-        changed=1
-    fi
+    install_if_changed "$src" "$dst" 0644
+    if [[ $INSTALLED -eq 1 ]]; then changed=1; fi
 done
 
 if [[ $changed -eq 1 ]]; then
@@ -192,12 +188,7 @@ fi
 # RACECAR_DATA_DIR for login shells (SSH) from the path neoracer-data.service writes.
 PROFILE_SRC="${SCRIPT_DIR}/profile.d-neoracer-data.sh"
 PROFILE_DST="/etc/profile.d/neoracer-data.sh"
-if cmp -s "$PROFILE_SRC" "$PROFILE_DST" 2>/dev/null; then
-    echo "  $PROFILE_DST: already up to date"
-else
-    sudo install -m 0644 "$PROFILE_SRC" "$PROFILE_DST"
-    echo "  $PROFILE_DST: installed/updated"
-fi
+install_if_changed "$PROFILE_SRC" "$PROFILE_DST" 0644
 
 echo
 echo "Core services installed. Each one is enabled at its first install and keeps"

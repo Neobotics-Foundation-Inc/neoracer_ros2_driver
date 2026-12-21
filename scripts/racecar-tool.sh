@@ -15,14 +15,13 @@ if [ -z "${RACECAR_DATA_DIR:-}" ]; then
     export RACECAR_DATA_DIR
 fi
 
-# Core stack, enabled at boot by setup_services.sh. neoracer-autonomy is not
-# here: setup installs it, but it rides on teleop and `racecar map` or the map
-# viewer starts it on demand.
-_RC_CORE_UNITS=(neoracer-teleop neoracer-watchdog neoracer-dashboard
-                neoracer-jupyter neoracer-mapview neoracer-battery-guard)
-
-# The on-demand units come from config/apps.yaml. _rc_load_app_units fills
-# these three arrays once per racecar command, before anything reads them.
+# The core stack, enabled at boot by setup_services.sh, comes from
+# neoracer_ros2_driver/units.py (`units.py core`). neoracer-autonomy is not in
+# it: setup installs it, but it rides on teleop and `racecar map` or the map
+# viewer starts it on demand. The on-demand units come from config/apps.yaml.
+# _rc_load_app_units fills these four arrays once per racecar command, before
+# anything reads them.
+# _RC_CORE_UNITS: the core stack.
 # _RC_DASH_UNITS: the lab dashboards, installed disabled and started per
 # session. Each holds the camera or the GPU for its whole run, so they are
 # opt-in rather than part of the stack that comes up on boot.
@@ -38,6 +37,7 @@ _rc_load_app_units() {
     # apps.py has no package imports, so it runs before the workspace is built.
     # pkg_dir is racecar()'s local; every caller runs inside it.
     local apps_py="$pkg_dir/neoracer_ros2_driver/apps.py"
+    mapfile -t _RC_CORE_UNITS < <(python3 "$pkg_dir/neoracer_ros2_driver/units.py" core)
     mapfile -t _RC_DASH_UNITS < <(python3 "$apps_py" list --where dir --fields unit)
     mapfile -t _RC_DRIVE_UNITS < <(python3 "$apps_py" list --where exclusive=true --fields unit)
     mapfile -t _RC_APP_UNITS < <(python3 "$apps_py" list --where startable=true \
@@ -112,19 +112,17 @@ _rc_systemctl() {
     done
 }
 
-# One status line. An absent unit reports as such rather than passing
-# systemd's "Failed to get unit file state" through to the column. A unit
-# whose description names a port gets the page's address.
+# One status line for UNIT, with the page's address when PORT (from
+# config/apps.yaml) is given. An absent unit reports as such rather than
+# passing systemd's "Failed to get unit file state" through to the column.
 _rc_unit_status_line() {
-    local u="$1" state enabled port
+    local u="$1" port="${2:-}" state enabled
     if ! _rc_unit_installed "$u"; then
         printf "  %-22s  not installed\n" "$u"
         return
     fi
     state=$(systemctl is-active "$u" 2>&1 || true)
     enabled=$(systemctl is-enabled "$u" 2>&1 || true)
-    port=$(sed -n 's/^Description=.*(port \([0-9]*\)).*/\1/p' \
-        "${RACECAR_SYSTEMD_DIR:-/etc/systemd/system}/$u.service" 2>/dev/null | head -1)
     printf "  %-22s  active=%-12s enabled=%-10s %s\n" "$u" "$state" "$enabled" \
         "${port:+http://$(hostname).local:$port}"
 }
@@ -136,7 +134,7 @@ racecar() {
     local cmd="${1:-help}"
     shift || true
     # The registry's unit lists, read once per command by _rc_load_app_units.
-    local -a _RC_DASH_UNITS=() _RC_DRIVE_UNITS=() _RC_APP_UNITS=()
+    local -a _RC_CORE_UNITS=() _RC_DASH_UNITS=() _RC_DRIVE_UNITS=() _RC_APP_UNITS=()
     local _rc_app_units_loaded=0
 
     case "$cmd" in
@@ -577,19 +575,24 @@ __RC_COMPILE__
                     sudo journalctl -u "neoracer-${unit%.service}" -f
                     ;;
                 status|"")
-                    local u
+                    # Page ports from config/apps.yaml (apps, then the home page).
+                    local apps_py="$pkg_dir/neoracer_ros2_driver/apps.py" u p
+                    local -A port_of=()
+                    while IFS=$'\t' read -r u p; do
+                        [[ -n "$u" ]] && port_of[$u]="$p"
+                    done < <(python3 "$apps_py" list --fields unit,port; python3 "$apps_py" home)
                     for u in "${_RC_CORE_UNITS[@]}"; do
-                        _rc_unit_status_line "$u"
+                        _rc_unit_status_line "$u" "${port_of[$u]:-}"
                     done
                     echo "  -- autonomy (started by racecar map or the map viewer) --"
                     _rc_unit_status_line neoracer-autonomy
                     echo "  -- terminal app (started from the Terminal tile on port 8080) --"
                     for u in "${_RC_APP_UNITS[@]}"; do
-                        _rc_unit_status_line "$u"
+                        _rc_unit_status_line "$u" "${port_of[$u]:-}"
                     done
                     echo "  -- lab dashboards (off unless started) --"
                     for u in "${_RC_DASH_UNITS[@]}"; do
-                        _rc_unit_status_line "$u"
+                        _rc_unit_status_line "$u" "${port_of[$u]:-}"
                     done
                     ;;
                 -h|--help|help)
