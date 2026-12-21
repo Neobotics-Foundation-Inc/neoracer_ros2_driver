@@ -2,9 +2,12 @@
 #   source "$SCRIPT_DIR/setup_lib.sh"
 # A script may set SUDO first (empty in tests); it defaults to sudo.
 
-# The user setup is for: the caller of sudo, else the current user.
+# The user setup is for: the caller of sudo, else the current user. The home
+# comes from the passwd database; a machine without getent (the tests on a
+# laptop) falls back to $HOME.
 TARGET_USER="${SUDO_USER:-$USER}"
-TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
+TARGET_HOME="${TARGET_HOME:-$HOME}"
 
 # install_if_changed SRC DST MODE [OWNER]
 # Install SRC as DST with MODE (and OWNER:OWNER) unless DST already matches.
