@@ -482,3 +482,19 @@ class TestStorage:
         assert (
             '<exec_depend>rosbag2_storage_mcap</exec_depend>' in (root / 'package.xml').read_text()
         )
+
+
+class TestFindBag:
+    def test_name_under_the_root_path_or_newest(self, tmp_path):
+        old, new = tmp_path / '20261101_a', tmp_path / '20261102_b'
+        old.mkdir()
+        new.mkdir()
+        os.utime(old, (1, 1))
+        assert rl.find_bag('20261101_a', root=tmp_path) == old
+        assert rl.find_bag(str(new), root=tmp_path) == new
+        assert rl.find_bag(None, root=tmp_path) == new
+        assert rl.find_bag('/no/such/bag', root=tmp_path) == rl.Path('/no/such/bag')
+
+    def test_no_bags(self, tmp_path):
+        with pytest.raises(FileNotFoundError, match='no bags'):
+            rl.find_bag(None, root=tmp_path / 'empty')

@@ -78,8 +78,8 @@ def _sensor(who, source):
 
 
 # The mux subscribes to the RC topics only with rc_authority_enable (off by default).
-MUX_RC = End('mux_node (rc_authority_enable)', 'neoracer_ros2_driver/mux_node.py:278', BE)
-MUX_RC_LINK = End('mux_node (rc_authority_enable)', 'neoracer_ros2_driver/mux_node.py:275', BE)
+MUX_RC = End('mux_node (rc_authority_enable)', 'neoracer_ros2_driver/mux_node.py:277', BE)
+MUX_RC_LINK = End('mux_node (rc_authority_enable)', 'neoracer_ros2_driver/mux_node.py:274', BE)
 
 
 def _dash(name, script, line, note='', reliability=BE):
@@ -105,7 +105,7 @@ CAMERA_READERS = (
     _dash('pursuit', 'pursuit', 123),
     _dash('smartfollow', 'smartfollow', 296),
     _dash('webteleop', 'teleop', 207),
-    End('inference_node', 'neoracer_ros2_driver/inference_node.py:264', BE),
+    End('inference_node', 'neoracer_ros2_driver/inference_node.py:281', BE),
     _overview(65),
 )
 ODOM_READERS = (
@@ -124,13 +124,13 @@ SCAN_READERS = (
     _overview(66),
     End(
         'racecar health shake and poke',
-        'scripts/health_watch.py:249 (qos_profile_sensor_data)',
+        'scripts/health_watch.py:250 (qos_profile_sensor_data)',
         BE,
     ),
-    End('autonomy_node', f'{AUTONOMY_NODE}:188 (raw)', BE),
+    End('autonomy_node', f'{AUTONOMY_NODE}:185 (raw)', BE),
     End('slam_toolbox', 'launch/autonomy.launch.py (sensor data QoS)', BE),
     End('AMCL', 'launch/autonomy.launch.py localizer:=amcl (sensor data QoS)', BE),
-    _viewer(403, 'qos_profile_sensor_data', BE),
+    _viewer(396, 'qos_profile_sensor_data', BE),
 )
 DRIVE_WRITERS = (End(LIB, 'library/real/drive_real.py:27 (depth 1)', REL),) + tuple(
     _dash(name, script, line, 'depth 1', REL)
@@ -186,11 +186,11 @@ TABLE = (
     Row(
         '/joy',
         'sensor_msgs/msg/Joy',
-        publishers=(End('controller_node', f'{CONTROLLER}:248', REL),),
+        publishers=(End('controller_node', f'{CONTROLLER}:302', REL),),
         subscribers=(
             End(LIB, 'library/real/controller_real.py:88 (depth 1)', REL),
-            End('mux_node', 'neoracer_ros2_driver/mux_node.py:269', BE),
-            End('gamepad_node', 'neoracer_ros2_driver/gamepad_node.py:51', BE),
+            End('mux_node', 'neoracer_ros2_driver/mux_node.py:268', BE),
+            End('gamepad_node', 'neoracer_ros2_driver/gamepad_node.py:54', BE),
         ),
         evidence=(
             (CONTROLLER, "create_publisher(Joy, '/joy', 10)"),
@@ -216,14 +216,14 @@ TABLE = (
     Row(
         '/imu/fused',
         'sensor_msgs/msg/Imu',
-        publishers=(End('controller_node', f'{CONTROLLER}:217', REL),),
+        publishers=(End('controller_node', f'{CONTROLLER}:271', REL),),
         subscribers=(
             End(LIB, PHYSICS, BE),
             _overview(67),
             _dash('webteleop', 'teleop', 218, 'qos_profile_sensor_data, raw'),
             End(
                 'racecar health shake and poke',
-                'scripts/health_watch.py:248 (qos_profile_sensor_data)',
+                'scripts/health_watch.py:249 (qos_profile_sensor_data)',
                 BE,
             ),
         ),
@@ -240,7 +240,7 @@ TABLE = (
     Row(
         '/mag',
         'sensor_msgs/msg/MagneticField',
-        publishers=(End('controller_node', f'{CONTROLLER}:249', BE),),
+        publishers=(End('controller_node', f'{CONTROLLER}:303', BE),),
         subscribers=(
             End(LIB, PHYSICS, BE),
             _dash('webteleop', 'teleop', 218, 'qos_profile_sensor_data, raw'),
@@ -253,7 +253,7 @@ TABLE = (
     Row(
         '/encoder/speed',
         'std_msgs/msg/Float32',
-        publishers=(End('controller_node', f'{CONTROLLER}:232', BE),),
+        publishers=(End('controller_node', f'{CONTROLLER}:286', BE),),
         subscribers=(End(LIB, PHYSICS, BE), _overview(68)),
         evidence=(
             (CONTROLLER, "create_publisher(Float32, '/encoder/speed', qos_profile_sensor_data)"),
@@ -262,12 +262,12 @@ TABLE = (
     Row(
         '/battery/state',
         'sensor_msgs/msg/BatteryState',
-        publishers=(End('controller_node', f'{CONTROLLER}:222', REL),),
+        publishers=(End('controller_node', f'{CONTROLLER}:276', REL),),
         subscribers=(
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
             _dash('webteleop', 'teleop', 222, 'depth 10', REL),
-            End('8080 dashboard', 'scripts/dashboard.py:201 (depth 10)', REL),
-            End('battery guard', 'scripts/battery_guard.py:389 (depth 10)', REL),
+            End('8080 dashboard', 'scripts/dashboard.py:192 (depth 10)', REL),
+            End('battery guard', 'scripts/battery_guard.py:385 (depth 10)', REL),
             End('racecar health', 'scripts/health.py:281 (depth 10)', REL),
         ),
         evidence=(
@@ -293,7 +293,7 @@ TABLE = (
     Row(
         '/rc/channels',
         'std_msgs/msg/Float32MultiArray',
-        publishers=(End('controller_node', f'{CONTROLLER}:235', BE),),
+        publishers=(End('controller_node', f'{CONTROLLER}:289', BE),),
         subscribers=(End(LIB, PHYSICS, BE), MUX_RC),
         evidence=(
             (
@@ -302,7 +302,7 @@ TABLE = (
             ),
             (
                 'neoracer_ros2_driver/mux_node.py',
-                "declare_parameter('rc_channels_topic', '/rc/channels')",
+                "'rc_channels_topic': '/rc/channels'",
             ),
             (
                 'neoracer_ros2_driver/mux_node.py',
@@ -315,7 +315,7 @@ TABLE = (
     Row(
         '/edgetpu/inference',
         'vision_msgs/msg/Detection2DArray',
-        publishers=(End('inference_node', 'neoracer_ros2_driver/inference_node.py:143', REL),),
+        publishers=(End('inference_node', 'neoracer_ros2_driver/inference_node.py:164', REL),),
         subscribers=(
             End(LIB, 'library/real/vision_real.py:39 (depth 10)', BE),
             _dash('pursuit', 'pursuit', 124, 'depth 10', REL),
@@ -329,7 +329,7 @@ TABLE = (
             ),
             (
                 'neoracer_ros2_driver/inference_node.py',
-                "declare_parameter('detections_topic', '/edgetpu/inference')",
+                "'detections_topic': '/edgetpu/inference'",
             ),
             ('config/inference.yaml', 'detections_topic: "/edgetpu/inference"'),
         ),
@@ -339,15 +339,15 @@ TABLE = (
         '/diagnostics',
         'diagnostic_msgs/msg/DiagnosticArray',
         publishers=(
-            End('inference_node', 'neoracer_ros2_driver/inference_node.py:147', REL),
-            End('controller_node', f'{CONTROLLER}:245 (the ESP32 link report, 1 Hz)', REL),
+            End('inference_node', 'neoracer_ros2_driver/inference_node.py:168', REL),
+            End('controller_node', f'{CONTROLLER}:299 (the ESP32 link report, 1 Hz)', REL),
         ),
         subscribers=(
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
-            End('racecar status', 'scripts/diagnose.py:917 (best effort)', BE),
-            End('8080 dashboard', 'scripts/dashboard.py:179 (depth 10)', REL),
-            End('racecar health', 'scripts/health.py:335 (depth 10)', REL),
-            End('racecar health shake and poke', 'scripts/health_watch.py:255 (depth 10)', REL),
+            End('racecar status', 'scripts/diagnose.py:914 (best effort)', BE),
+            End('8080 dashboard', 'scripts/dashboard.py:174 (depth 10)', REL),
+            End('racecar health', 'scripts/health.py:336 (depth 10)', REL),
+            End('racecar health shake and poke', 'scripts/health_watch.py:256 (depth 10)', REL),
         ),
         evidence=(
             (
@@ -372,8 +372,8 @@ TABLE = (
     Row(
         '/controller/firmware',
         'std_msgs/msg/String',
-        publishers=(End('controller_node', f'{CONTROLLER}:1065 (latched)', REL, TL),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:208 (latched)', REL, TL),),
+        publishers=(End('controller_node', f'{CONTROLLER}:1119 (latched)', REL, TL),),
+        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:199 (latched)', REL, TL),),
         evidence=(
             (CONTROLLER, "create_publisher(String, '/controller/firmware', latched)"),
             (
@@ -406,13 +406,13 @@ TABLE = (
     Row(
         '/autonomy/status',
         'diagnostic_msgs/msg/DiagnosticStatus',
-        publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:209 (latched)', REL, TL),),
+        publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:198 (latched)', REL, TL),),
         subscribers=(
             End(LIB, 'library/real/slam_real.py:50 (latched)', REL, TL),
-            End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:83 (latched)', REL, TL),
-            End('8080 dashboard', 'scripts/dashboard.py:189 (latched)', REL, TL),
-            _viewer(400, 'latched', REL, TL),
-            End('inference_node', 'neoracer_ros2_driver/inference_node.py:159 (latched)', REL, TL),
+            End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:73 (latched)', REL, TL),
+            End('8080 dashboard', 'scripts/dashboard.py:180 (latched)', REL, TL),
+            _viewer(393, 'latched', REL, TL),
+            End('inference_node', 'neoracer_ros2_driver/inference_node.py:176 (latched)', REL, TL),
         ),
         evidence=(
             (AUTONOMY_NODE, "create_publisher(DiagnosticStatus, '/autonomy/status', latched)"),
@@ -441,10 +441,10 @@ TABLE = (
     Row(
         '/autonomy/pose',
         'geometry_msgs/msg/PoseWithCovarianceStamped',
-        publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:208', REL),),
+        publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:197', REL),),
         subscribers=(
             End(LIB, 'library/real/slam_real.py:53 (depth 10)', REL),
-            _viewer(401, 'depth 10'),
+            _viewer(394, 'depth 10'),
         ),
         evidence=(
             (AUTONOMY_NODE, "create_publisher(PoseWithCovarianceStamped, '/autonomy/pose', 10)"),
@@ -461,8 +461,8 @@ TABLE = (
         ),
         subscribers=(
             End(LIB, 'library/real/slam_real.py:56 (latched)', REL, TL),
-            End('autonomy_node', f'{AUTONOMY_NODE}:201 (latched, localization)', REL, TL),
-            _viewer(402, 'latched', REL, TL),
+            End('autonomy_node', f'{AUTONOMY_NODE}:194 (latched, localization)', REL, TL),
+            _viewer(395, 'latched', REL, TL),
         ),
         evidence=(SLAM_NODE, SLAM_LOCALIZER, MAP_SERVER, ('config/amcl.yaml', 'topic_name: map')),
         note=f'{SLAM}; slam_toolbox and map_server publish it latched, as upstream',
@@ -470,7 +470,7 @@ TABLE = (
     Row(
         '/autonomy/save_map',
         'std_srvs/srv/Trigger',
-        publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:211 (server)', REL),),
+        publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:206 (server)', REL),),
         subscribers=(End(LIB, 'library/real/slam_real.py:59 (client)', REL),),
         evidence=(
             (
@@ -485,8 +485,8 @@ TABLE = (
     Row(
         '/autonomy/global_localization',
         'std_srvs/srv/Trigger',
-        publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:217 (server)', REL),),
-        subscribers=(_viewer(406, 'client'),),
+        publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:206 (server)', REL),),
+        subscribers=(_viewer(399, 'client'),),
         evidence=(
             (
                 AUTONOMY_NODE,
@@ -502,13 +502,13 @@ TABLE = (
         '/drive',
         'ackermann_msgs/msg/AckermannDriveStamped',
         publishers=DRIVE_WRITERS,
-        subscribers=(End('mux_node', 'neoracer_ros2_driver/mux_node.py:271', BE),),
+        subscribers=(End('mux_node', 'neoracer_ros2_driver/mux_node.py:270', BE),),
         evidence=(
             (
                 'neoracer_ros2_driver/mux_node.py',
                 "create_subscription(AckermannDriveStamped, '/drive', self._auto_cb, qos)",
             ),
-            ('neoracer_ros2_driver/mux_node.py', 'reliability=QoSReliabilityPolicy.BEST_EFFORT'),
+            ('neoracer_ros2_driver/mux_node.py', 'qos = SENSOR_LATEST'),
         ),
     ),
     Row(
@@ -518,7 +518,7 @@ TABLE = (
             End(LIB, 'library/real/display_real.py:53 (depth 1)', REL),
             _dash('webteleop', 'teleop', 223, 'depth 1', REL),
         ),
-        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:91', REL),),
+        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:103', REL),),
         evidence=(
             (
                 'neoracer_ros2_driver/led_matrix_node.py',
@@ -526,7 +526,7 @@ TABLE = (
             ),
             (
                 'neoracer_ros2_driver/led_matrix_node.py',
-                "declare_parameter('input_topic', '/dotmatrix/text')",
+                "'input_topic': '/dotmatrix/text'",
             ),
             ('config/led_matrix.yaml', 'input_topic: "/dotmatrix/text"'),
         ),
@@ -534,8 +534,8 @@ TABLE = (
     Row(
         '/dotmatrix/alert',
         'std_msgs/msg/String',
-        publishers=(End('battery_guard', 'scripts/battery_guard.py:390', REL),),
-        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:92', REL),),
+        publishers=(End('battery_guard', 'scripts/battery_guard.py:386', REL),),
+        subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:104', REL),),
         evidence=(
             ('scripts/battery_guard.py', "create_publisher(String, '/dotmatrix/alert', 1)"),
             (
@@ -544,7 +544,7 @@ TABLE = (
             ),
             (
                 'neoracer_ros2_driver/led_matrix_node.py',
-                "declare_parameter('alert_topic', '/dotmatrix/alert')",
+                "'alert_topic': '/dotmatrix/alert'",
             ),
             ('config/led_matrix.yaml', 'alert_topic: "/dotmatrix/alert"'),
         ),
@@ -578,11 +578,11 @@ TABLE = (
     Row(
         '/odom',
         'nav_msgs/msg/Odometry',
-        publishers=(End('controller_node', f'{CONTROLLER}:218', REL),),
+        publishers=(End('controller_node', f'{CONTROLLER}:272', REL),),
         subscribers=(
             *ODOM_READERS,
             # The firmware pose beside the integrated estimate, on either source.
-            End('calibrate_odom (F37)', 'scripts/calibration/calibrate_odom.py:503', BE),
+            End('calibrate_odom (F37)', 'scripts/calibration/calibrate_odom.py:498', BE),
         ),
         evidence=((CONTROLLER, "create_publisher(Odometry, '/odom', 10)"),),
     ),
@@ -590,8 +590,8 @@ TABLE = (
     Row(
         '/gamepad_drive',
         'ackermann_msgs/msg/AckermannDriveStamped',
-        publishers=(End('gamepad_node', 'neoracer_ros2_driver/gamepad_node.py:50', BE),),
-        subscribers=(End('mux_node', 'neoracer_ros2_driver/mux_node.py:270', BE),),
+        publishers=(End('gamepad_node', 'neoracer_ros2_driver/gamepad_node.py:53', BE),),
+        subscribers=(End('mux_node', 'neoracer_ros2_driver/mux_node.py:269', BE),),
         evidence=(
             (
                 'neoracer_ros2_driver/gamepad_node.py',
@@ -602,8 +602,8 @@ TABLE = (
     Row(
         '/mux_out',
         'ackermann_msgs/msg/AckermannDriveStamped',
-        publishers=(End('mux_node', 'neoracer_ros2_driver/mux_node.py:268', BE),),
-        subscribers=(End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:77', BE),),
+        publishers=(End('mux_node', 'neoracer_ros2_driver/mux_node.py:267', BE),),
+        subscribers=(End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:71', BE),),
         evidence=(
             (
                 'neoracer_ros2_driver/mux_node.py',
@@ -618,8 +618,8 @@ TABLE = (
     Row(
         '/motor',
         'ackermann_msgs/msg/AckermannDriveStamped',
-        publishers=(End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:76', BE),),
-        subscribers=(End('controller_node', f'{CONTROLLER}:208', BE),),
+        publishers=(End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:70', BE),),
+        subscribers=(End('controller_node', f'{CONTROLLER}:262', BE),),
         evidence=(
             (
                 'neoracer_ros2_driver/throttle_node.py',
@@ -635,14 +635,14 @@ TABLE = (
     Row(
         '/battery/estimate',
         'diagnostic_msgs/msg/DiagnosticStatus',
-        publishers=(End('battery guard', 'scripts/battery_guard.py:388 (latched)', REL, TL),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:194 (latched)', REL, TL),),
+        publishers=(End('battery guard', 'scripts/battery_guard.py:384 (latched)', REL, TL),),
+        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:185 (latched)', REL, TL),),
         evidence=(
             (
                 'scripts/battery_guard.py',
                 "create_publisher(DiagnosticStatus, '/battery/estimate', latched)",
             ),
-            ('scripts/battery_guard.py', 'durability=QoSDurabilityPolicy.TRANSIENT_LOCAL'),
+            ('scripts/battery_guard.py', 'latched = LATCHED'),
             (
                 'scripts/dashboard.py',
                 "create_subscription(DiagnosticStatus, '/battery/estimate', "
@@ -665,8 +665,8 @@ TABLE = (
     Row(
         '/battery/voltage',
         'std_msgs/msg/Float32',
-        publishers=(End('controller_node', f'{CONTROLLER}:229', BE),),
-        subscribers=(End('racecar status', 'scripts/diagnose.py:119 (best effort)', BE),),
+        publishers=(End('controller_node', f'{CONTROLLER}:283', BE),),
+        subscribers=(End('racecar status', 'scripts/diagnose.py:122 (best effort)', BE),),
         evidence=(
             (CONTROLLER, "create_publisher(Float32, '/battery/voltage', qos_profile_sensor_data)"),
         ),
@@ -675,11 +675,11 @@ TABLE = (
     Row(
         '/rc/link',
         'std_msgs/msg/Bool',
-        publishers=(End('controller_node', f'{CONTROLLER}:239', BE),),
+        publishers=(End('controller_node', f'{CONTROLLER}:293', BE),),
         subscribers=(MUX_RC_LINK,),
         evidence=(
             (CONTROLLER, "create_publisher(Bool, '/rc/link', qos_profile_sensor_data)"),
-            ('neoracer_ros2_driver/mux_node.py', "declare_parameter('rc_link_topic', '/rc/link')"),
+            ('neoracer_ros2_driver/mux_node.py', "'rc_link_topic': '/rc/link'"),
             (
                 'neoracer_ros2_driver/mux_node.py',
                 "create_subscription(Bool, self.get_parameter('rc_link_topic').value",
@@ -693,7 +693,7 @@ TABLE = (
     Row(
         '/odom/integrated',
         'nav_msgs/msg/Odometry',
-        publishers=(End('controller_node', f'{CONTROLLER}:360', BE),),
+        publishers=(End('controller_node', f'{CONTROLLER}:413', BE),),
         subscribers=(
             End(
                 'calibrate_odom (F37)',
@@ -733,7 +733,7 @@ TABLE = (
         publishers=(
             End(
                 'TransformBroadcaster (controller_node, odom -> base_link)',
-                f'{CONTROLLER}:362',
+                f'{CONTROLLER}:415',
                 REL,
             ),
             End('slam_toolbox (map -> odom)', f'{AUTONOMY} mode:=mapping', REL),
@@ -744,7 +744,7 @@ TABLE = (
                 REL,
             ),
         ),
-        subscribers=(End('lookup_transform (autonomy_node)', f'{AUTONOMY_NODE}:349', REL),),
+        subscribers=(End('lookup_transform (autonomy_node)', f'{AUTONOMY_NODE}:338', REL),),
         evidence=(
             (CONTROLLER, 'self._odom_tf = TransformBroadcaster(self)'),
             ('config/odom.yaml', 'odometry.publish_tf: true'),
@@ -760,7 +760,7 @@ TABLE = (
     Row(
         '/slam_toolbox/serialize_map',
         'slam_toolbox/srv/SerializePoseGraph',
-        subscribers=(End('autonomy_node', f'{AUTONOMY_NODE}:223 (client, saves)', REL),),
+        subscribers=(End('autonomy_node', f'{AUTONOMY_NODE}:212 (client, saves)', REL),),
         evidence=(SLAM_NODE,),
         kind='service',
         note=f'{SLAM} in mapping; autonomy_node saves through it',

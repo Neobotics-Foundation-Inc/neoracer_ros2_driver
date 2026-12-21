@@ -514,14 +514,20 @@ class TestService:
     def test_unit_lists_come_from_the_app_registry(self):
         # One list, config/apps.yaml, serves the status view, the update's
         # restarts and the one-at-a-time rule; test/test_apps.py checks what
-        # it holds. The core stack stays a hand list: it is more than the apps.
+        # it holds. The core stack comes from neoracer_ros2_driver/units.py
+        # (`units.py core`); test/test_units.py checks it against setup.
         assert 'list --where dir --fields unit' in TEXT
         assert 'list --where exclusive=true --fields unit' in TEXT
         assert '--where dir= --fields unit' in TEXT
-        for name in ('_RC_DASH_UNITS', '_RC_DRIVE_UNITS', '_RC_APP_UNITS'):
+        for name in ('_RC_CORE_UNITS', '_RC_DASH_UNITS', '_RC_DRIVE_UNITS', '_RC_APP_UNITS'):
             assert not re.search(rf'^{name}=\(', TEXT, re.M), name
-        core = re.search(r'^_RC_CORE_UNITS=\(([^)]*)\)', TEXT, re.M).group(1).split()
-        assert core == [f'neoracer-{u}' for u in CORE]
+        core = (
+            'mapfile -t _RC_CORE_UNITS < <(python3 "$pkg_dir/neoracer_ros2_driver/units.py" core)'
+        )
+        assert core in TEXT
+        # The page addresses come from the registry too, not from a unit's Description.
+        assert 'python3 "$apps_py" list --fields unit,port; python3 "$apps_py" home' in TEXT
+        assert 'Description=.*(port' not in TEXT
         assert 'drive_units' not in TEXT.replace('_RC_DRIVE_UNITS', '')
 
     def test_both_help_texts_name_the_terminal_app(self, car):

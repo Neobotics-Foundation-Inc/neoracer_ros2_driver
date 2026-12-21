@@ -342,11 +342,8 @@ class TestFirmwareLatch:
             "create_subscription(String, '/controller/firmware', self._record_firmware, latched)"
         )
         assert call.replace(' ', '') in source
-        latched = (
-            'latched = QoSProfile(depth=1, reliability=QoSReliabilityPolicy.RELIABLE, '
-            'durability=QoSDurabilityPolicy.TRANSIENT_LOCAL,)'
-        )
-        assert latched.replace(' ', '') in source
+        assert 'latched=LATCHED' in source
+        assert 'fromneoracer_ros2_driver.qosimportLATCHED,SENSOR_LATEST' in source
         assert 'from std_msgs.msg import String' in (SCRIPTS / 'dashboard.py').read_text()
 
     def test_the_card_keeps_the_voltage_and_the_percent(self, dashboard):

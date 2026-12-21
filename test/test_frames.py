@@ -288,7 +288,7 @@ class TestNeoRacer:
         params = yaml.safe_load((CONFIG / 'controller.yaml').read_text())
         assert params['controller_node']['ros__parameters']['base_frame'] == 'base_link'
         source = (ROOT / 'neoracer_ros2_driver' / 'controller.py').read_text()
-        assert "declare_parameter('base_frame', 'base_link')" in source
+        assert "'base_frame': 'base_link'," in source
 
     def test_autonomy_launch_adds_no_second_parent(self):
         # The autonomy launch starts no description and no EKF: the teleop
