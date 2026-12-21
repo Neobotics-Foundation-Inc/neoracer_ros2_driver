@@ -35,6 +35,9 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import features  # noqa: E402, I100  sibling script, after the path insert
+from neoracer_ros2_driver import units  # noqa: E402
+from neoracer_ros2_driver.geometry import yaw_of  # noqa: E402
+from neoracer_ros2_driver.term import paint, use_color  # noqa: E402, F401  used by health
 import sysinfo  # noqa: E402
 
 OK, WARN, FAIL, SKIP = 'OK', 'WARN', 'FAIL', 'SKIP'
@@ -171,21 +174,15 @@ AP_CONNECTION = 'neoracer-ap'
 SOC_WARN_C = 70.0
 SOC_FAIL_C = 85.0
 
-SERVICE_UNITS = (
-    'neoracer-teleop',
-    'neoracer-watchdog',
-    'neoracer-dashboard',
-    'neoracer-jupyter',
-    'neoracer-mapview',
-    'neoracer-data',
-    'neoracer-battery-guard',
-)
+# The boot units, and the data oneshot: its row says whether the data root
+# was set up.
+SERVICE_UNITS = (*units.CORE, units.DATA)
 # Started from the 8080 Terminal tile, not at boot, so stopped is fine.
-TERMINAL_UNIT = 'neoracer-terminal'
+TERMINAL_UNIT = units.TERMINAL
 
 # Started for mapping or localization, never at boot, so it is not a service
 # row; the autonomy section samples these while it runs.
-AUTONOMY_UNIT = 'neoracer-autonomy'
+AUTONOMY_UNIT = units.AUTONOMY
 AUTONOMY_STATUS = '/autonomy/status'
 AUTONOMY_TOPICS = [
     TopicSpec('/autonomy/pose', 'pose rate', 20.0),
@@ -634,7 +631,7 @@ def _xyz(v: Any, scale: float = 1.0) -> str:
 
 
 def _yaw_deg(q: Any) -> float:
-    return math.degrees(math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y**2 + q.z**2)))
+    return math.degrees(yaw_of(q))
 
 
 def read_fused(msg: Any) -> tuple[str, str]:
@@ -1159,7 +1156,6 @@ def autonomy_checks(unit_state: str, ros: RosResult, sampled: bool) -> list[Chec
 # ---------------------------------------------------------------------------
 
 MARK = {OK: '[ OK ]', WARN: '[WARN]', FAIL: '[FAIL]', SKIP: '[SKIP]'}
-ANSI = {OK: '32', WARN: '33', FAIL: '31'}
 
 
 def overall(checks: list[Check]) -> str:
@@ -1185,22 +1181,6 @@ def exit_code_for(checks: list[Check], strict: bool = False) -> int:
     if strict:
         return 0 if all(c.status == OK or c.switched_off for c in checks) else 1
     return 1 if any(c.status == FAIL for c in checks) else 0
-
-
-def use_color() -> bool:
-    """Color only an interactive terminal; NO_COLOR (no-color.org) opts out."""
-    return (
-        sys.stdout.isatty()
-        and 'NO_COLOR' not in os.environ
-        and os.environ.get('TERM', '') != 'dumb'
-    )
-
-
-def paint(text: str, status: str, color: bool, bold: bool = False) -> str:
-    code = ANSI.get(status)
-    if not color or code is None:
-        return text
-    return f'\033[{"1;" if bold else ""}{code}m{text}\033[0m'
 
 
 def render(

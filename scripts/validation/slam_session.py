@@ -47,7 +47,7 @@ import threading
 import time
 from typing import Any
 
-from neoracer_ros2_driver import car_profile, fileio
+from neoracer_ros2_driver import car_profile, fileio, units
 import numpy as np
 import yaml
 
@@ -62,7 +62,7 @@ import slam_eval  # noqa: E402
 import sysinfo  # noqa: E402
 
 SESSIONS = slam_eval.EVAL_DIR / 'sessions'
-TELEOP_UNIT = 'neoracer-teleop.service'
+TELEOP_UNIT = units.service(units.TELEOP)
 FOXGLOVE_PARAMS = HERE / 'foxglove_validation.yaml'
 FOXGLOVE_PORT = 8765
 BAG_TOPICS = ('/scan', '/tf', '/tf_static', '/odom/integrated', '/pose', '/amcl_pose', '/map')
@@ -929,17 +929,12 @@ def read_bag(
     bag: Path,
 ) -> tuple[list[tuple[float, float, float, float]], list[tuple[float, float, float]]]:
     """Return map -> odom (t, x, y, yaw) and /odom/integrated (t, x, y) from a bag."""
-    import rosbag2_py
-    from rclpy.serialization import deserialize_message
     from nav_msgs.msg import Odometry
+    from neoracer_ros2_driver.bags import open_reader
+    from rclpy.serialization import deserialize_message
     from tf2_msgs.msg import TFMessage
 
-    reader = rosbag2_py.SequentialReader()
-    reader.open(
-        rosbag2_py.StorageOptions(uri=str(bag), storage_id='mcap'),
-        rosbag2_py.ConverterOptions('cdr', 'cdr'),
-    )
-    reader.set_filter(rosbag2_py.StorageFilter(topics=['/tf', '/odom/integrated']))
+    reader, _ = open_reader(bag, ['/tf', '/odom/integrated'])
     map_odom, odom = [], []
     while reader.has_next():
         topic, data, t = reader.read_next()

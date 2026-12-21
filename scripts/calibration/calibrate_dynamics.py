@@ -68,6 +68,7 @@ from typing import Any
 
 import numpy as np
 from neoracer_ros2_driver.car_profile import param_path
+from neoracer_ros2_driver.geometry import stamp_sec, yaw_of
 import yaml
 
 HERE = Path(__file__).resolve().parent
@@ -88,8 +89,8 @@ from calibrate_common import (  # noqa: E402, I100
     update_local_values,
 )
 from drive_speed import drive_limits, drive_segments  # noqa: E402, I100
-from neoracer_log import bag_storage, build_bag_name, build_record_argv  # noqa: E402, I100
-from neoracer_log import choose_storage, load_config, resolve_log_root  # noqa: E402
+from neoracer_log import build_bag_name, build_record_argv, choose_storage  # noqa: E402, I100
+from neoracer_log import find_bag, load_config, resolve_log_root  # noqa: E402
 from scan_match import (  # noqa: E402
     base_motion,
     compose,
@@ -406,17 +407,11 @@ class Bag:
 
 
 def read_bag(path: Path, axis: int = 2, sign: float = 1.0) -> Bag:
-    import rosbag2_py
+    from neoracer_ros2_driver.bags import open_reader
     from rclpy.serialization import deserialize_message
     from rosidl_runtime_py.utilities import get_message
 
-    info = rosbag2_py.Info().read_metadata(str(path), bag_storage(path))
-    reader = rosbag2_py.SequentialReader()
-    reader.open(
-        rosbag2_py.StorageOptions(uri=str(path), storage_id=info.storage_identifier),
-        rosbag2_py.ConverterOptions('cdr', 'cdr'),
-    )
-    types = {t.name: t.type for t in reader.get_all_topics_and_types()}
+    reader, types = open_reader(path)
     classes = {n: get_message(types[n]) for n in TOPICS if n in types}
     odom, gyro, motor, scans = [], [], [], []
     while reader.has_next():
@@ -426,23 +421,23 @@ def read_bag(path: Path, axis: int = 2, sign: float = 1.0) -> Bag:
         msg = deserialize_message(data, classes[topic])
         if topic == '/odom/integrated':
             q = msg.pose.pose.orientation
-            st = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            st = stamp_sec(msg.header.stamp)
             odom.append(
                 (
                     st,
                     msg.pose.pose.position.x,
                     msg.pose.pose.position.y,
-                    2 * math.atan2(q.z, q.w),
+                    yaw_of(q),
                     msg.twist.twist.linear.x,
                 )
             )
         elif topic == '/imu/fused':
-            st = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            st = stamp_sec(msg.header.stamp)
             gyro.append((st, sign * getattr(msg.angular_velocity, 'xyz'[axis])))
         elif topic == '/motor':
             motor.append((t_ns * 1e-9, msg.drive.speed, msg.drive.steering_angle))
         elif topic == '/scan':
-            st = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            st = stamp_sec(msg.header.stamp)
             ranges = np.asarray(msg.ranges, float)
             angles = msg.angle_min + msg.angle_increment * np.arange(ranges.size)
             ok = np.isfinite(ranges) & (ranges >= msg.range_min) & (ranges <= msg.range_max)
@@ -485,10 +480,9 @@ def command_edges(bag: Bag) -> list[tuple[float, float, float]]:
 
 
 def laser_pose() -> Pose:
-    from neoracer_ros2_driver.frames import load_frames
+    from neoracer_ros2_driver.frames import laser_mount, load_frames
 
-    f = load_frames(stack_config_dir())
-    return f['laser_x_mm'] * 1e-3, f['laser_y_mm'] * 1e-3, math.radians(f['laser_yaw_deg'])
+    return laser_mount(load_frames(stack_config_dir()))
 
 
 # Scans stacked per rest: a few fill gaps between beams; more only slow the match.
@@ -1048,9 +1042,7 @@ def main(argv: list[str] | None = None) -> int:
     log = logging.getLogger(TOOL)
     values: dict[str, float] = {}
     for name in args.analyze:
-        bag = Path(name).expanduser()
-        if not bag.exists():
-            bag = Path(resolve_log_root(load_config().get('DIR'))) / name
+        bag = find_bag(name)
         log_block(log, [step_header(bag.name)])
         try:
             got, lines = analyze(bag)
