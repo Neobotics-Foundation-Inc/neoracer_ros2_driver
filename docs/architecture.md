@@ -185,6 +185,15 @@ setup_services.sh
                       -> /etc/systemd/system/ -> installed disabled
 ```
 
+The battery guard, dashboard, map viewer, terminal and watchdog units, the
+autonomy unit's `ExecStop` and every rendered dashboard unit start through
+`scripts/ros_exec.sh`, which sources ROS 2 Humble and the workspace and sets
+no discovery variable. The setup scripts that install units, the PAM service
+and the profile.d file share `scripts/setup_lib.sh` (`install_if_changed`, the
+target user). `racecar service status` reads the core units from
+`neoracer_ros2_driver/units.py` (`units.py core`) and the page addresses from
+the app registry (`apps.py list --fields unit,port`, `apps.py home`).
+
 Each dashboard is a single process that subscribes to driver topics and serves
 its own web UI: wallfollow (8081) on `/scan`, camlabel (8082) on
 `/camera/color`, pursuit (8083) on `/edgetpu/inference`, eps (8084) on `/scan`
