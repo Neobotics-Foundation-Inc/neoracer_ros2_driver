@@ -44,12 +44,12 @@ numpy, vision_msgs.
 
 import os
 import time
+from typing import Any
 
 from ament_index_python.packages import get_package_share_directory
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Image
 from vision_msgs.msg import (
     BoundingBox2D,
@@ -65,6 +65,9 @@ import cv2
 import numpy as np
 
 from neoracer_ros2_driver import inference_lib as il
+from neoracer_ros2_driver.params import declare_params
+from neoracer_ros2_driver.qos import LATCHED, SENSOR_LATEST
+from neoracer_ros2_driver.spin import run_node
 
 
 def pauses_for(mode, enabled):
@@ -87,34 +90,56 @@ def load_yolo(model_path, task='detect'):
     return YOLO(model_path, task=task)
 
 
+# Parameters and their defaults; values come from the launch YAML.
+# class_filter has no default: it is declared by type in __init__.
+DEFAULTS: dict[str, Any] = {
+    'model_path': 'yolo11n.pt',
+    'device': '0',
+    'imgsz': 640,
+    'half': False,
+    'score_threshold': 0.5,
+    'iou_threshold': 0.45,
+    'max_detections': 10,
+    'image_topic': '/camera/color',
+    'detections_topic': '/edgetpu/inference',
+    'max_rate_hz': 15.0,
+    'pause_while_mapping': True,
+    'publish_annotated': False,
+    'annotated_topic': '/edgetpu/inference/image',
+    'annotated_quality': 80,
+    'diagnostics_period_sec': 1.0,
+    'image_timeout_sec': 5.0,
+    'warmup': True,
+}
+
+
 class InferenceNode(Node):
     """Publish YOLO detections for the frames arriving on the camera topic."""
 
     def __init__(self):
         super().__init__('inference_node')
 
-        model_path = self.declare_parameter('model_path', 'yolo11n.pt').value
-        self.device = str(self.declare_parameter('device', '0').value)
-        self.imgsz = self.declare_parameter('imgsz', 640).value
-        self.half = self.declare_parameter('half', False).value
-        self.score_threshold = self.declare_parameter('score_threshold', 0.5).value
-        self.iou_threshold = self.declare_parameter('iou_threshold', 0.45).value
-        self.max_detections = self.declare_parameter('max_detections', 10).value
+        declare_params(self, DEFAULTS)
+        model_path = self.get_parameter('model_path').value
+        self.device = str(self.get_parameter('device').value)
+        self.imgsz = self.get_parameter('imgsz').value
+        self.half = self.get_parameter('half').value
+        self.score_threshold = self.get_parameter('score_threshold').value
+        self.iou_threshold = self.get_parameter('iou_threshold').value
+        self.max_detections = self.get_parameter('max_detections').value
         self.declare_parameter('class_filter', rclpy.Parameter.Type.INTEGER_ARRAY)
         self.class_filter = self.get_parameter_or('class_filter').value or None
 
-        image_topic = self.declare_parameter('image_topic', '/camera/color').value
-        det_topic = self.declare_parameter('detections_topic', '/edgetpu/inference').value
-        max_rate = self.declare_parameter('max_rate_hz', 15.0).value
-        self.pause_while_mapping = bool(self.declare_parameter('pause_while_mapping', True).value)
-        self.publish_annotated = self.declare_parameter('publish_annotated', False).value
-        annotated_topic = self.declare_parameter(
-            'annotated_topic', '/edgetpu/inference/image'
-        ).value
-        self.annotated_quality = self.declare_parameter('annotated_quality', 80).value
-        diag_period = self.declare_parameter('diagnostics_period_sec', 1.0).value
-        self.image_timeout = self.declare_parameter('image_timeout_sec', 5.0).value
-        warmup = self.declare_parameter('warmup', True).value
+        image_topic = self.get_parameter('image_topic').value
+        det_topic = self.get_parameter('detections_topic').value
+        max_rate = self.get_parameter('max_rate_hz').value
+        self.pause_while_mapping = bool(self.get_parameter('pause_while_mapping').value)
+        self.publish_annotated = self.get_parameter('publish_annotated').value
+        annotated_topic = self.get_parameter('annotated_topic').value
+        self.annotated_quality = self.get_parameter('annotated_quality').value
+        diag_period = self.get_parameter('diagnostics_period_sec').value
+        self.image_timeout = self.get_parameter('image_timeout_sec').value
+        warmup = self.get_parameter('warmup').value
 
         self.min_period = 1.0 / max_rate if max_rate and max_rate > 0 else 0.0
 
@@ -134,11 +159,7 @@ class InferenceNode(Node):
 
         # Depth 1 + best effort: the newest frame wins and a slow model sheds the
         # rest in the middleware instead of queueing stale work.
-        qos = QoSProfile(
-            depth=1,
-            history=HistoryPolicy.KEEP_LAST,
-            reliability=ReliabilityPolicy.BEST_EFFORT,
-        )
+        qos = SENSOR_LATEST
 
         self.det_pub = self.create_publisher(Detection2DArray, det_topic, 10)
         self.annot_pub = (
@@ -151,11 +172,7 @@ class InferenceNode(Node):
         self._subscribe_images()
         # The status subscription is latched, as autonomy_node publishes it, so
         # a node started while mapping reads the mode as soon as it subscribes.
-        latched = QoSProfile(
-            depth=1,
-            reliability=ReliabilityPolicy.RELIABLE,
-            durability=DurabilityPolicy.TRANSIENT_LOCAL,
-        )
+        latched = LATCHED
         self.create_subscription(DiagnosticStatus, '/autonomy/status', self._status_cb, latched)
         self.create_timer(diag_period, self._publish_diagnostics)
 
@@ -424,18 +441,11 @@ class InferenceNode(Node):
 
 def main(args=None):
     """Spin the inference node until shutdown."""
-    rclpy.init(args=args)
-    node = None
     try:
-        # Constructed inside the try: a fatal model load raises SystemExit, and
+        run_node(InferenceNode, args, spinner=rclpy.spin)
+    except SystemExit:
+        # A fatal model load raises SystemExit from the constructor, and
         # shutdown still has to run so the context is not left initialized.
-        node = InferenceNode()
-        rclpy.spin(node)
-    except (KeyboardInterrupt, SystemExit):
-        pass
-    finally:
-        if node is not None:
-            node.destroy_node()
         rclpy.try_shutdown()
 
 

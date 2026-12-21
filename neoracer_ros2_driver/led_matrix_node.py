@@ -23,20 +23,36 @@ Dependencies: pyserial (``serial``).
 """
 
 import time
+from typing import Any
 
 import rclpy
-from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import String
 
 import serial
 
-from .params import declare_positive_param
+from .params import declare_params, declare_positive_param
+from .spin import run_node
 
 # How often the node checks whether the alert has gone stale, so the user
 # text comes back within this long after alert_timeout_sec.
 POLL_SEC = 0.5
+
+# Parameters and their defaults; values come from the launch YAML.
+# alert_timeout_sec is declared through its guard in __init__.
+DEFAULTS: dict[str, Any] = {
+    # /dev/osrbot_led_matrix is the stable udev symlink to the display's
+    # USB-UART adapter. baud matters here (real UART, unlike the ESP32 CDC).
+    'port': '/dev/osrbot_led_matrix',
+    'baud': 115200,
+    'input_topic': '/dotmatrix/text',
+    # The battery guard's words win over input_topic while they are fresh.
+    'alert_topic': '/dotmatrix/alert',
+    'append_newline': True,
+    # The panel's power-on frame, restated here because nothing else in the
+    # stack writes it. " " for a blank idle panel.
+    'idle_text': 'N',
+}
 
 
 class LedMatrixNode(Node):
@@ -45,22 +61,18 @@ class LedMatrixNode(Node):
     def __init__(self):
         super().__init__('led_matrix_node')
 
-        # /dev/osrbot_led_matrix is the stable udev symlink to the display's
-        # USB-UART adapter. baud matters here (real UART, unlike the ESP32 CDC).
-        self.port = self.declare_parameter('port', '/dev/osrbot_led_matrix').value
-        self.baud = self.declare_parameter('baud', 115200).value
-        self.input_topic = self.declare_parameter('input_topic', '/dotmatrix/text').value
-        # The battery guard's words win over input_topic while they are fresh.
-        self.alert_topic = self.declare_parameter('alert_topic', '/dotmatrix/alert').value
+        declare_params(self, DEFAULTS)
+        self.port = self.get_parameter('port').value
+        self.baud = self.get_parameter('baud').value
+        self.input_topic = self.get_parameter('input_topic').value
+        self.alert_topic = self.get_parameter('alert_topic').value
         # An alert counts as fresh only this long after its last message. A
         # value that is not a finite number above 0 would hide every alert, so
         # it is logged and replaced by the default; an integer value is read
         # as a number.
         self.alert_timeout_sec = declare_positive_param(self, 'alert_timeout_sec', 2.0)
-        self.append_newline = self.declare_parameter('append_newline', True).value
-        # The panel's power-on frame, restated here because nothing else in the
-        # stack writes it. " " for a blank idle panel.
-        self.idle_text = self.declare_parameter('idle_text', 'N').value
+        self.append_newline = self.get_parameter('append_newline').value
+        self.idle_text = self.get_parameter('idle_text').value
 
         # The last user text, the last alert and its time, and the last line
         # written to the panel.
@@ -154,17 +166,10 @@ class LedMatrixNode(Node):
 
 def main(args=None):
     """Spin the LED matrix node until shutdown."""
-    # ALL puts SIGTERM on rclpy's handler so the teardown below runs under
-    # systemd; a signal.signal() handler would not run until rcl_wait returned.
-    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.ALL)
-    node = LedMatrixNode()
-    try:
-        rclpy.spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
-    finally:
-        node.destroy_node()
-        rclpy.try_shutdown()
+    # run_node starts rclpy with its default handlers, SIGINT and SIGTERM
+    # both, so the teardown in destroy_node runs under systemd; a
+    # signal.signal() handler would not run until rcl_wait returned.
+    run_node(LedMatrixNode, args, spinner=rclpy.spin)
 
 
 if __name__ == '__main__':
