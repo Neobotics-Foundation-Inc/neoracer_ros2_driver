@@ -263,6 +263,7 @@ racecar udev                    # re-install the udev rules
 racecar status                  # whole-car diagnostic (--quick, --json, --strict)
 racecar health                  # power, the ESP32 link and the data drive over time, with a saved report
 racecar health shake|poke       # look for a loose contact while the car is shaken or a connector pressed
+racecar check [--all]           # parked checks with the car still; --all adds racecar health power, link and nvme
 racecar handbook build          # the handbook as static HTML in handbook/ under the data root
 racecar cleanup [--force]       # list / kill stale processes + SHM orphans
 racecar help                    # full usage
@@ -540,6 +541,13 @@ the user's runtime folder); `racecar setup car STEP --set KEY=VALUE` is how
 the page answers a step's questions. Sensor calibration is on the
 Calibration page.
 
+The Checks page (`/profile/checks`) runs `racecar check` from a browser: Run
+all, or one check from its card, with the command's output shown and the
+last results on the cards (`checks/last.json` under the data root), each row
+that is not OK with its repair linked. The shake and poke checks of `racecar
+health` have their own buttons, since a person moves the car for them. See
+[Hardware health](#hardware-health).
+
 The page draws the car in 3D when a `.glb` model is in `models/car/` under the
 data root. No model ships with the driver, so the page lists the parts without
 the 3D view. With no page open, the app holds no ROS subscriptions; the rates
@@ -565,6 +573,22 @@ when its text changes; the installation page's anchors are the
 `racecar setup car` step names.
 
 ## Hardware health
+
+`racecar check` (`scripts/neoracer_check.py`, rules in
+`neoracer_ros2_driver/readiness.py`) runs the parked checks with the car
+still, in about 5 seconds: every required calibration done and no failed
+check, the drive board's IMU at rest (gyro mean under 0.01 rad/s, failing at
+the odometry's 2 deg/s stopped gate; gravity within 1%), its odometry holding
+still, the lidar's rate against 30 Hz and the share of valid ranges over the
+1,080 rays of its 270 degree live window, the ESP32 link rate from the
+controller's report on `/diagnostics` against 200 Hz, the camera's frame rate
+against 60 Hz, teleop, and the battery guard's level. `--all` adds `racecar
+health power`, `link` and `nvme`. Each row that is not OK names its repair;
+the IMU and odometry rows ask for a still car, since no step on the Jetson
+calibrates the board's sensors. Results go to `checks/last.json` under the
+data root, merged with the checks not run; the Car Profile Checks page
+(`/profile/checks`) shows them and runs the same, with shake and poke as
+guided buttons. Upstream's depth rate row has no source on the NeoRacer.
 
 `racecar health` (`scripts/health.py`) checks the Jetson's power, the ESP32 link and the data drive over time and saves a report, and its `shake` and `poke` steps look for a loose contact. `racecar status` takes one reading of each; `racecar health` samples and tests.
 
