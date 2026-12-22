@@ -43,7 +43,11 @@ sys.path.insert(0, str(HERE))
 import handbook  # noqa: E402, I100  sibling scripts, after the path insert
 import pty_job  # noqa: E402
 from neoracer_ros2_driver import apps, car_profile, frames  # noqa: E402
-from neoracer_ros2_driver.check_words import checks_last  # noqa: E402
+from neoracer_ros2_driver.check_words import (  # noqa: E402, F401
+    check_detail,
+    check_row,
+    checks_last,
+)
 from neoracer_ros2_driver.paths import config_dir  # noqa: E402
 import sysinfo  # noqa: E402
 import webui  # noqa: E402

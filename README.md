@@ -578,7 +578,7 @@ when its text changes; the installation page's anchors are the
 `neoracer_ros2_driver/readiness.py`) runs the parked checks with the car
 still, in about 5 seconds: every required calibration done and no failed
 check, the drive board's IMU at rest (gyro mean under 0.01 rad/s, failing at
-the odometry's 2 deg/s stopped gate; gravity within 1%), its odometry holding
+the odometry's 2 deg/s stopped gate; gravity within 3%), its odometry holding
 still, the lidar's rate against 30 Hz and the share of valid ranges over the
 1,080 rays of its 270 degree live window, the ESP32 link rate from the
 controller's report on `/diagnostics` against 200 Hz, the camera's frame rate

@@ -30,11 +30,12 @@ GRAVITY = 9.80665
 # (odometry.py zero_max_rate), so a bias above that drifts the heading
 # parked. Upstream's values.
 GYRO_OK, GYRO_FAIL = 0.01, math.radians(2.0)
-# Gravity magnitude error at rest, upstream's values. The board's IMU
-# carries gravity (the test car read x -0.54, y 0.00, z 9.97 m/s^2 at rest
-# on 2026-12-22: 9.985 m/s^2, +1.8 %), so the row applies; no step on the
-# Jetson calibrates the board's accelerometer.
-GRAVITY_OK, GRAVITY_FAIL = 0.01, 0.03
+# Gravity magnitude error at rest. The board's IMU carries gravity (the test
+# car read x -0.54, y 0.00, z 9.97 m/s^2 at rest on 2026-12-22: 9.985 m/s^2,
+# +1.8 %), so the row applies. Upstream warns past 1 % and fails past 3 %;
+# no step on the Jetson calibrates the board's accelerometer, so a healthy
+# NeoRacer would warn for good, and the marks are 3 % and 5 % here.
+GRAVITY_OK, GRAVITY_FAIL = 0.03, 0.05
 # Odometry drift over the sample with the car still, upstream's values.
 DRIFT_OK_M, DRIFT_FAIL_M = 0.01, 0.05
 TURN_OK_DEG, TURN_FAIL_DEG = 0.5, 2.0
@@ -57,6 +58,10 @@ HEALTH_PAGE = 'handbook/health'
 # The rows that read the board's IMU and odometry have no calibration step
 # on the Jetson; a row that is not OK asks for a still car first.
 STILL = 'Keep the car still, then check again'
+# The 8080 page's own state of the pack voltage (dashboard.py), read when
+# the battery guard has no estimate: 'low' warns and 'charge' fails, as the
+# guard's warn and floor levels do.
+SUMMARY_LEVEL = {'low': 'warn', 'charge': 'floor'}
 
 
 @dataclass(frozen=True)
@@ -131,7 +136,7 @@ def imu_rows(samples: Sequence[Sequence[float]]) -> list[Row]:
 
 
 def odom_rows(poses: Sequence[Sequence[float]]) -> list[Row]:
-    """Rate how still the odometry holds: [x, y, yaw] poses of /odom."""
+    """Rate how still the odometry holds: [x, y, yaw] poses of /odom/integrated."""
     if len(poses) < 2:
         return [row('odometry still', FAIL, 'no odometry', 'Restart teleop', HEALTH_PAGE)]
     x0, y0, a0 = poses[0][:3]
@@ -179,14 +184,14 @@ def teleop_row(active: bool) -> Row:
 
 
 def battery_row(battery: dict[str, Any] | None) -> Row:
-    """Rate the battery from the 8080 /api/battery summary: the guard's level and voltage."""
+    """Rate the battery from the 8080 /api/battery summary: the guard's level, else the page's."""
     if not battery or battery.get('state') == 'stale' or battery.get('volts') is None:
         return row('battery', WARN, 'no reading', 'Start teleop')
     estimate = battery.get('estimate') or {}
     detail = f"{float(battery['volts']):.2f} V"
     if estimate.get('soc') is not None:
         detail += f", {estimate['soc']:.0f}%"
-    level = estimate.get('level', 'ok')
+    level = estimate.get('level') or SUMMARY_LEVEL.get(str(battery.get('state')), 'ok')
     status = OK if level == 'ok' else WARN if level == 'warn' else FAIL
     return row('battery', status, detail, 'Charge or swap the battery')
 

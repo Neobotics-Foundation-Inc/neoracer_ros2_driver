@@ -12,10 +12,11 @@ The results are kept in checks/last.json under the data root, for the Car
 Profile Checks page and the map viewer. The exit code is 1 when a check fails.
 
 Ported from upstream's racecar_check.py. The sampled topics are the
-NeoRacer's: /imu/fused and /odom from the drive board, /scan from the
-LakiBeam, and /camera/color from the USB camera, which is counted here
-because the camera node reports no rate on /diagnostics. The board link rate
-comes from the controller's report, as upstream's board rate does.
+NeoRacer's: /imu/fused from the drive board, /odom/integrated as upstream's,
+/scan from the LakiBeam, and /camera/color from the USB camera, which is
+counted here because the camera node reports no rate on /diagnostics. The
+board link rate comes from the controller's report, as upstream's board rate
+does.
 """
 
 from __future__ import annotations
@@ -163,7 +164,7 @@ class Sample:
 
         qos = qos_profile_sensor_data
         node.create_subscription(Imu, '/imu/fused', on_imu, qos)
-        node.create_subscription(Odometry, '/odom', on_odom, qos)
+        node.create_subscription(Odometry, '/odom/integrated', on_odom, qos)
         node.create_subscription(LaserScan, '/scan', on_scan, qos)
         node.create_subscription(DiagnosticArray, '/diagnostics', on_diag, 10)
         # The frames are counted, never decoded.

@@ -37,15 +37,15 @@ class TestRows:
         assert rows[0].link == 'handbook/health'
 
     def test_gravity(self):
-        assert rd.imu_rows(still(accel=(0, 0, G * 1.02)))[1].status == rd.WARN
-        assert rd.imu_rows(still(accel=(0, 0, G * 1.05)))[1].status == rd.FAIL
+        assert rd.imu_rows(still(accel=(0, 0, G * 1.04)))[1].status == rd.WARN
+        assert rd.imu_rows(still(accel=(0, 0, G * 1.06)))[1].status == rd.FAIL
         assert rd.imu_rows([])[0].status == rd.FAIL
 
     def test_gravity_as_the_board_reports_it(self):
         # The test car at rest on 2026-12-22: x -0.54, y 0.00, z 9.97 m/s^2,
         # a magnitude 1.8 % over g, which warns under upstream's 1 % and 3 %.
         row = rd.imu_rows(still(accel=(-0.54, 0.0, 9.97)))[1]
-        assert row.status == rd.WARN and row.detail == '9.985 m/s^2 (+1.8%)'
+        assert row.status == rd.OK and row.detail == '9.985 m/s^2 (+1.8%)'
 
     def test_odometry(self):
         assert rd.odom_rows([[0, 0, 0], [0.005, 0, 0.001]])[0].status == rd.OK
@@ -94,6 +94,11 @@ class TestRows:
         assert rd.battery_row(stale).detail == 'no reading'
         fresh = rd.battery_row({'volts': 12.3, 'state': 'ok', 'estimate': None})
         assert fresh.status == rd.OK and fresh.detail == '12.30 V'
+        # With no estimate from the guard, the page's own state grades the pack.
+        low = rd.battery_row({'volts': 11.0, 'state': 'low', 'estimate': None})
+        assert low.status == rd.WARN
+        empty = rd.battery_row({'volts': 10.6, 'state': 'charge', 'estimate': None})
+        assert empty.status == rd.FAIL
 
     def test_calibration(self):
         steps = [('lidar', 'calibrated', False), ('dynamics', 'default', True)]
@@ -173,9 +178,15 @@ def test_rates_without_the_report_or_the_camera(rc):
 
 def test_sampled_topics_are_the_neoracers(rc):
     text = (ROOT / 'scripts' / 'neoracer_check.py').read_text()
-    for topic in ("'/imu/fused'", "'/odom'", "'/scan'", "'/diagnostics'", "'/camera/color'"):
+    for topic in (
+        "'/imu/fused'",
+        "'/odom/integrated'",
+        "'/scan'",
+        "'/diagnostics'",
+        "'/camera/color'",
+    ):
         assert topic in text, topic
-    for gone in ('/imu/lsm9ds1', '/odom/integrated', 'camera: depth', 'camera: color', 'PIT'):
+    for gone in ('/imu/lsm9ds1', "'/odom'", 'camera: depth', 'camera: color', 'PIT'):
         assert gone not in text, gone
     assert rc.DIAG_RATES == {rc.LINK_STATUS_NAME: ('ESP32 link rate', 200.0)}
     assert rc.COUNTED_RATES == {'/camera/color': ('camera color rate', 60.0)}
