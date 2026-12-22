@@ -56,7 +56,7 @@
   #system > .nr-seg { align-self: flex-start; margin-bottom: 8px; }
   .section { display: flex; flex-direction: column; gap: 12px; }
   .section > .nr-eyebrow:not(:first-child), .section > .nr-sub:not(:first-child) { margin-top: 12px; }
-  /* Node names such as Mux (arbitrator) break between words, in boxes wide enough for them. */
+  /* Node names such as ESP32 (IMU/odom/joy) break between words, in boxes wide enough for them. */
   #advanced .nr-nodes { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
   #system .nr-status .name { overflow-wrap: break-word; }
   .nr-status .line { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
@@ -64,7 +64,10 @@
   #autosheet { background: var(--nr-surface); color: var(--nr-ink); border: 1px solid var(--nr-edge); border-radius: var(--nr-radius-card);
     padding: 20px 24px; max-width: 420px; margin: auto; }
   #autosheet::backdrop { background: rgb(0 0 0 / 0.55); }
-  #autosheet h2 { font-size: 18px; margin-bottom: 16px; }
+  #autosheet h2 { font-size: 18px; margin-bottom: 8px; }
+  #autosheet p { margin: 0 0 16px; }
+  /* Grayed while a feature change runs; only a failure has words. */
+  #features.busy .app { opacity: 0.5; pointer-events: none; }
   #msg:empty { display: none; }
   .foot { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
   @media (prefers-reduced-motion: reduce) { .app .glyph, details.nr-panel > summary .nr-icon { transition: none; } }
@@ -99,7 +102,7 @@
     </span>
     <span class="nr-badge off batt" id="batt-time" role="button" tabindex="0" hidden></span>
     <span class="nr-badge off batt" id="batt-power" hidden></span>
-    <span class="nr-badge off" id="overall">Loading</span>
+    <span class="nr-badge off" id="overall" hidden></span>
     <span class="nr-live wait" id="live" title="The page asks the car for its status every 3 seconds. The square blinks at each answer. It reads No answer after two requests in a row fail. The page may then be out of date."><i></i><span>Waiting</span></span>
     <a class="nr-btn small" href="/health">System Health</a>
     <div class="nr-seg" role="group" aria-label="Theme">
@@ -132,7 +135,8 @@
   </details>
 
   <dialog id="autosheet">
-    <h2 id="autosheet-title">Save the map before stopping?</h2>
+    <h2>Unsaved map</h2>
+    <p id="autosheet-body">Save the map before stopping?</p>
     <div class="nr-actions">
       <button type="button" class="nr-btn primary small" data-act="save-stop">Save and stop</button>
       <button type="button" class="nr-btn quiet small" data-act="stop">Stop without saving</button>
@@ -160,13 +164,12 @@
       <h3 class="nr-sub">Topic rates</h3>
       <div class="nr-scrollx"><table class="nr-table"><thead><tr><th>Topic</th><th>Rate</th><th>Status</th></tr></thead><tbody id="rates"></tbody></table></div>
       <div class="nr-head"><h3 class="nr-sub">Watchdog log</h3><button type="button" class="nr-btn quiet small" id="clear-log">Clear log</button></div>
-      <pre class="nr-code" id="watchdog-log">No watchdog events yet.</pre>
+      <pre class="nr-code" id="watchdog-log">No events</pre>
       <p class="nr-note">Logs: <span class="nr-mono" id="log-dir"></span></p>
     </div>
   </details>
 
   <div class="foot">
-    <button type="button" class="nr-btn quiet small" id="refresh"><svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg#refresh"/></svg>Refresh</button>
     <span class="nr-small nr-muted" id="timestamp"></span>
   </div>
 </main>
@@ -194,7 +197,7 @@ function box(state, name, value, unit, word, title, lines = []) {
     ${word ? `<span class="nr-word">${esc(word)}</span>` : ''}${lines.map(([text, cls]) => `<span class="line${cls ? ` ${cls}` : ''}">${esc(text)}</span>`).join('')}<span class="nr-sr">${sr}${word ? `: ${esc(word)}` : ''}</span></div>`;
 }
 // Node cards: absent is not detected (Check), a subsystem launched off is Off.
-const NODE_LOOK = { healthy: ['ok', ''], off: ['off', ''], stale: ['warn', 'No data'], dead: ['warn', 'Not detected'], unsupervised: ['warn', 'Not detected'] };
+const NODE_LOOK = { healthy: ['ok', ''], off: ['off', ''], stale: ['warn', 'No reading'], dead: ['warn', 'Not detected'], unsupervised: ['warn', 'Not detected'] };
 // Health cards: Fault only for a real fault (HOT, Empty, the data root missing).
 const HEALTH_LOOK = { healthy: 'ok', stale: 'warn', dead: 'err', off: 'off' };
 const AUTONOMY_LOOK = { healthy: ['ok', ''], stale: ['warn', 'Not localized'], dead: ['warn', 'No status'], off: ['off', ''] };
@@ -228,10 +231,10 @@ function renderApps() {
   }
 }
 const live = (a) => a.state === 'active' || a.state === 'activating';
-// What an app's `needs` turns on, and how the page asks first.
+// What an app's `needs` turns on, named as the confirm asks it.
 const NEED = {
-  camera: { feature: 'camera', ask: 'needs the camera. Turn it on?' },
-  inference: { feature: 'detections', ask: 'needs detections. Turn them on?' },
+  camera: { feature: 'camera', what: 'the camera' },
+  inference: { feature: 'detections', what: 'detections' },
 };
 $('apps-panel').addEventListener('click', (e) => {
   const el = e.target.closest('.app');
@@ -240,25 +243,24 @@ $('apps-panel').addEventListener('click', (e) => {
   if (!app || app.state === 'unavailable') return;
   const other = apps.find((a) => a.exclusive && a.id !== app.id && live(a));
   if (app.exclusive && other && !live(app)
-      && !confirm(`${other.name} is open. Close it and open ${app.name}?`)) return;
+      && !confirm(`Close ${other.name} and open ${app.name}?`)) return;
   const auto = features.find((f) => f.id === 'autonomy');
   if (app.exclusive && !live(app) && auto && live(auto)) {
     const last = auto.last || {};
     const ask = last.mode === 'mapping'
-      ? `Mapping ${last.map} is running. Save it, stop it, and open ${app.name}?`
-      : `Localizing on ${last.map || 'a map'}. Stop it and open ${app.name}?`;
+      ? `Save ${last.map}, stop mapping, and open ${app.name}?`
+      : `Stop localizing and open ${app.name}?`;
     if (!confirm(ask)) return;
   }
   const need = NEED[app.needs];
   const turnOn = need && !live(app) && featureState(need.feature) === 'inactive';
-  if (turnOn && !confirm(`${app.name} ${need.ask}\n\n${RESTART}`)) return;
+  if (turnOn && !confirm(`Turn on ${need.what} and open ${app.name}?`)) return;
   // Opened from the click so the browser allows the new tab.
   window.open(`/launch?app=${encodeURIComponent(app.id)}`, '_blank');
   if (turnOn) setFeature({ feature: need.feature, on: true });
 });
 
 // -- features: camera and detections restart teleop; autonomy is its own service --
-const RESTART = 'Teleop restarts. Driving and the sensors pause for about 15 seconds.';
 let features = [];
 let featureMessage = '';
 function featureState(id) { return (features.find((f) => f.id === id) || {}).state; }
@@ -267,6 +269,8 @@ function renderFeatures(view) {
   features = view.items;
   setHtml('features', features.map((f) => tile('data-feature', { ...f, on: 'On', off: 'Off', restarts: f.id !== 'autonomy' }, f.state, null)).join(''));
   const job = view.job || {};
+  // Grayed while a change runs; only a failure has words.
+  $('features').classList.toggle('busy', !!job.busy);
   if (job.message && job.message !== featureMessage) $('msg').textContent = job.message;
   featureMessage = job.message || '';
 }
@@ -286,14 +290,15 @@ function autonomyClick(f) {
   const last = f.last || {};
   if (!live(f)) {
     if (!last.map) { window.open(mapviewUrl(), '_blank'); return; }
-    let ask = last.mode === 'mapping' ? `Continue mapping ${last.map}?` : `Localize on ${last.map} again?`;
     const driving = apps.filter((a) => a.exclusive && live(a)).map((a) => a.name);
-    if (driving.length) ask += ` ${driving.join(' and ')} will close.`;
+    const close = driving.length ? `Close ${driving.join(' and ')} and ` : '';
+    let ask = last.mode === 'mapping' ? `${close}continue mapping ${last.map}?` : `${close}localize on ${last.map} again?`;
+    ask = ask[0].toUpperCase() + ask.slice(1);
     if (confirm(ask)) setFeature({ feature: 'autonomy', action: 'resume' });
     return;
   }
   if (last.mode === 'mapping') {
-    $('autosheet-title').textContent = `Save ${last.map} before stopping?`;
+    $('autosheet-body').textContent = `Save ${last.map} before stopping?`;
     $('autosheet').showModal();
   } else if (confirm(`Stop localizing on ${last.map || 'the map'}?`)) {
     setFeature({ feature: 'autonomy', action: 'stop' });
@@ -311,16 +316,18 @@ $('features').addEventListener('click', (e) => {
   if (!f || f.state === 'activating') return;
   if (f.id === 'autonomy') { autonomyClick(f); return; }
   const on = f.state !== 'active';
-  let ask = `Turn ${on ? 'on' : 'off'} ${f.name.toLowerCase()}?`;
+  const what = f.id === 'camera' ? 'the camera' : f.name.toLowerCase();
+  let ask = `Turn ${on ? 'on' : 'off'} ${what}?`;
   if (on && f.id === 'detections' && featureState('camera') !== 'active') ask = 'Turn on detections and the camera?';
   if (!on) {
-    if (f.id === 'camera' && featureState('detections') === 'active') ask = 'Turn off the camera and detections?';
+    const both = f.id === 'camera' && featureState('detections') === 'active' ? 'the camera and detections' : what;
     // Detections need the camera, so turning the camera off ends both.
     const lost = f.id === 'camera' ? ['camera', 'inference'] : ['inference'];
     const users = apps.filter((a) => lost.includes(a.needs) && live(a)).map((a) => a.name);
-    if (users.length) ask += ` ${users.join(' and ')} will have no ${f.name.toLowerCase()}.`;
+    const them = f.id === 'camera' ? 'it' : 'them';
+    ask = users.length ? `Turn off ${both} while ${users.join(' and ')} ${users.length > 1 ? 'use' : 'uses'} ${them}?` : `Turn off ${both}?`;
   }
-  if (confirm(`${ask}\n\n${RESTART}`)) setFeature({ feature: f.id, on });
+  if (confirm(ask)) setFeature({ feature: f.id, on });
 });
 
 // -- system status --
@@ -377,7 +384,7 @@ function renderBasic(data) {
 function rateBadge(r) {
   if (r.off) return '<span class="nr-badge off">Off</span>';
   if (r.warming) return '<span class="nr-badge off">Measuring</span>';
-  if (r.hz === null) return '<span class="nr-badge warn">No data</span>';
+  if (r.hz === null) return '<span class="nr-badge warn">No reading</span>';
   return r.stale ? '<span class="nr-badge warn">Stale</span>' : '<span class="nr-badge ok">OK</span>';
 }
 function renderAdvanced(data) {
@@ -401,7 +408,7 @@ function renderAdvanced(data) {
   setHtml('rates', Object.entries(rates).map(([topic, r]) => `<tr><td class="nr-mono">${esc(topic)}</td>
     <td class="nr-num">${r.hz === null ? '-' : `${num(r.hz, 1)} Hz`}</td><td>${rateBadge(r)}</td></tr>`).join(''));
   const wl = data.watchdog_log || [];
-  $('watchdog-log').textContent = wl.length ? wl.join('\n') : 'No watchdog events yet.';
+  $('watchdog-log').textContent = wl.length ? wl.join('\n') : 'No events';
   $('log-dir').textContent = data.log_dir || '';
 }
 
@@ -425,6 +432,7 @@ function renderOverall(data) {
   else if (e && e.level === 'warn') [kind, word] = [kind === 'err' ? 'err' : 'warn', 'Low battery'];
   if (e && (e.level === 'floor' || e.level === 'warn')) title = `${$('battery-text').textContent} ${title}`;
   const el = $('overall');
+  el.hidden = false;
   el.className = `nr-badge ${kind}`;
   el.textContent = word;
   el.title = title;
@@ -464,7 +472,7 @@ function pillText(e) {
   if (pillView === 'percent' && e.soc !== null) return `${Math.round(e.soc)}% left`;
   if (pillView === 'clock') {
     const at = new Date(Date.now() + e.minutes_left * 60000);
-    return `until ${at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`;
+    return `until ${at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}`;
   }
   return minutesText(e.minutes_left);
 }
@@ -498,7 +506,7 @@ function renderBatteryBanner() {
   else if (e && e.level === 'warn') {
     text = e.minutes_left !== null
       ? `Low battery: ${Math.round(e.minutes_left)} min left. Charge or swap the battery.`
-      : 'Low battery: Charge or swap the battery.';
+      : 'Low battery. Charge or swap the battery.';
   }
   $('battery-banner').classList.toggle('warn', !!(e && e.level === 'warn'));
   $('battery-text').textContent = text;
@@ -526,7 +534,7 @@ setInterval(renderClock, 1000);
 
 // Network: the pill names the client network; the menu lists every interface.
 function networkLabel(rows) {
-  const client = rows.find((r) => r.kind === 'Wi-Fi' && r.state === 'connected');
+  const client = rows.find((r) => r.kind === 'WiFi' && r.state === 'connected');
   if (client) return client.network;
   if (rows.some((r) => r.kind === 'Ethernet' && r.state === 'connected')) return 'Ethernet';
   if (rows.some((r) => r.kind === 'Access point' && r.state === 'connected')) return 'Access point';
@@ -588,18 +596,18 @@ function update(refresh) {
 }
 $('clear-apps').onclick = async () => {
   if (!confirm('Stop all lab dashboards?')) return;
-  $('msg').textContent = 'Stopping lab dashboards...';
+  $('clear-apps').disabled = true;
   try {
     const r = await (await post('/api/clear-apps')).json();
     $('msg').textContent = r.message;
   } catch (err) { $('msg').textContent = LOST; }
+  $('clear-apps').disabled = false;
   update(true);
 };
 $('clear-log').onclick = async () => {
   try { await post('/api/clear-log'); } catch (err) { /* shown on the next update */ }
   update(true);
 };
-$('refresh').onclick = () => update(true);
 
 update(false);
 setInterval(() => update(false), POLL_MS);

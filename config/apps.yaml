@@ -36,7 +36,7 @@ apps:
     unit: neoracer-terminal
     exclusive: false
     startable: true
-    desc: Open a terminal
+    desc: Command line on the car
 
   - id: jupyter
     name: JupyterLab

@@ -262,7 +262,7 @@ class TestSystemHealth:
         'temp, status, word, tail',
         [
             (None, 'healthy', '', 'GB free'),
-            (57.0, 'healthy', '', '57 C'),
+            (57.0, 'healthy', '', '57 \u00b0C'),
             (72.0, 'stale', 'Drive hot', '72 C'),
             (81.0, 'dead', 'Drive too hot', '81 C'),
         ],
@@ -424,7 +424,7 @@ class TestNodeStatus:
 
     def test_the_watchdog_state_wins(self, dashboard):
         watched = {'state': 'disabled'}
-        assert dashboard.node_status(False, self.CAMERA, True, watched) == ('off', 'turned off')
+        assert dashboard.node_status(False, self.CAMERA, True, watched) == ('off', 'Turned off')
 
 
 class TestAutonomyView:
@@ -451,7 +451,11 @@ class TestAutonomyView:
     def test_mapping_shows_the_save(self, dashboard):
         values = {'mode': 'mapping', 'map': 'hall', 'localized': 'true'}
         view = dashboard.autonomy_view(values, 0.5)
-        assert view['headline'] == 'Mapping on hall' and view['lines'][-1] == 'Saved not yet'
+        assert view['headline'] == 'Mapping on hall' and view['lines'][-1] == 'Not saved'
+        no_map = dashboard.autonomy_view({'mode': 'mapping', 'localized': 'false'}, 0.5)
+        assert no_map['headline'] == 'Mapping. No map'
+        late = dashboard.autonomy_view(values, 60.0)
+        assert late['lines'] == ['No status for 60 s.']
 
     def test_old_status_is_red(self, dashboard):
         view = dashboard.autonomy_view({'mode': 'mapping', 'map': 'hall'}, 12.0)
@@ -576,17 +580,17 @@ class TestHome:
         assert run.states['neoracer-webteleop'] == 'active'
         assert run.states['neoracer-camlabel'] == 'active'
 
-    def test_open_stopped_core_app_names_the_command(self, dashboard):
+    def test_open_stopped_core_app_says_it_could_not(self, dashboard):
         run = FakeRun({'neoracer-mapview': 'inactive'})
         ok, message = dashboard.open_app('mapview', run)
-        assert not ok and 'racecar service start mapview' in message
+        assert not ok and message == 'Could not start Map Viewer.'
         assert not run.sent()
 
     def test_clear_apps_stops_lab_dashboards_only(self, dashboard):
         run = FakeRun({'neoracer-mapview': 'active', 'neoracer-jupyter': 'active',
                        'neoracer-webteleop': 'active', 'neoracer-camlabel': 'active',
                        'neoracer-dashboard': 'active', 'neoracer-teleop': 'active'})  # fmt: skip
-        assert dashboard.clear_apps(run) == (True, 'Lab dashboards stopped.')
+        assert dashboard.clear_apps(run) == (True, '')
         assert run.states['neoracer-webteleop'] == 'inactive'
         assert run.states['neoracer-camlabel'] == 'inactive'
         for unit in (
@@ -597,14 +601,12 @@ class TestHome:
         ):
             assert run.states[unit] == 'active'
 
-    def test_clear_apps_names_the_unit_it_may_not_stop(self, dashboard):
+    def test_clear_apps_failure_is_one_line(self, dashboard):
         run = FakeRun({'neoracer-linefollow': 'active'}, fail='stop', stderr=NO_SUDOERS)
-        ok, message = dashboard.clear_apps(run)
-        assert not ok and 'neoracer-linefollow.service' in message
-        assert 'racecar service install' in message
+        assert dashboard.clear_apps(run) == (False, 'Could not stop the lab dashboards.')
 
     def test_clear_apps_with_none_running(self, dashboard):
-        assert dashboard.clear_apps(FakeRun({})) == (True, 'No lab dashboards running.')
+        assert dashboard.clear_apps(FakeRun({})) == (True, '')
 
     def test_clear_log_hides_earlier_lines_and_keeps_the_file(
         self, dashboard, tmp_path, monkeypatch
@@ -624,7 +626,7 @@ class TestHome:
         assert dashboard._read_watchdog_tail() == ['fresh']
 
     def test_open_refuses_unknown(self, dashboard):
-        assert dashboard.open_app('../x', FakeRun({})) == (False, 'Unknown app: ../x')
+        assert dashboard.open_app('../x', FakeRun({})) == (False, 'Reload the page.')
 
     def test_app_ready_needs_an_answer(self, dashboard):
         server = ThreadingHTTPServer(('127.0.0.1', 0), BaseHTTPRequestHandler)
@@ -699,17 +701,15 @@ class TestHome:
         assert run.states['neoracer-linefollow'] == 'inactive'
         assert run.states['neoracer-pursuit'] == 'inactive'
 
-    def test_activate_names_the_missing_permission(self, dashboard):
+    def test_activate_failure_names_the_app(self, dashboard):
         run = FakeRun({}, fail='start', stderr=NO_SUDOERS)
         ok, message = dashboard.activate('linefollow', run)
-        assert not ok and message == (
-            'No permission to start neoracer-linefollow.service. Run: racecar service install'
-        )
+        assert not ok and message == 'Could not start Line Follow.'
 
-    def test_a_systemctl_error_is_passed_on(self, dashboard):
+    def test_a_systemctl_error_is_one_line(self, dashboard):
         stderr = 'Failed to start neoracer-eps.service: Unit neoracer-eps.service not found.'
         ok, message = dashboard.activate('eps', FakeRun({}, fail='start', stderr=stderr))
-        assert not ok and message == stderr
+        assert not ok and message == 'Could not start Policy Search.'
 
     def test_activate_refuses_unknown_and_core_units(self, dashboard):
         run = FakeRun({})
@@ -782,7 +782,7 @@ class TestHttp:
     def test_open_an_unknown_app_is_refused(self, server, dashboard, monkeypatch):
         monkeypatch.setattr(dashboard, '_refresh_apps', lambda: None)
         status, _, body = server('POST', '/api/open', {'app': 'nope'})
-        assert status == 400 and json.loads(body) == {'ok': False, 'message': 'Unknown app: nope'}
+        assert status == 400 and json.loads(body) == {'ok': False, 'message': 'Reload the page.'}
 
     def test_unknown_post_routes_are_404(self, server):
         assert server('POST', '/api/override', {'action': 'start'})[0] == 404
@@ -897,7 +897,7 @@ class TestApplyFeatures:
         run = tool({TELEOP: 'active'})
         message = dashboard.apply_features({'camera': False, 'detections': False}, run)
         assert RESTART_TELEOP in run.calls
-        assert run.tool == [] and message == 'Camera off. Detections off.'
+        assert run.tool == [] and message == ''
         assert dashboard.features.read() == {'camera': False, 'detections': False}
 
     def test_autonomy_is_stopped_first_and_resumed(self, dashboard, tool):
@@ -907,7 +907,7 @@ class TestApplyFeatures:
         )
         restart = run.calls.index(RESTART_TELEOP)
         assert run.tool == ['stop', 'resume'] and restart > 0
-        assert message.endswith('resume done')
+        assert message == ''
 
     def test_a_driving_app_opened_meanwhile_keeps_autonomy_stopped(self, dashboard, tool):
         # The apps page turns detections on while Pure Pursuit opens; a resume
@@ -919,19 +919,23 @@ class TestApplyFeatures:
 
         message = dashboard.apply_features({'camera': True, 'detections': True}, run, sleep=sleep)
         assert run.tool == ['stop']
-        assert message.endswith('Autonomy stays stopped, because Pure Pursuit is open.')
+        assert message == 'Autonomy stays stopped while Pure Pursuit is open.'
 
     def test_a_failed_stop_leaves_teleop_alone(self, dashboard, tool):
         run = tool({TELEOP: 'active', AUTONOMY: 'active'}, codes={'stop': 1})
         message = dashboard.apply_features(dashboard.features.DEFAULTS, run)
-        assert message.startswith('Could not stop autonomy')
+        assert message == 'Could not stop autonomy.'
         assert not [c for c in run.calls if 'restart' in c]
 
-    def test_a_missing_sudoers_file_is_named(self, dashboard, tool):
+    def test_a_failed_restart_is_one_line(self, dashboard, tool):
         run = tool({TELEOP: 'active'})
         run.fail, run.stderr = 'restart', NO_SUDOERS
         message = dashboard.apply_features(dashboard.features.DEFAULTS, run)
-        assert message == f'No permission to restart {TELEOP}. Run: racecar service install'
+        assert message == 'Could not restart teleop.'
+        failure = dashboard.feature_failure('camera', False)
+        assert dashboard.apply_features(dashboard.features.DEFAULTS, run, failure=failure) == (
+            'Could not turn off the camera.'
+        )
 
     def test_the_map_tool_is_neoracer_map(self, dashboard):
         # scripts/neoracer_map.py comes with F25 (Names and specs).
@@ -939,12 +943,15 @@ class TestApplyFeatures:
 
     def test_autonomy_actions(self, dashboard, tool):
         run = tool({AUTONOMY: 'active'})
-        assert dashboard.autonomy_action('save-stop', run) == 'stop done'
+        assert dashboard.autonomy_action('save-stop', run) == ''
         assert run.tool == ['save', 'stop']
         run = tool({AUTONOMY: 'active'}, codes={'save': 1})
-        assert dashboard.autonomy_action('save-stop', run).startswith('Not stopped.')
+        assert dashboard.autonomy_action('save-stop', run) == 'Could not stop autonomy.'
         assert run.tool == ['save']
-        assert dashboard.autonomy_action('resume', tool({})) == 'resume done'
+        assert dashboard.autonomy_action('resume', tool({})) == ''
+        assert dashboard.autonomy_action('resume', tool({}, codes={'resume': 1})) == (
+            'Could not resume autonomy.'
+        )
         with pytest.raises(ValueError):
             dashboard.autonomy_action('rm', run)
 
@@ -953,9 +960,9 @@ class TestFeatureEndpoint:
     def test_rejects_unknown_and_busy(self, dashboard, monkeypatch):
         job = dashboard.FeatureJob()
         monkeypatch.setattr(dashboard, '_features_job', job)
-        assert dashboard.change_feature('lidar', False) == (False, "unknown feature 'lidar'")
-        assert dashboard.change_feature('autonomy', True, 'go')[0] is False
-        assert job.start('busy', lambda: 'x' if __import__('time').sleep(0.3) is None else '')
+        assert dashboard.change_feature('lidar', False) == (False, 'Reload the page.')
+        assert dashboard.change_feature('autonomy', True, 'go') == (False, 'Reload the page.')
+        assert job.start(lambda: 'x' if __import__('time').sleep(0.3) is None else '', 'x')
         assert dashboard.change_feature('autonomy', True, 'resume') == (
             False,
             'Another change is running.',
@@ -1002,8 +1009,9 @@ class TestFeatureEndpoint:
     def test_page_has_features(self, dashboard):
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert 'id="features"' in html and 'id="autosheet"' in html
-        assert 'needs the camera. Turn it on?' in html
-        assert 'needs detections. Turn them on?' in html
+        assert '`Turn on ${need.what} and open ${app.name}?`' in html
+        assert "what: 'the camera'" in html and "what: 'detections'" in html
+        assert 'pause for about 15 seconds' not in html
 
     def test_camera_and_detections_read_restarting_while_teleop_restarts(self, dashboard):
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
@@ -1053,7 +1061,7 @@ class TestDrivingAppsAndAutonomy:
         monkeypatch.setattr(dashboard, 'last_run', lambda: {'mode': 'mapping', 'map': 'hall'})
         run = tool({AUTONOMY: 'active'}, codes={'save': 1})
         ok, message = dashboard.open_app('wallfollow', run)
-        assert not ok and message.startswith('Autonomy is still running.')
+        assert not ok and message == 'Could not stop autonomy.'
         assert run.states.get('neoracer-wallfollow', 'inactive') == 'inactive'
 
     def test_camera_label_leaves_autonomy_running(self, dashboard, tool):
@@ -1062,7 +1070,8 @@ class TestDrivingAppsAndAutonomy:
 
     def test_page_asks_before_stopping_autonomy(self, dashboard):
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
-        assert 'Save it, stop it, and open' in html and 'will close.' in html
+        assert '`Save ${last.map}, stop mapping, and open ${app.name}?`' in html
+        assert 'continue mapping ${last.map}?' in html and 'will close.' not in html
 
 
 class TestOnDemand:
@@ -1111,14 +1120,14 @@ class TestLink:
     def test_recent_problem_holds_yellow(self, dashboard):
         v = dashboard.link_view(self._report(parse_failures=3, reconnects=1), 1.0, 20.0)
         assert (v['status'], v['word']) == ('stale', 'Frames lost')
-        assert v['detail'] == '200 Hz. Since teleop started: 3 parse failures, 1 reconnects'
+        assert v['detail'] == '200 Hz. Since teleop started: 3 parse failures, 1 reconnect'
 
     def test_old_problem_clears(self, dashboard):
         v = dashboard.link_view(self._report(parse_failures=3), 1.0, 90.0)
         assert v['status'] == 'healthy'
 
     def test_stale_or_missing_report_is_red(self, dashboard):
-        assert dashboard.link_view(None, None, None)['word'] == 'No report'
+        assert dashboard.link_view(None, None, None)['word'] == 'No reading'
         assert dashboard.link_view(self._report(), 10.0, None)['status'] == 'dead'
         down = dashboard.link_view(self._report(level=2.0, rate_hz=0.0), 1.0, 0.5)
         assert (down['status'], down['word']) == ('dead', 'No frames')
@@ -1332,12 +1341,12 @@ class TestBatteryPage:
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert "if (e && e.level === 'floor') [kind, word] = ['err', 'Charge now'];" in html
         assert "[kind === 'err' ? 'err' : 'warn', 'Low battery']" in html
-        assert "'Low battery: Charge or swap the battery.'" in html
+        assert "'Low battery. Charge or swap the battery.'" in html
         charge_now = 'Charge now: the battery is nearly empty. The motor stops below 10.8 V.'
         assert charge_now in html
         # The app pages' script says the same two things.
         banner = (SCRIPTS / 'web' / 'battery.js').read_text()
-        assert "'Low battery: Charge or swap the battery.'" in banner and charge_now in banner
+        assert "'Low battery. Charge or swap the battery.'" in banner and charge_now in banner
 
     def test_no_turn_off_tile_and_no_cancel(self, dashboard):
         # No power-off from the Jetson, and the guard only warns.
@@ -1439,7 +1448,7 @@ class TestNetwork:
         rows = dashboard.network_view(_fake_network(NMCLI_WIFI_CLIENT))
         assert rows[0] == {
             'device': 'wlP1p1s0',
-            'kind': 'Wi-Fi',
+            'kind': 'WiFi',
             'state': 'connected',
             'network': 'Duck',
             'address': '10.42.0.1/24',
@@ -1518,3 +1527,22 @@ class TestBatteryPillsFresh:
     def test_tab_brought_back_updates_at_once(self, dashboard):
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert "document.addEventListener('visibilitychange'" in html
+
+
+GONE_8080 = (
+    '>Loading<', 'Stopping lab dashboards...', 'Opening...', 'No watchdog events yet',
+    'Lost contact with the car', 'Open it again from the apps page', 'Run: racecar', "'Wi-Fi'",
+    'pause for about', 'will have no', 'is open. Close it', "'unknown'", 'Low battery: Charge',
+    '>Refresh<', 'Could not open', 'Unknown app',
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    'name',
+    ['dashboard.html', 'dashboard_launch.html', 'web/battery.js', 'web/lost.js', 'web/footer.js',
+     'web/api.js'],
+)  # fmt: skip
+def test_removed_wordings_stay_out(name):
+    text = (SCRIPTS / name).read_text()
+    for gone in GONE_8080:
+        assert gone not in text, (name, gone)
