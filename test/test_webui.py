@@ -134,6 +134,7 @@ SHARED = (
     'api.js',
     'tune.js',
     'logs.js',
+    'joystick.js',
 )
 
 
@@ -160,7 +161,13 @@ def test_pages_link_shared_files_with_the_asset_version(webui):
 
 @pytest.mark.parametrize(
     'name, global_name',
-    [('ui.js', 'NrUi'), ('api.js', 'NrApi'), ('tune.js', 'NrTune'), ('logs.js', 'NrLogs')],
+    [
+        ('ui.js', 'NrUi'),
+        ('api.js', 'NrApi'),
+        ('tune.js', 'NrTune'),
+        ('logs.js', 'NrLogs'),
+        ('joystick.js', 'NrJoystick'),
+    ],
 )
 def test_kit_scripts_carry_the_tree_names(webui, name, global_name):
     # Upstream's RcnUi, RcnApi, RcnTune and RcnLogs, under the names the

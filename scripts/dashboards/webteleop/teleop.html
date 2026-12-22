@@ -15,6 +15,7 @@
 <script src="/ui/tune.js?v={{asset}}"></script>
 <script src="/ui/logs.js?v={{asset}}"></script>
 <script src="/ui/lidar.js?v={{asset}}"></script>
+<script src="/ui/joystick.js?v={{asset}}"></script>
 <style>
   /* This page only. The shared pieces are in /ui/neoracer.css. */
   .col { display: flex; flex-direction: column; gap: var(--nr-gap); min-width: 0; }
@@ -31,6 +32,8 @@
   .compass .nr-view { width: 200px; justify-self: center; }
   #compass { width: 200px; height: 200px; }
   .pad { display: grid; grid-template-columns: repeat(3, 84px); grid-template-rows: repeat(3, 84px); gap: 8px; justify-content: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .pad[hidden], #joystick[hidden], #joytoggle[hidden] { display: none; }
+  #joystick { margin: var(--nr-space-3) auto; }
   .pad button { font: 700 28px/1 var(--nr-font-title); border-radius: var(--nr-radius-card); border: 1px solid var(--nr-glass-edge); background: var(--nr-glass-card); color: var(--nr-ink); cursor: pointer; touch-action: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
   .pad button .key { font: 700 12px/1 var(--nr-font-mono); color: var(--nr-ink-2); }
   .pad button.down { background: var(--nr-red); border-color: var(--nr-red); color: var(--nr-ink-on-red); }
@@ -111,7 +114,11 @@
   </div>
 
   <section class="nr-panel nr-span-8" aria-labelledby="t-drive">
-    <h2 class="nr-panel-title" id="t-drive">Drive</h2>
+    <div class="nr-head">
+      <h2 class="nr-panel-title" id="t-drive">Drive</h2>
+      <label class="switch" id="joytoggle"><input type="checkbox" id="joymode"><span>Joystick mode</span></label>
+    </div>
+    <div id="joystick" hidden></div>
     <div class="pad" id="pad">
       <div></div>
       <button type="button" data-axis="fwd" data-val="1" title="Forward (W)">&#9650;<span class="key">W</span></button>
@@ -185,7 +192,10 @@ const XYZ = [['x', 'a'], ['y', 'b'], ['z', 'c']];
 // ---- driving: whatever is held right now, from any source ----
 // Two holds on different axes give a diagonal; two on one axis cancel to 0.
 const held = new Set();
+// The joystick, while touched, sends its own values instead of the keys'.
+const joy = { active: false, fwd: 0, turn: 0 };
 function command() {
+  if (joy.active) return { fwd: +joy.fwd.toFixed(3), turn: +joy.turn.toFixed(3) };
   const sum = (axis) => [...held].filter((h) => h.startsWith(axis + ':')).reduce((a, h) => a + parseInt(h.split(':')[1]), 0);
   return { fwd: Math.sign(sum('fwd')), turn: Math.sign(sum('turn')) };
 }
@@ -199,7 +209,37 @@ function press(axis, val) { held.add(`${axis}:${val}`); sendCmd(false); }
 function release_(axis, val) { held.delete(`${axis}:${val}`); sendCmd(false); }
 function releaseAll() { held.clear(); sendCmd(true); }
 // The service drops a command older than cmd_timeout, so repeat while held.
-setInterval(() => { if (held.size) sendCmd(true); }, 100);
+setInterval(() => { if (held.size || joy.active) sendCmd(true); }, 100);
+
+// Touch-first screens get the joystick only; others the pad, with a toggle.
+const JOY_KEY = 'nr-teleop-joystick';
+const touchFirst = window.matchMedia('(pointer: coarse)').matches;
+const joystick = NrJoystick.mount($('joystick'), {
+  size: 180,
+  onMove: (x, y) => {
+    joy.active = x !== 0 || y !== 0;
+    joy.fwd = y;
+    joy.turn = x;
+    sendCmd(!joy.active);
+  },
+});
+function setJoystickMode(on) {
+  joystick.stop();
+  $('joystick').hidden = !on;
+  $('pad').hidden = on;
+  try { localStorage.setItem(JOY_KEY, on ? '1' : '0'); } catch (e) { /* private window */ }
+}
+if (touchFirst) {
+  $('joytoggle').hidden = true;
+  $('joystick').hidden = false;
+  $('pad').hidden = true;
+} else {
+  let saved = '0';
+  try { saved = localStorage.getItem(JOY_KEY) || '0'; } catch (e) { /* private window */ }
+  $('joymode').checked = saved === '1';
+  setJoystickMode(saved === '1');
+  $('joymode').addEventListener('change', () => setJoystickMode($('joymode').checked));
+}
 const typing = (e) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName);
 document.addEventListener('keydown', (e) => {
   if (e.repeat || !(e.code in KEYS) || typing(e)) return;
