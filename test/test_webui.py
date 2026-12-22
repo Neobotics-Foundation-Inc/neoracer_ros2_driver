@@ -179,8 +179,9 @@ def test_charts_count_seconds_from_a_saved_log_start(webui):
 
 
 def test_app_pages_show_the_low_battery_banner(webui):
-    # The 8080 apps page draws its own banner; every other page the car serves
-    # loads /ui/battery.js, which asks 8080 for the guard's estimate.
+    # Every page the car serves loads /ui/battery.js, which asks 8080 for the
+    # guard's estimate; the 8080 page feeds it from its own status poll
+    # instead (<body data-home>), so the script runs before the page's own.
     pages = [
         'dashboard_launch.html',
         'mapview.html',
@@ -192,10 +193,14 @@ def test_app_pages_show_the_low_battery_banner(webui):
     tag = '<script src="/ui/battery.js?v={{asset}}" defer></script>'
     for page in pages:
         assert tag in (SCRIPTS / page).read_text(), page
-    assert '/ui/battery.js' not in (SCRIPTS / 'dashboard.html').read_text()
+    home = (SCRIPTS / 'dashboard.html').read_text()
+    assert (
+        '<script src="/ui/battery.js?v={{asset}}"></script>' in home and '<body data-home>' in home
+    )
     body, kind = webui.static_file('/ui/battery.js')
     assert kind.startswith('text/javascript')
     assert b':8080/api/battery' in body and b'nr-banner' in body
+    assert b'window.NrBattery = api;' in body and b"hasAttribute('data-home')" in body
     for level, word in ((b"'warn'", b'Low battery'), (b"'floor'", b'Charge now')):
         assert level in body and word in body
     # Nothing counts down and nothing powers off on the NeoRacer.

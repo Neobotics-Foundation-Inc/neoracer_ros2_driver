@@ -115,10 +115,6 @@
 </header>
 
 <main class="nr-main" id="main">
-  <div class="nr-banner" id="battery-banner" role="alert" hidden>
-    <svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg?v={{asset}}#battery"/></svg>
-    <span id="battery-text"></span>
-  </div>
   <section class="nr-panel" aria-labelledby="t-apps" id="apps-panel">
     <div class="nr-head"><h2 class="nr-panel-title" id="t-apps">Apps</h2></div>
     <div class="group-row"><div class="nr-eyebrow">Core</div></div>
@@ -178,6 +174,7 @@
   </div>
 </main>
 
+<script src="/ui/battery.js?v={{asset}}"></script>
 <script>
 'use strict';
 const POLL_MS = 3000;
@@ -448,7 +445,7 @@ function renderOverall(data) {
   const e = data.battery && data.battery.estimate;
   if (e && e.level === 'floor') [kind, word] = ['err', 'Charge now'];
   else if (e && e.level === 'warn') [kind, word] = [kind === 'err' ? 'err' : 'warn', 'Low battery'];
-  if (e && (e.level === 'floor' || e.level === 'warn')) title = `${$('battery-text').textContent} ${title}`;
+  if (e && (e.level === 'floor' || e.level === 'warn')) title = `${$('battery-banner').textContent.trim()} ${title}`;
   const el = $('overall');
   el.hidden = false;
   el.className = `nr-badge ${kind}`;
@@ -472,10 +469,10 @@ for (const id of ['features-section', 'system']) {
   if (store.get(`nr-${id}-open`, '0') === '1') $(id).open = true;
 }
 
-// Battery: the header pills and the banner, from the battery guard's estimate.
-// The time and power pills show only when the estimate carries minutes and
-// power, which needs a current reading the board does not give.
-const CHARGE_NOW_TEXT = 'Charge now: the battery is nearly empty. The motor stops below 10.8 V.';
+// Battery: the header pills, from the battery guard's estimate. The banner
+// is /ui/battery.js, fed from this page's status poll. The time and power
+// pills show only when the estimate carries minutes and power, which needs
+// a current reading the board does not give.
 let battery = null;
 function minutesText(m) {
   const r = Math.round(m);
@@ -515,20 +512,7 @@ function renderBattery(b) {
   const power = $('batt-power');
   power.hidden = !(e && e.power_w !== null);
   if (!power.hidden) power.innerHTML = icon('bolt') + esc(`${e.power_w.toFixed(1)} W avg`);
-  renderBatteryBanner();
-}
-function renderBatteryBanner() {
-  const e = battery;
-  let text = '';
-  if (e && e.level === 'floor') text = CHARGE_NOW_TEXT;
-  else if (e && e.level === 'warn') {
-    text = e.minutes_left !== null
-      ? `Low battery: ${Math.round(e.minutes_left)} min left. Charge or swap the battery.`
-      : 'Low battery. Charge or swap the battery.';
-  }
-  $('battery-banner').classList.toggle('warn', !!(e && e.level === 'warn'));
-  $('battery-text').textContent = text;
-  $('battery-banner').hidden = !text;
+  NrBattery.update(e);
 }
 
 // Clock: the car's time, ticking here between updates.

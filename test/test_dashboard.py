@@ -1389,16 +1389,23 @@ class TestAbout:
 
 
 class TestBatteryPage:
-    def test_header_pills_and_banner(self, dashboard):
+    def test_header_pills_and_the_shared_banner(self, dashboard):
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
-        for element in ('batt-time', 'batt-power', 'battery-banner', 'battery-text'):
+        for element in ('batt-time', 'batt-power'):
             assert f'id="{element}"' in html
         # The pills start hidden and show only with minutes and power in the estimate.
         assert 'id="batt-time" role="button" tabindex="0" hidden' in html
         assert 'time.hidden = !(e && e.minutes_left !== null);' in html
         assert 'power.hidden = !(e && e.power_w !== null);' in html
-        assert html.index('id="battery-banner"') < html.index('id="apps-panel"')
         assert 'renderBattery(data.battery);' in html
+        # The shared script draws the banner, fed from this page's poll; the
+        # page keeps no copy, and the script loads before the page's own.
+        assert 'NrBattery.update(e)' in html
+        tag = '<script src="/ui/battery.js?v='
+        assert tag in html and html.index(tag) < html.index("'use strict';")
+        for element in ('battery-banner', 'battery-text'):
+            assert f'id="{element}"' not in html
+        assert 'renderBatteryBanner' not in html and 'CHARGE_NOW_TEXT' not in html
 
     def test_time_pill_switches_views(self, dashboard):
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
@@ -1410,12 +1417,12 @@ class TestBatteryPage:
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert "if (e && e.level === 'floor') [kind, word] = ['err', 'Charge now'];" in html
         assert "[kind === 'err' ? 'err' : 'warn', 'Low battery']" in html
-        assert "'Low battery. Charge or swap the battery.'" in html
+        # The banner's two lines live in the shared script, on this page too.
         charge_now = 'Charge now: the battery is nearly empty. The motor stops below 10.8 V.'
-        assert charge_now in html
-        # The app pages' script says the same two things.
         banner = (SCRIPTS / 'web' / 'battery.js').read_text()
         assert "'Low battery. Charge or swap the battery.'" in banner and charge_now in banner
+        assert "if (e && e.level === 'floor') text = CHARGE_NOW;" in banner
+        assert "banner.classList.toggle('warn', !!(e && e.level === 'warn'));" in banner
 
     def test_no_turn_off_tile_and_no_cancel(self, dashboard):
         # No power-off from the Jetson, and the guard only warns.
