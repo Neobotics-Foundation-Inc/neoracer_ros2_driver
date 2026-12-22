@@ -798,7 +798,7 @@ class TestSetup:
         assert result.returncode == 0, result.stderr
         assert not cfg.exists()
         assert car.calls() == ['sudo nmcli connection delete neoracer-ap']
-        assert 'WARNING: this reconfigures Wi-Fi' in result.stdout
+        assert 'WARNING: this reconfigures WiFi' in result.stdout
         assert 'and the access point connection neoracer-ap' in result.stdout
         assert 'back with the default SSID' in result.stdout
 
@@ -898,7 +898,7 @@ class TestSetup:
         ['fe80::aa 50122 fe80::1%wlP1p1s0 22', 'fe80::aa 50122 fe80::1 22'],
     )
     def test_a_reset_over_the_wifi_link_local_address_asks(self, car, connection):
-        # neoracer.local can resolve to the Wi-Fi interface's IPv6 link-local
+        # neoracer.local can resolve to the WiFi interface's IPv6 link-local
         # address, so an SSH session over the access point need not use its
         # IPv4 address.
         cfg = self.saved_settings(car, 'RACECAR_AP_SSID="dummy"\n')

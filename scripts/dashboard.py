@@ -638,9 +638,9 @@ def _cmd(argv: list[str], run: Callable[..., Any]) -> str:
 
 def network_view(run: Callable[..., Any] = subprocess.run) -> list[dict[str, str]]:
     """
-    Return one row per Ethernet and Wi-Fi interface for the 8080 network pill.
+    Return one row per Ethernet and WiFi interface for the 8080 network pill.
 
-    Each row: device, kind (Ethernet, Wi-Fi, Access point), state
+    Each row: device, kind (Ethernet, WiFi, Access point), state
     (connected or NetworkManager's state), network (SSID or connection
     name), and address (IPv4 with prefix, or '').
     """

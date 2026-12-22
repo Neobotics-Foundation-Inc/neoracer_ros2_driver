@@ -164,7 +164,7 @@ NET_DIR = Path('/sys/class/net')
 
 # Defaults of scripts/setup_networking.sh, which ~/.config/racecar/networking.env
 # or the environment override: the PCB's USB-Ethernet bridge to the car's
-# router, and the Wi-Fi radio that carries the car's hotspot.
+# router, and the WiFi radio that carries the car's hotspot.
 ETH_IFACE = 'nr_eth0'
 WIFI_IFACE = 'wlP1p1s0'
 AP_CONNECTION = 'neoracer-ap'

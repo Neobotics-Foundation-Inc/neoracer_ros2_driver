@@ -725,12 +725,12 @@ usage: racecar setup networking [--ssid=NAME] [--psk=PASS]
                                 [--wifi-iface=NAME] [--eth-iface=NAME]
                                 [--show] [--reset]
 Persists any --flag values to ~/.config/racecar/networking.env and then runs
-scripts/setup_networking.sh (Wi-Fi AP + Ethernet dual-IP + Lakibeam subnet).
+scripts/setup_networking.sh (WiFi AP + Ethernet dual-IP + Lakibeam subnet).
   --show   print current persisted overrides and exit
   --reset  delete the saved settings and the access point connection
            (asks first over SSH through the access point)
 --show after other flags prints the new values.
-WARNING: this reconfigures Wi-Fi. If you're SSH'd over Wi-Fi, run from a
+WARNING: this reconfigures WiFi. If you're SSH'd over WiFi, run from a
 wired session or the console instead.
 __RC_NET_HELP__
                         return 0
@@ -745,9 +745,9 @@ __RC_NET_HELP__
                         # and stays up until it is deleted. Its name is
                         # AP_CON_NAME in setup_networking.sh. The settings
                         # file goes first, because deleting the access point
-                        # can end an SSH session over Wi-Fi.
+                        # can end an SSH session over WiFi.
                         local ap_con="neoracer-ap" con_names
-                        echo "WARNING: this reconfigures Wi-Fi. If you're SSH'd over Wi-Fi, run from a"
+                        echo "WARNING: this reconfigures WiFi. If you're SSH'd over WiFi, run from a"
                         echo "wired session or the console instead."
                         # Deleting the access point ends an SSH session that
                         # runs over it, so the reset asks first. Only y or Y
@@ -755,7 +755,7 @@ __RC_NET_HELP__
                         # car's address for the session. The access point
                         # address is the saved RACECAR_AP_ADDR, or the
                         # AP_ADDR default in setup_networking.sh. A session
-                        # to neoracer.local can also arrive on the Wi-Fi
+                        # to neoracer.local can also arrive on the WiFi
                         # interface's IPv6 link-local address, which can end
                         # in %<interface>, so every address of that interface
                         # counts too.
@@ -1260,7 +1260,7 @@ Commands:
                           ml           - GPU stack: PyTorch/torchvision for Tegra,
                                          Ultralytics, ONNX export tooling; verifies
                                          the JetPack TensorRT bindings.
-                          networking   - Wi-Fi AP + Lakibeam lidar subnet.
+                          networking   - WiFi AP + Lakibeam lidar subnet.
                                          Flags persist to ~/.config/racecar/networking.env:
                                            --ssid=NAME   --psk=PASS   --channel=N
                                            --ap-addr=CIDR (default 10.42.0.1/24)

@@ -38,7 +38,7 @@ from webui import IdleGate  # noqa: E402
 
 IDLE_SEC = 10.0
 CAMERA_IDLE_SEC = 3.0
-# A camera frame older than this is not served, so a stopped camera shows No data.
+# A camera frame older than this is not served, so a stopped camera shows No reading.
 FRAME_STALE_SEC = 1.0
 CAMERAS = ('color',)
 GRAPH_SEC = 30.0
