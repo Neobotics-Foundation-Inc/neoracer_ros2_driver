@@ -827,7 +827,7 @@ def setup_view() -> dict[str, Any] | None:
     Return whether `racecar setup car` is complete and its open steps (car.yaml).
 
     The page shows how many steps are open and nothing locks on them. Upstream's
-    keeps every app outside Core closed until setup is complete; the
+    page keeps every app outside Core closed until setup is complete; the
     NeoRacer's opens every app whatever car.yaml holds. A car.yaml that does
     not parse gives None, and the page shows no note.
     """
