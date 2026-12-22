@@ -686,8 +686,8 @@ class TestUpdate:
     def test_help_documents_the_labs_flag(self, car):
         out = car.run('help').stdout
         assert re.search(r'^    update \[--labs\] ', out, re.M)
-        assert re.search(r'^ +--labs +refresh the labs too', out, re.M)
-        assert 'labs-backup-<date>-<time>' in out
+        assert re.search(r'^ +--labs +install the labs again from their tag', out, re.M)
+        assert 'moves to ~/backups first' in out
 
     def test_restarts_at_most_one_drive_dashboard(self, tmp_path):
         # The running dashboard is disabled, so it comes after the enabled
@@ -755,13 +755,18 @@ class TestSetup:
     def test_no_phase_errors(self, car):
         result = car.run('setup')
         assert result.returncode == 2
-        assert 'phases: all, dashboards, ml, networking' in result.stderr
+        assert 'phases: all, dashboards, ml, networking, services' in result.stderr
 
     def test_unknown_phase_errors(self, car):
         result = car.run('setup', 'whatever')
         assert result.returncode == 2
         assert 'unknown phase' in result.stderr
-        assert 'phases: all, dashboards, ml, networking' in result.stderr
+        assert 'phases: all, dashboards, ml, networking, services' in result.stderr
+
+    def test_services_is_a_phase(self, car):
+        assert 'services' in car.run('setup').stderr
+        assert 'bash "$pkg_dir/scripts/setup_services.sh" "$@"' in TEXT
+        assert 'compgen -W "all dashboards ml networking services"' in TEXT
 
     def test_dashboards_runs_setup_dashboards(self, car):
         result = car.run('setup', 'dashboards', '--help')
@@ -1018,8 +1023,23 @@ class TestLibrary:
 
     def test_help_lists_actions(self, car):
         out = car.run('library', '--help').stdout
-        for action in ('--select', '--list', '--reset', '--status'):
+        for action in ('install', '--select', '--list', '--reset', '--status'):
             assert action in out
+
+    def test_install_hands_its_flags_to_the_installer(self, car):
+        # The installer's own help, so nothing is fetched or linked here.
+        result = car.run('library', 'install', '--help')
+        assert result.returncode == 0, result.stderr
+        assert 'usage: racecar library install' in result.stdout
+        for flag in ('--tag', '--no-labs', '--labs-if-missing'):
+            assert flag in result.stdout
+        assert car.calls() == []
+
+    def test_status_adds_the_pinned_and_installed_versions(self, car):
+        out = car.run('library', '--status').stdout
+        pinned = r'^pinned    library v[\d.]+-neobotics, labs v[\d.]+-neobotics$'
+        assert re.search(pinned, out, re.M)
+        assert re.search(r'^installed .* \(in /opt/neoracer-os\)$', out, re.M)
 
     def test_unknown_flag_errors(self, car):
         result = car.run('library', '--bogus')
@@ -1242,7 +1262,7 @@ class TestCompletion:
 
     def test_setup_offers_every_phase(self):
         words = set(self._complete('racecar', 'setup', ''))
-        assert words == {'all', 'dashboards', 'ml', 'networking'}
+        assert words == {'all', 'dashboards', 'ml', 'networking', 'services'}
 
     def test_setup_networking_offers_every_flag(self):
         words = set(self._complete('racecar', 'setup', 'networking', ''))

@@ -292,8 +292,9 @@ racecar() {
             # reset --hard discards local edits in the driver repo.
             # setup_jupyter.sh leaves the labs as they are unless --labs is
             # given. RACECAR_LABS_REFRESH carries the choice through
-            # setup_all.sh. It is set on every update, so a value exported in
-            # the shell never refreshes the labs without --labs.
+            # setup_all.sh to the labs install (scripts/student_library.py).
+            # It is set on every update, so a value exported in the shell
+            # never replaces the labs without --labs.
             local labs=0 arg
             for arg in "$@"; do
                 case "$arg" in
@@ -653,11 +654,15 @@ __RC_SVC_HELP__
             case "$phase" in
                 "")
                     echo "usage: racecar setup <phase>" >&2
-                    echo "  phases: all, dashboards, ml, networking" >&2
+                    echo "  phases: all, dashboards, ml, networking, services" >&2
                     return 2
                     ;;
                 all)
                     bash "$pkg_dir/scripts/setup_all.sh" "$@"
+                    ;;
+                services)
+                    # The core units (phase 8 of setup_all.sh), e.g. after an upgrade.
+                    bash "$pkg_dir/scripts/setup_services.sh" "$@"
                     ;;
                 dashboards)
                     # Installs a unit per lab dashboard in config/apps.yaml,
@@ -822,7 +827,7 @@ __RC_NET_HELP__
                     ;;
                 *)
                     echo "racecar setup: unknown phase '$phase'" >&2
-                    echo "  phases: all, dashboards, ml, networking" >&2
+                    echo "  phases: all, dashboards, ml, networking, services" >&2
                     return 2
                     ;;
             esac
@@ -841,6 +846,13 @@ __RC_NET_HELP__
 
             local action=""
             local select_target=""
+            if [[ "${1:-}" == "install" ]]; then
+                # The pinned library in /opt/neoracer-os and the labs
+                # (scripts/student_library.py); flags pass through.
+                shift
+                python3 "$pkg_dir/scripts/student_library.py" install "$@"
+                return
+            fi
             while [[ $# -gt 0 ]]; do
                 local arg="$1"; shift
                 case "$arg" in
@@ -865,7 +877,7 @@ __RC_NET_HELP__
             done
 
             if [[ -z "$action" ]]; then
-                echo "usage: racecar library [--select <folder> | --list | --reset | --status]" >&2
+                echo "usage: racecar library [install | --select <folder> | --list | --reset | --status]" >&2
                 return 2
             fi
 
@@ -875,6 +887,12 @@ usage: racecar library <action>
 Selects the student library that Python imports.
 
 Actions:
+  install [--tag T] [--no-labs]
+                     Install the pinned library (config/student_library.yaml)
+                     read-only in /opt/neoracer-os/library-<tag>/, link it at
+                     ~/jupyter_ws/neoracer-os/library, and install the labs at
+                     their tag into ~/jupyter_ws/neoracer-os/labs. A labs folder
+                     already there moves to ~/backups first. Needs internet.
   --select <folder>  Point the .pth at ~/jupyter_ws/<folder>/library/.
                      <folder> must contain library/racecar_core.py.
   --list             List all ~/jupyter_ws/ folders that look like valid
@@ -971,6 +989,9 @@ __RC_LIB_HELP__
                         echo "No racecar library is currently selected."
                         echo "  Run: racecar library --select <folder>"
                         echo "  (or: racecar library --list)"
+                    fi
+                    if [[ -f "$pkg_dir/scripts/student_library.py" ]]; then
+                        python3 "$pkg_dir/scripts/student_library.py" status
                     fi
                     ;;
             esac
@@ -1233,9 +1254,8 @@ Commands:
                         the terminal app) ends with that restart. Needs
                         internet. The labs in ~/jupyter_ws/neoracer-os/labs
                         stay as they are.
-                          --labs   refresh the labs too; setup first copies
-                                   the labs folder to labs-backup-<date>-<time>
-                                   beside it
+                          --labs   install the labs again from their tag; the
+                                   present labs folder moves to ~/backups first
     launch <name>       Shortcut for `ros2 launch neoracer_ros2_driver <name>.launch.py`.
                         Examples: racecar launch lidar
                                   racecar launch camera
@@ -1253,7 +1273,8 @@ Commands:
     udev                Re-install the udev rules (refreshes /dev/osrbot_* etc.).
     watchdog            Run the node watchdog. Logs to ~/logs/latest/watchdog.log.
     setup <phase>       Run a setup script. Phases:
-                          all          - setup_all.sh
+                          all          - setup_all.sh; --from N resumes at
+                                         phase N, --skip N,M leaves phases out
                           dashboards   - install the lab dashboards' units
                                          (stopped, disabled). Skip with
                                          RACECAR_DASHBOARDS=0.
@@ -1267,6 +1288,8 @@ Commands:
                                            --eth-static=CIDR (default 192.168.10.100/24)
                                            --lidar-host=CIDR (default 192.168.8.1/24)
                                            --show / --reset
+                          services     - setup_services.sh: install the core
+                                         units (enabled at first install)
     service <action>    systemd service control. Actions:
                           install              setup_services.sh (core enabled
                                                at first install, autonomy and
@@ -1293,6 +1316,8 @@ Commands:
                         start and stop it. `service start autonomy` starts
                         the last run; mapping needs the speed switch UP.
     library <action>    Manage racecar_student.pth in user site-packages.
+                          install             the pinned library in /opt/neoracer-os
+                                              and the labs at their tag
                           --select <folder>   point at ~/jupyter_ws/<folder>/library
                           --list              show valid folders in ~/jupyter_ws
                           --reset             delete the .pth file
@@ -1429,13 +1454,15 @@ _racecar_complete() {
                 else
                     COMPREPLY=( $(compgen -W "$candidates" -- "$cur") )
                 fi
+            elif [[ "${COMP_WORDS[2]}" == "install" && $COMP_CWORD -gt 2 ]]; then
+                COMPREPLY=( $(compgen -W "--tag --no-labs --help" -- "$cur") )
             else
-                COMPREPLY=( $(compgen -W "--select --select= --list --reset --status --help" -- "$cur") )
+                COMPREPLY=( $(compgen -W "install --select --select= --list --reset --status --help" -- "$cur") )
             fi
             ;;
         setup)
             if [[ $COMP_CWORD -eq 2 ]]; then
-                COMPREPLY=( $(compgen -W "all dashboards ml networking" -- "$cur") )
+                COMPREPLY=( $(compgen -W "all dashboards ml networking services" -- "$cur") )
             elif [[ "${COMP_WORDS[2]}" == "networking" ]]; then
                 COMPREPLY=( $(compgen -W "--ssid= --psk= --channel= --ap-addr= --eth-static= --lidar-host= --wifi-iface= --eth-iface= --show --reset --help" -- "$cur") )
             elif [[ "${COMP_WORDS[2]}" == "dashboards" ]]; then

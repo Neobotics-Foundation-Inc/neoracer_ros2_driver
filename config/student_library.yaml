@@ -1,0 +1,15 @@
+# The student library and labs this driver release installs
+# (scripts/student_library.py, `racecar library install`).
+#
+# library: cloned at `tag` into /opt/neoracer-os/library-<tag>/ (read-only);
+#          its library/ folder is linked at ~/jupyter_ws/neoracer-os/library.
+# labs:    the repo's whole tree at `tag`, in ~/jupyter_ws/neoracer-os/labs;
+#          an existing labs folder is moved to ~/backups first.
+
+library:
+  repo: https://github.com/Neobotics-Foundation-Inc/racecar-neo-library
+  tag: v0.9.2-neobotics
+
+labs:
+  repo: https://github.com/Neobotics-Foundation-Inc/neoracer-labs
+  tag: v0.9.2-neobotics
