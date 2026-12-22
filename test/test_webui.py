@@ -293,6 +293,15 @@ class TestFill:
         assert 'NeoRacer OS' in text and 'Copyright' not in text
         assert 'racecar OS' not in text and 'Teensy' not in text
 
+    def test_footer_names_the_car_first(self, webui):
+        # The car span leads, then the NeoRacer words; 8080's /api/about fills it.
+        text = (webui.WEB_DIR / 'footer.js').read_text()
+        car, words, driver = (
+            text.index(s) for s in ('class="nr-car"', 'NeoRacer OS', 'Driver {{driver}}')
+        )
+        assert car < words < driver
+        assert 'if (about.car) car.textContent = about.car;' in text
+
     def test_footer_draws_the_firmware_only_once_the_board_answered(self, webui):
         # No "unknown": the span is added when /api/about carries a value,
         # reads the version out of the build name, and swaps to the whole

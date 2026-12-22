@@ -1301,10 +1301,14 @@ class TestBatteryEndpoints:
         assert server('POST', '/api/battery/cancel')[0] == 404
 
     def test_about_for_a_lab_page(self, server, dashboard):
-        # The footer on every other port asks this page for the versions.
+        # The footer on every other port asks this page for the car and the versions.
         status, body = server('GET', '/api/about', {'Origin': 'http://127.0.0.1:8081'})
         assert status == 200 and server.cors == 'http://127.0.0.1:8081'
-        assert body == {'driver': dashboard.webui.driver_version(), 'firmware': FIRMWARE}
+        assert body == {
+            'driver': dashboard.webui.driver_version(),
+            'firmware': FIRMWARE,
+            'car': dashboard.car_label(dashboard.socket.gethostname(), ''),
+        }
 
     def test_about_for_another_site_gets_no_cors_header(self, server):
         status, body = server('GET', '/api/about', {'Origin': 'http://evil.example'})
@@ -1320,7 +1324,8 @@ class TestBatteryEndpoints:
 class TestAbout:
     def test_footer_versions(self, dashboard):
         about = dashboard.about_view(FIRMWARE)
-        assert about == {'driver': dashboard.webui.driver_version(), 'firmware': FIRMWARE}
+        assert about['driver'] == dashboard.webui.driver_version()
+        assert about['firmware'] == FIRMWARE and about['car']
         # The payload passes through whole; the footer derives the short form.
         assert about['firmware'].startswith('ProjectVer=') and ', Proto=' in about['firmware']
         assert dashboard.about_view(None)['firmware'] is None
@@ -1331,7 +1336,20 @@ class TestAbout:
         assert dashboard.about_view(None) == {
             'driver': dashboard.webui.driver_version(),
             'firmware': None,
+            'car': dashboard.car_label(dashboard.socket.gethostname(), ''),
         }
+
+    def test_footer_names_the_car(self, dashboard, monkeypatch):
+        assert dashboard.car_label('neoracer-7', 'Bill') == 'neoracer-7 (Bill)'
+        assert dashboard.car_label('neoracer-7', '') == 'neoracer-7'
+        footer = (SCRIPTS / 'web' / 'footer.js').read_text()
+        assert 'class="nr-car"' in footer and 'about.car' in footer
+        # The nickname comes from car.yaml when it has one; a blank one is no nickname.
+        monkeypatch.setattr(dashboard.socket, 'gethostname', lambda: 'neoracer-7')
+        monkeypatch.setattr(dashboard.car_profile, 'car_info', lambda: {'nickname': ' Bill '})
+        assert dashboard.about_view(None)['car'] == 'neoracer-7 (Bill)'
+        monkeypatch.setattr(dashboard.car_profile, 'car_info', lambda: {'nickname': None})
+        assert dashboard.about_view(None)['car'] == 'neoracer-7'
 
 
 class TestBatteryPage:

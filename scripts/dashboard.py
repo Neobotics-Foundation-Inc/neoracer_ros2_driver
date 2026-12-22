@@ -18,7 +18,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
-from neoracer_ros2_driver import apps, units
+from neoracer_ros2_driver import apps, car_profile, units
 from neoracer_ros2_driver.qos import LATCHED, SENSOR_LATEST
 import rclpy
 from rclpy.node import Node
@@ -614,15 +614,25 @@ def current_battery() -> dict[str, Any] | None:
     return _battery_host(estimate)
 
 
+def car_label(host: str, nickname: str) -> str:
+    """Return the car as the footer names it: `neoracer-7 (Bill)`, or the hostname alone."""
+    return f'{host} ({nickname})' if nickname else host
+
+
 def about_view(firmware: str | None) -> dict[str, Any]:
     """
-    Return the page footer's versions: the driver, and the firmware the controller read.
+    Return the page footer's car and versions: the driver, and the firmware the controller read.
 
     `firmware` is the payload on /controller/firmware (`ProjectVer=<build>,
     Proto=<version>`), passed through as a string; the footer derives its
     short form. None, never a word, until the board has answered.
     """
-    return {'driver': webui.driver_version(), 'firmware': firmware or None}
+    nickname = str(car_profile.car_info().get('nickname') or '').strip()
+    return {
+        'driver': webui.driver_version(),
+        'firmware': firmware or None,
+        'car': car_label(socket.gethostname(), nickname),
+    }
 
 
 NETWORK_KINDS = {'ethernet': 'Ethernet', 'wifi': 'WiFi'}

@@ -358,7 +358,7 @@ The page starts and stops services with `sudo -n systemctl`, so it needs the sud
 web_hosts: [lab-car-7.school.edu]
 ```
 
-**Footer.** Every page the car serves shows "NeoRacer OS", the driver version and the board's firmware version at the bottom of the screen. The firmware reads as its version, `Firmware V1.2`; hovering over it or clicking it shows the board's whole answer (`ProjectVer=<firmware build>, Proto=<protocol version>`). The span appears once the controller has read the version from the board; before that the footer shows the driver version alone. The pages on the other ports ask this page for both through `/api/about`.
+**Footer.** Every page the car serves shows the car (its hostname, with the nickname from the car profile's `car.yaml` in parentheses when it has one), "NeoRacer OS", the driver version and the board's firmware version at the bottom of the screen. The firmware reads as its version, `Firmware V1.2`; hovering over it or clicking it shows the board's whole answer (`ProjectVer=<firmware build>, Proto=<protocol version>`). The span appears once the controller has read the version from the board; before that the footer shows the driver version alone. The pages on the other ports ask this page for the car and both versions through `/api/about`.
 
 **Home shortcut.** On every app page, the NeoRacer logo in the header goes home. It closes the tab and leaves the 8080 page in front. A tab opened from a bookmark loads the 8080 page instead.
 
