@@ -171,6 +171,12 @@ function renderLive(e) {
   $('meters').innerHTML = html;
 }
 
+// Upstream's ranges show their warn band; the NeoRacer's have a fail band only.
+function expectedText(r) {
+  const band = r.warn || r.fail;
+  return band ? `${fmt(band[0])} to ${fmt(band[1])}` : '-';
+}
+
 function renderResults() {
   const results = events.filter((e) => e.kind === 'result').flatMap((e) => e.values);
   const outcome = events.filter((e) => e.kind === 'outcome').pop();
@@ -178,7 +184,7 @@ function renderResults() {
   if (results.length) {
     html += '<table class="vals"><tr><th>Value</th><th>Measured</th><th>Expected</th><th>Between runs</th><th></th></tr>'
       + results.map((r) => `<tr><td>${esc(keyLabel(r.key))}</td><td>${esc(fmt(r.value))}</td>
-        <td>${r.warn ? `${fmt(r.warn[0])} to ${fmt(r.warn[1])}` : '-'}</td><td>${r.spread ? `+/- ${fmt(r.spread)}` : '-'}</td>
+        <td>${esc(expectedText(r))}</td><td>${r.spread ? `+/- ${fmt(r.spread)}` : '-'}</td>
         <td class="${r.verdict}">${r.verdict}</td></tr>`).join('') + '</table>';
   }
   if (outcome && outcome.criteria && outcome.criteria.length) {

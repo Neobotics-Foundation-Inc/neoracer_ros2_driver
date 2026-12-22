@@ -82,8 +82,9 @@ checklist, then runs the next open step. Run it in a terminal on the car.
 The Setup page of the Car Profile app (`http://<car>/profile/setup`) runs
 the same steps from a browser. Tap a tile to run a step or fill in its
 answers. When the student library step asks for the password, type the
-car's password in the box that opens. One step runs at a time, from the
-page or the terminal.
+car's password in the box that opens. The page sends it to the car over
+plain HTTP on the car's own network, as the Terminal app's login does. One
+step runs at a time, from the page or the terminal.
 
 ```sh
 racecar setup car             # the checklist, then the next open step

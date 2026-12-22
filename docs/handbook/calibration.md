@@ -29,9 +29,9 @@ The Calibration page of the Car Profile app
 browser. Pick a step's tile, then follow the panel at the top of the page.
 A tile turns green when its calibration is done and its check passed. A
 result that fails its check is not saved, and the panel turns red. The
-lidar and steering steps drive the car from the page as they do from a
-terminal: flip the handset's mode switch DOWN (autonomy) to let the car
-drive when the panel asks. Flip it UP (manual) to stop it.
+lidar, steering and dynamics steps drive the car from the page as they do
+from a terminal: flip the handset's mode switch DOWN (autonomy) to let the
+car drive when the panel asks. Flip it UP (manual) to stop it.
 
 | Step | Measures | Place |
 | ---- | -------- | ----- |

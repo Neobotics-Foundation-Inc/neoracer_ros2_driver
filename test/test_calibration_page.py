@@ -297,6 +297,13 @@ class TestPage:
         lidar = pa.calibration_view()['steps'][0]
         assert lidar['state'] == 'valid' and lidar['result']['result'] == 'PASS'
 
+    def test_expected_column_shows_the_fail_band(self):
+        # The NeoRacer's ranges have a fail band only, so the results table
+        # shows it where upstream's shows the warn band.
+        page = (ROOT / 'scripts' / 'profile_calibration.html').read_text()
+        assert 'const band = r.warn || r.fail;' in page
+        assert '<td>${esc(expectedText(r))}</td>' in page
+
     def test_every_tool_emits_a_plot(self):
         tools = ROOT / 'scripts' / 'calibration'
         tools_with_plots = ('calibrate_lidar', 'calibrate_odom', 'calibrate_steering',
