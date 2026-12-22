@@ -167,11 +167,19 @@ def test_forward_and_left_at_once(node):
     assert (tp._state['fwd'], tp._state['turn']) == (1, -1)
 
 
-def test_axes_are_squashed_to_unit(node):
+def test_axes_are_clamped_to_unit(node):
     tp.set_cmd({'fwd': 7, 'turn': -3})
     assert (tp._cmd['fwd'], tp._cmd['turn']) == (1, -1)
     tp.set_cmd({})
     assert (tp._cmd['fwd'], tp._cmd['turn']) == (0, 0)
+    tp.set_cmd({'fwd': 'x', 'turn': float('nan')})
+    assert (tp._cmd['fwd'], tp._cmd['turn']) == (0, 0)
+
+
+def test_joystick_values_scale_the_limits(node):
+    msg = drive(node, 0.5, -0.25)
+    assert msg.drive.speed == pytest.approx(0.5 * tp._params['speed'])
+    assert tp._cmd['fwd'] == 0.5 and tp._cmd['turn'] == -0.25
 
 
 def test_release_stops(node):
@@ -521,6 +529,30 @@ def test_the_profile_loads_over_the_defaults(params):
     tp.TUNING.load()
     assert tp._params['speed'] == 0.3
     assert tp._params['angle'] == 1.0  # from the defaults
+
+
+def test_page_has_the_joystick():
+    page = (BASE / 'teleop.html').read_text()
+    assert '/ui/joystick.js?v={{asset}}' in page and 'id="joymode"' in page
+    assert 'Joystick mode' in page
+    assert "matchMedia('(pointer: coarse)')" in page
+    assert 'joy.active' in page and 'size: 180' in page
+    assert "NrJoystick.mount($('joystick')" in page and "'nr-teleop-joystick'" in page
+
+
+def test_joystick_module():
+    js = (BASE.parents[1] / 'web' / 'joystick.js').read_text()
+    # Dead zone 10%, linear outside it, and every way a touch ends stops the car.
+    assert 'options.deadzone : 0.1' in js
+    assert '(a - deadzone) / (1 - deadzone)' in js
+    for ev in ('pointerup', 'pointercancel', 'lostpointercapture', 'blur', 'visibilitychange'):
+        assert ev in js, ev
+    assert js.isascii()
+    # The tree's names: NrJoystick, the nr-joy class and the NeoRacer tokens.
+    assert 'window.NrJoystick = { mount, shape };' in js and "className = 'nr-joy'" in js
+    for token in ('--nr-well', '--nr-edge', '--nr-red'):
+        assert f'var({token})' in js, token
+    assert 'rcn' not in js.lower()
 
 
 def test_logs_go_to_the_data_root(data_root_dir, monkeypatch):

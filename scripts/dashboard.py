@@ -18,7 +18,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
-from neoracer_ros2_driver import apps, units
+from neoracer_ros2_driver import apps, car_profile, units
 from neoracer_ros2_driver.qos import LATCHED, SENSOR_LATEST
 import rclpy
 from rclpy.node import Node
@@ -614,15 +614,25 @@ def current_battery() -> dict[str, Any] | None:
     return _battery_host(estimate)
 
 
+def car_label(host: str, nickname: str) -> str:
+    """Return the car as the footer names it: `neoracer-7 (Bill)`, or the hostname alone."""
+    return f'{host} ({nickname})' if nickname else host
+
+
 def about_view(firmware: str | None) -> dict[str, Any]:
     """
-    Return the page footer's versions: the driver, and the firmware the controller read.
+    Return the page footer's car and versions: the driver, and the firmware the controller read.
 
     `firmware` is the payload on /controller/firmware (`ProjectVer=<build>,
     Proto=<version>`), passed through as a string; the footer derives its
     short form. None, never a word, until the board has answered.
     """
-    return {'driver': webui.driver_version(), 'firmware': firmware or None}
+    nickname = str(car_profile.car_info().get('nickname') or '').strip()
+    return {
+        'driver': webui.driver_version(),
+        'firmware': firmware or None,
+        'car': car_label(socket.gethostname(), nickname),
+    }
 
 
 NETWORK_KINDS = {'ethernet': 'Ethernet', 'wifi': 'WiFi'}
@@ -754,7 +764,7 @@ def autonomy_view(values: dict[str, str] | None, age: float | None) -> dict[str,
         return {
             'status': 'off',
             'headline': 'Stopped',
-            'lines': ['Start mapping or load a map in the map viewer.'],
+            'lines': ['Start mapping or load a map in the Mapper.'],
             'port': MAPVIEW_PORT,
         }
     mode, name = values.get('mode', ''), values.get('map')
@@ -846,9 +856,13 @@ def open_app(target: str, run: Callable[..., Any] = subprocess.run) -> tuple[boo
     return True, f'{app["name"]} started.'
 
 
+# Units started at boot (neoracer_ros2_driver/units.py); Clear apps leaves them running.
+CORE_UNITS = frozenset(units.CORE)
+
+
 def clear_apps(run: Callable[..., Any] = subprocess.run) -> tuple[bool, str]:
-    """Stop every running lab dashboard to free CPU; core apps and the dashboard keep running."""
-    units = [a['unit'] for a in APPS if a['group'] == 'apps']
+    """Stop every running app not started at boot to free CPU; the boot apps keep running."""
+    units = [a['unit'] for a in APPS if a['unit'] and a['unit'] not in CORE_UNITS]
     states = unit_states(units, run)
     failed = False
     for unit in units:
@@ -858,7 +872,7 @@ def clear_apps(run: Callable[..., Any] = subprocess.run) -> tuple[bool, str]:
                 log.warning('Stopping %s: %s', unit, error)
                 failed = True
     # The tiles show the result; only a failure has words.
-    return (False, 'Could not stop the lab dashboards.') if failed else (True, '')
+    return (False, 'Could not stop the apps.') if failed else (True, '')
 
 
 def unit_file(unit: str) -> str:

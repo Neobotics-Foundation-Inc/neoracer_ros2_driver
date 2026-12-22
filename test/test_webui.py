@@ -118,6 +118,9 @@ def test_icons_parse_and_have_ids(webui):
     assert {'map', 'gamepad', 'pulse', 'check', 'alert', 'gauge', 'bolt', 'battery'} <= ids
     # Upstream's 0.9.1 icons: power with the battery banner, wifi for the network pill.
     assert {'power', 'wifi'} <= ids
+    # Upstream's 0.9.3 icons: the placeholder tiles, the Car Profile and the Mapper.
+    assert {'folder', 'globe', 'navigate', 'code', 'car', 'book', 'menu'} <= ids
+    assert {'rotate-left', 'rotate-right'} <= ids
 
 
 SHARED = (
@@ -131,6 +134,7 @@ SHARED = (
     'api.js',
     'tune.js',
     'logs.js',
+    'joystick.js',
 )
 
 
@@ -157,7 +161,13 @@ def test_pages_link_shared_files_with_the_asset_version(webui):
 
 @pytest.mark.parametrize(
     'name, global_name',
-    [('ui.js', 'NrUi'), ('api.js', 'NrApi'), ('tune.js', 'NrTune'), ('logs.js', 'NrLogs')],
+    [
+        ('ui.js', 'NrUi'),
+        ('api.js', 'NrApi'),
+        ('tune.js', 'NrTune'),
+        ('logs.js', 'NrLogs'),
+        ('joystick.js', 'NrJoystick'),
+    ],
 )
 def test_kit_scripts_carry_the_tree_names(webui, name, global_name):
     # Upstream's RcnUi, RcnApi, RcnTune and RcnLogs, under the names the
@@ -176,8 +186,9 @@ def test_charts_count_seconds_from_a_saved_log_start(webui):
 
 
 def test_app_pages_show_the_low_battery_banner(webui):
-    # The 8080 apps page draws its own banner; every other page the car serves
-    # loads /ui/battery.js, which asks 8080 for the guard's estimate.
+    # Every page the car serves loads /ui/battery.js, which asks 8080 for the
+    # guard's estimate; the 8080 page feeds it from its own status poll
+    # instead (<body data-home>), so the script runs before the page's own.
     pages = [
         'dashboard_launch.html',
         'mapview.html',
@@ -189,10 +200,14 @@ def test_app_pages_show_the_low_battery_banner(webui):
     tag = '<script src="/ui/battery.js?v={{asset}}" defer></script>'
     for page in pages:
         assert tag in (SCRIPTS / page).read_text(), page
-    assert '/ui/battery.js' not in (SCRIPTS / 'dashboard.html').read_text()
+    home = (SCRIPTS / 'dashboard.html').read_text()
+    assert (
+        '<script src="/ui/battery.js?v={{asset}}"></script>' in home and '<body data-home>' in home
+    )
     body, kind = webui.static_file('/ui/battery.js')
     assert kind.startswith('text/javascript')
     assert b':8080/api/battery' in body and b'nr-banner' in body
+    assert b'window.NrBattery = api;' in body and b"hasAttribute('data-home')" in body
     for level, word in ((b"'warn'", b'Low battery'), (b"'floor'", b'Charge now')):
         assert level in body and word in body
     # Nothing counts down and nothing powers off on the NeoRacer.
@@ -293,6 +308,15 @@ class TestFill:
         assert 'NeoRacer OS' in text and 'Copyright' not in text
         assert 'racecar OS' not in text and 'Teensy' not in text
 
+    def test_footer_names_the_car_first(self, webui):
+        # The car span leads, then the NeoRacer words; 8080's /api/about fills it.
+        text = (webui.WEB_DIR / 'footer.js').read_text()
+        car, words, driver = (
+            text.index(s) for s in ('class="nr-car"', 'NeoRacer OS', 'Driver {{driver}}')
+        )
+        assert car < words < driver
+        assert 'if (about.car) car.textContent = about.car;' in text
+
     def test_footer_draws_the_firmware_only_once_the_board_answered(self, webui):
         # No "unknown": the span is added when /api/about carries a value,
         # reads the version out of the build name, and swaps to the whole
@@ -310,6 +334,104 @@ class TestFill:
         assert ':{{home}}/' in raw and ':8080/' not in raw
         body, _ = webui.static_file(f'/ui/{name}')
         assert b'{{' not in body and b':8080/' in body
+
+
+class TestOwnHost:
+    @pytest.fixture(autouse=True)
+    def names(self, webui, monkeypatch):
+        names = frozenset({'localhost', 'car', 'car.local'})
+        monkeypatch.setattr(webui, 'car_names', lambda: names)
+
+    @pytest.mark.parametrize(
+        'host, ok',
+        [
+            ('10.42.0.1:8080', True),
+            ('192.168.10.100', True),
+            ('[fe80::1]:8090', True),
+            ('localhost:8084', True),
+            ('car.local:8090', True),
+            ('CAR.LOCAL.:8090', True),
+            ('car', True),
+            (None, True),
+            ('evil.example:8080', False),
+            ('car.local.evil.example', False),
+            ('10.42.0.1.nip.io:8080', False),
+        ],
+    )
+    def test_own_host(self, webui, host, ok):
+        assert webui.own_host(host) is ok
+
+    def test_a_foreign_host_is_refused_before_any_route(self, webui):
+        import http.client
+        from http.server import ThreadingHTTPServer
+        import threading
+
+        hits = []
+
+        class Handler(webui.AppHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                self.send(200, b'ok', 'text/plain')
+
+            do_POST = do_GET
+
+            def log_message(self, *args):
+                pass
+
+        srv = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            port = srv.server_address[1]
+            evil, car = 'evil.example:8080', 'car.local:8080'
+            cases = [('GET', evil, 421), ('POST', evil, 421), ('GET', car, 200),
+                     ('GET', f'127.0.0.1:{port}', 200)]  # fmt: skip
+            for method, host, code in cases:
+                conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+                conn.request(method, '/x', body=b'{}', headers={'Host': host})
+                res = conn.getresponse()
+                assert res.status == code, (method, host)
+                res.read()
+                conn.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        assert len(hits) == 2
+
+    def test_names_from_the_car_profile(self, webui, monkeypatch):
+        from neoracer_ros2_driver import car_profile
+
+        monkeypatch.undo()
+        webui.car_names.cache_clear()
+        monkeypatch.setattr(webui.socket, 'gethostname', lambda: 'NeoRacer-7')
+        extra = {'web_hosts': ['lab-car-7.school.edu.', 3]}
+        monkeypatch.setattr(car_profile, 'car_info', lambda: extra)
+        try:
+            names = webui.car_names()
+        finally:
+            webui.car_names.cache_clear()
+        want = {'localhost', 'neoracer-7', 'neoracer-7.local', 'lab-car-7.school.edu'}
+        assert names == want
+
+    @pytest.mark.parametrize('kind', ['unparsed', 'string'])
+    def test_a_broken_car_yaml_leaves_the_default_names(self, webui, monkeypatch, kind):
+        # A typo in car.yaml must not take every page down by name.
+        from neoracer_ros2_driver import car_profile
+        import yaml
+
+        def unparsed():
+            raise yaml.YAMLError('expected a closing bracket')
+
+        monkeypatch.undo()
+        webui.car_names.cache_clear()
+        monkeypatch.setattr(webui.socket, 'gethostname', lambda: 'neoracer-7')
+        info = unparsed if kind == 'unparsed' else (lambda: {'web_hosts': 'lab.example'})
+        monkeypatch.setattr(car_profile, 'car_info', info)
+        try:
+            names = webui.car_names()
+            ok = webui.own_host('neoracer-7.local:8080')
+        finally:
+            webui.car_names.cache_clear()
+        assert names == {'localhost', 'neoracer-7', 'neoracer-7.local'} and ok
 
 
 class TestOrigins:
@@ -699,6 +821,20 @@ def test_every_app_refuses_cross_site_posts():
         text = path.read_text()
         if 'def do_POST' in text:
             assert 'self.refuse_cross_site()' in text, path.name
+
+
+def test_icon_links_carry_the_asset_version():
+    """A new icon shows right after an update: no page or script links icons.svg unversioned."""
+    files = [
+        *SCRIPTS.glob('*.html'),
+        *SCRIPTS.glob('dashboards/*/*.html'),
+        *SCRIPTS.glob('web/*.js'),
+    ]
+    assert len(files) > 10
+    for path in files:
+        if path.parent.name in ('eps', 'pursuit', 'smartfollow'):
+            continue
+        assert '/ui/icons.svg#' not in path.read_text(), path.name
 
 
 def test_refuse_cross_site(webui):

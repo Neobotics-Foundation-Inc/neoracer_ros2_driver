@@ -47,6 +47,8 @@
   .app.unavailable { cursor: default; }
   .app.unavailable .glyph { border-style: dashed; color: var(--nr-ink-3); }
   .app.unavailable:hover .glyph { box-shadow: none; }
+  .app.planned { opacity: 0.45; cursor: default; pointer-events: none; }
+  .app.planned .glyph { border-style: dashed; background: none; }
   .group-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
   /* A section that folds: its title is the panel title, the chevron turns when open. */
   details.nr-panel > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -113,24 +115,22 @@
 </header>
 
 <main class="nr-main" id="main">
-  <div class="nr-banner" id="battery-banner" role="alert" hidden>
-    <svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg#battery"/></svg>
-    <span id="battery-text"></span>
-  </div>
   <section class="nr-panel" aria-labelledby="t-apps" id="apps-panel">
     <div class="nr-head"><h2 class="nr-panel-title" id="t-apps">Apps</h2></div>
     <div class="group-row"><div class="nr-eyebrow">Core</div></div>
     <div class="apps" id="apps-core"></div>
     <div class="group-row">
-      <div class="nr-eyebrow">Lab dashboards</div>
-      <button type="button" class="nr-btn quiet small" id="clear-apps"><svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg#stop"/></svg>Clear apps</button>
+      <div class="nr-eyebrow">Tools</div>
+      <button type="button" class="nr-btn quiet small" id="clear-apps"><svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg?v={{asset}}#stop"/></svg>Clear apps</button>
     </div>
-    <div class="apps" id="apps-apps"></div>
+    <div class="apps" id="apps-tools"></div>
+    <div class="group-row"><div class="nr-eyebrow">Autonomy</div></div>
+    <div class="apps" id="apps-autonomy"></div>
     <p class="nr-note" id="msg" role="status" aria-live="polite"></p>
   </section>
 
   <details class="nr-panel" id="features-section">
-    <summary><h2 class="nr-panel-title">Features</h2><svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg#chevron-down"/></svg></summary>
+    <summary><h2 class="nr-panel-title">Features</h2><svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg?v={{asset}}#chevron-down"/></svg></summary>
     <div class="apps" id="features"></div>
   </details>
 
@@ -145,7 +145,7 @@
   </dialog>
 
   <details class="nr-panel" id="system">
-    <summary><h2 class="nr-panel-title">System status</h2><svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg#chevron-down"/></svg></summary>
+    <summary><h2 class="nr-panel-title">System status</h2><svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg?v={{asset}}#chevron-down"/></svg></summary>
     <div class="nr-seg" role="group" aria-label="View">
       <button type="button" id="view-basic" aria-pressed="true">Basic</button>
       <button type="button" id="view-advanced" aria-pressed="false">Advanced</button>
@@ -174,6 +174,7 @@
   </div>
 </main>
 
+<script src="/ui/battery.js?v={{asset}}"></script>
 <script>
 'use strict';
 const POLL_MS = 3000;
@@ -225,9 +226,23 @@ function tile(attr, item, state, port) {
     <span class="glyph">${icon(item.icon)}</span><span class="name">${esc(item.name)}</span>
     ${port ? `<span class="port">${port}</span>` : ''}${word ? `<span class="nr-word">${word}</span>` : ''}</button>`;
 }
+// Apps not built yet: dashed, grayed tiles in their place, after the app named.
+const PLANNED = [
+  { group: 'core', after: 'jupyter', name: 'Files', icon: 'folder' },
+];
+const plannedTile = (p) => `<div class="app planned" aria-hidden="true">
+  <span class="glyph">${icon(p.icon)}</span><span class="name">${esc(p.name)}</span></div>`;
+function withPlanned(group, tiles) {
+  const out = [];
+  for (const [id, html] of tiles) {
+    out.push(html);
+    out.push(...PLANNED.filter((p) => p.group === group && p.after === id && !apps.some((a) => a.name === p.name)).map(plannedTile));
+  }
+  return out.join('');
+}
 function renderApps() {
-  for (const group of ['core', 'apps']) {
-    setHtml(`apps-${group}`, apps.filter((a) => a.group === group).map((a) => tile('data-id', a, a.state, a.port)).join(''));
+  for (const group of ['core', 'tools', 'autonomy']) {
+    setHtml(`apps-${group}`, withPlanned(group, apps.filter((a) => a.group === group).map((a) => [a.id, tile('data-id', a, a.state, a.port)])));
   }
 }
 const live = (a) => a.state === 'active' || a.state === 'activating';
@@ -430,7 +445,7 @@ function renderOverall(data) {
   const e = data.battery && data.battery.estimate;
   if (e && e.level === 'floor') [kind, word] = ['err', 'Charge now'];
   else if (e && e.level === 'warn') [kind, word] = [kind === 'err' ? 'err' : 'warn', 'Low battery'];
-  if (e && (e.level === 'floor' || e.level === 'warn')) title = `${$('battery-text').textContent} ${title}`;
+  if (e && (e.level === 'floor' || e.level === 'warn')) title = `${$('battery-banner').textContent.trim()} ${title}`;
   const el = $('overall');
   el.hidden = false;
   el.className = `nr-badge ${kind}`;
@@ -454,10 +469,10 @@ for (const id of ['features-section', 'system']) {
   if (store.get(`nr-${id}-open`, '0') === '1') $(id).open = true;
 }
 
-// Battery: the header pills and the banner, from the battery guard's estimate.
-// The time and power pills show only when the estimate carries minutes and
-// power, which needs a current reading the board does not give.
-const CHARGE_NOW_TEXT = 'Charge now: the battery is nearly empty. The motor stops below 10.8 V.';
+// Battery: the header pills, from the battery guard's estimate. The banner
+// is /ui/battery.js, fed from this page's status poll. The time and power
+// pills show only when the estimate carries minutes and power, which needs
+// a current reading the board does not give.
 let battery = null;
 function minutesText(m) {
   const r = Math.round(m);
@@ -497,20 +512,7 @@ function renderBattery(b) {
   const power = $('batt-power');
   power.hidden = !(e && e.power_w !== null);
   if (!power.hidden) power.innerHTML = icon('bolt') + esc(`${e.power_w.toFixed(1)} W avg`);
-  renderBatteryBanner();
-}
-function renderBatteryBanner() {
-  const e = battery;
-  let text = '';
-  if (e && e.level === 'floor') text = CHARGE_NOW_TEXT;
-  else if (e && e.level === 'warn') {
-    text = e.minutes_left !== null
-      ? `Low battery: ${Math.round(e.minutes_left)} min left. Charge or swap the battery.`
-      : 'Low battery. Charge or swap the battery.';
-  }
-  $('battery-banner').classList.toggle('warn', !!(e && e.level === 'warn'));
-  $('battery-text').textContent = text;
-  $('battery-banner').hidden = !text;
+  NrBattery.update(e);
 }
 
 // Clock: the car's time, ticking here between updates.
@@ -595,7 +597,7 @@ function update(refresh) {
     });
 }
 $('clear-apps').onclick = async () => {
-  if (!confirm('Stop all lab dashboards?')) return;
+  if (!confirm('Stop the running apps?')) return;
   $('clear-apps').disabled = true;
   try {
     const r = await (await post('/api/clear-apps')).json();
