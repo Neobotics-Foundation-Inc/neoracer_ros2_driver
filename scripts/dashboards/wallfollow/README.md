@@ -69,16 +69,13 @@ wallfollow.yaml. Save rewrites the numbers in place, so the comments in the file
 
 ## Known conflicts on the car
 
-Anything else publishing /drive will fight this service at the mux and the car will sit still or stutter. The webteleop, pursuit, eps, smartfollow and linefollow dashboards all publish it; stop them before starting this one:
+One source publishes /drive at a time: the drive lease (`neoracer_ros2_driver/drive_lease.py`). This service takes the lease when it starts and holds it while it runs. Started while another source holds it, it publishes nothing and the page says "X is driving." until that source lets go. A student program started while this service runs is dropped at the mux.
 
-```
-racecar service stop webteleop
-racecar service stop linefollow
-```
+The webteleop, pursuit, eps, smartfollow and linefollow dashboards all publish /drive. Starting this one from the 8080 page or with `racecar service start wallfollow` stops the one that is running first.
 
-Check with `ros2 topic info -v /drive`: there should be exactly one publisher.
+Check with `racecar status`: the `driving` row under services names the holder, and `ros2 topic info -v /drive` lists the publishers.
 
-A leftover Jupyter kernel that ever created a racecar object also keeps publishing /drive. Restart the jupyter service to clear them.
+A leftover Jupyter kernel that ever created a racecar object keeps publishing /drive, and the 8080 page holds the lease for it as Program. Shut the kernel down, or restart the jupyter service to clear them.
 
 ## Tests
 

@@ -68,7 +68,12 @@ overlay, chart and log keep the controller's own command, so a car on a
 stand still shows its numbers. In webteleop, linefollow and wallfollow the
 cap, the sign and that rule live in `labkit.drive_msg` (`clamp_speed`,
 `MAX_SPEED`); webteleop passes `reverse=True` for its back button, the other
-two pass `stopped`. The NeoRacer mux forwards `/drive` with no software deadman; the
+two pass `stopped`. Each publish in webteleop, linefollow and wallfollow
+first asks `labkit.drive_gate(<id>)`, the drive lease's check
+(`neoracer_ros2_driver/drive_lease.py`): one source publishes `/drive` at a
+time, the app takes the lease when it starts and holds it while it runs, and
+its page says "X is driving." (`scripts/web/driving.js`) while another source
+holds it. The NeoRacer mux forwards `/drive` with no software deadman; the
 handset's mode switch is the physical gate, and every shipped yaml has its
 speed at 0.0. With the handset off or out of range the ESP32 follows `/drive`
 too, so the handset stays on while a dashboard drives.
@@ -211,7 +216,9 @@ a hard-coded port or unit list is a bug.
    registry tests in `test_apps.py` and the asset and page-kit tests in
    `test_webui.py` cover the rest.
 5. A lab dashboard: `labkit.Tuning` and `labkit.RunLog` with the app's lock,
-   `labkit.drive_msg` for every `/drive` message.
+   `labkit.drive_msg` for every `/drive` message, published only when
+   `labkit.drive_gate(<id>).allow(moving)` says so; the page loads
+   `driving.js` (`test/test_drive_lease.py` lists every `/drive` publisher).
 6. Page: link `neoracer.css`, `theme.js`, `ui.js`, `api.js` and what it uses
    of `charts.js`, `tune.js`, `logs.js`, `lidar.js`, `lost.js` and
    `battery.js` as `/ui/<file>?v={{asset}}`; set `data-app` on `<html>`;

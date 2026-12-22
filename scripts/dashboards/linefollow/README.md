@@ -102,12 +102,12 @@ Save rewrites the numbers in place, so the comments in the yaml survive, and app
 
 ## Known conflicts on the car
 
-Anything else publishing /drive will fight this service at the mux and the car will sit still or stutter:
+One source publishes /drive at a time: the drive lease (`neoracer_ros2_driver/drive_lease.py`). This service takes the lease when it starts and holds it while it runs. Started while another source holds it, it publishes nothing and the page says "X is driving." until that source lets go. A student program started while this service runs is dropped at the mux.
 
-- The wallfollow, pursuit, eps, smartfollow and webteleop dashboards all publish /drive. Stop them before starting this one: `racecar service stop wallfollow`, and the same for the others.
-- A leftover Jupyter kernel that ever created a racecar object keeps publishing /drive. Restart the jupyter service to clear them.
+- The wallfollow, pursuit, eps, smartfollow and webteleop dashboards all publish /drive. Starting this one from the 8080 page or with `racecar service start linefollow` stops the one that is running first.
+- A leftover Jupyter kernel that ever created a racecar object keeps publishing /drive, and the 8080 page holds the lease for it as Program. Shut the kernel down, or restart the jupyter service to clear them.
 
-Check with: `ros2 topic info -v /drive` (there should be exactly one publisher: linefollow).
+Check with `racecar status`: the `driving` row under services names the holder, and `ros2 topic info -v /drive` lists the publishers.
 
 The camera is read directly, so the driver's inference node does not need to be running; the camera node does. camlabel reads the same topic and does not publish /drive, so it can run alongside.
 
