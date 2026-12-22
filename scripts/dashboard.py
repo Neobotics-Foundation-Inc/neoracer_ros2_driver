@@ -29,7 +29,8 @@ from std_msgs.msg import String
 # by path, so its folder goes on the path before they are imported.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import features  # noqa: E402, I100  sibling scripts, after the path insert
+import car_setup  # noqa: E402, I100  sibling scripts, after the path insert
+import features  # noqa: E402
 import overview  # noqa: E402
 import sysinfo  # noqa: E402
 import webui  # noqa: E402
@@ -821,6 +822,18 @@ def _app_units() -> list[str]:
 RELOAD = 'Reload the page.'
 
 
+def setup_view() -> dict[str, Any]:
+    """
+    Return whether `racecar setup car` is complete and its open steps (car.yaml).
+
+    The page notes the open steps and nothing locks on them. Upstream's page
+    keeps every app outside Core closed until setup is complete; the
+    NeoRacer's opens every app whatever car.yaml holds.
+    """
+    info = car_profile.car_info()
+    return {'complete': car_setup.setup_complete(info), 'open': car_setup.open_steps(info)}
+
+
 def open_app(target: str, run: Callable[..., Any] = subprocess.run) -> tuple[bool, str]:
     """
     Start `target` if it is not running.
@@ -1364,6 +1377,7 @@ class DashboardHandler(webui.AppHandler):
                     'battery': current_battery(),
                     'clock': clock_view(time.time()),
                     'features': features_view(),
+                    'setup': setup_view(),
                 }
             )
         elif route == '/api/ready':

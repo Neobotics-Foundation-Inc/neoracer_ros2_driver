@@ -1605,6 +1605,35 @@ class TestBatteryPillsFresh:
         assert "document.addEventListener('visibilitychange'" in html
 
 
+class TestSetupNote:
+    def test_every_row_stays_open_whatever_car_yaml_holds(self, dashboard, car_profile_dir):
+        # D10 (c): upstream's page keeps the apps outside Core closed until
+        # racecar setup car is done. The NeoRacer's page notes the open steps
+        # and opens every row (apps-core, apps-tools, apps-autonomy) regardless.
+        car_profile_dir.mkdir(parents=True, exist_ok=True)
+        for text in ('', 'name: test\n', 'name: test\nsetup: {identity: {done: now, by: user}}\n'):
+            (car_profile_dir / 'car.yaml').write_text(text)
+            view = dashboard.setup_view()
+            assert view['complete'] is False and 'Car record' in view['open']
+            run = FakeRun({'neoracer-mapview': 'active'})
+            assert dashboard.open_app('terminal', run) == (True, 'Terminal started.')
+            ok, message = dashboard.open_app('wallfollow', run)
+            assert ok, message
+            assert dashboard.open_app('mapview', run) == (True, 'Mapper is running.')
+        import yaml
+
+        car_setup = load_script('car_setup')
+        setup = {key: {'done': '2026-11-09 12:00', 'by': 'user'} for key in car_setup.STEP_KEYS}
+        (car_profile_dir / 'car.yaml').write_text(yaml.safe_dump({'name': 'test', 'setup': setup}))
+        assert dashboard.setup_view() == {'complete': True, 'open': []}
+        assert not hasattr(dashboard, 'SETUP_NEEDED')
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
+        assert 'id="setup-note"' in html and 'renderSetup(data.setup)' in html
+        assert 'Finish setting up this car: racecar setup car' in html
+        for gone in ('locked', 'unlock', "a.group !== 'core'", 'SETUP_NEEDED'):
+            assert gone not in html, gone
+
+
 GONE_8080 = (
     '>Loading<', 'Stopping lab dashboards...', 'Opening...', 'No watchdog events yet',
     'Lost contact with the car', 'Open it again from the apps page', 'Run: racecar', "'Wi-Fi'",
