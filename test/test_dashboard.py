@@ -390,6 +390,9 @@ class TestDashboardHTML:
         html = (SCRIPTS / 'dashboard.html').read_text()
         for name in ('Files',):
             assert f"name: '{name}'" in html, name
+        # No placeholder ships for an app that is not built, as upstream's 0.9.3.
+        for name in ('Modules', 'Scripter', 'Planner'):
+            assert f"name: '{name}'" not in html, name
         assert '.app.planned .glyph { border-style: dashed;' in html
         assert '!apps.some((a) => a.name === p.name)' in html
 

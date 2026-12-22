@@ -1292,8 +1292,8 @@ Commands:
                                            --eth-static=CIDR (default 192.168.10.100/24)
                                            --lidar-host=CIDR (default 192.168.8.1/24)
                                            --show / --reset
-                          services     - setup_services.sh: install and enable
-                                         the core units
+                          services     - setup_services.sh: install the core
+                                         units (enabled at first install)
                           web          - setup_web.sh: nginx on port 80, every
                                          app at http://<car>/<name>/
     service <action>    systemd service control. Actions:

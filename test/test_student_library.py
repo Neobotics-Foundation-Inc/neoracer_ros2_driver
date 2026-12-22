@@ -182,7 +182,8 @@ class TestInstall:
         run.calls.clear()
         sl.install_labs(PIN, jws, tmp_path / 'backups', 1, run, quiet, cache)
         assert not any('clone' in c for c in run.calls)
-        assert any('fetch' in c for c in run.calls)
+        fetch = [c for c in run.calls if 'fetch' in c]
+        assert len(fetch) == 1 and '+refs/tags/*:refs/tags/*' in fetch[0]
 
     def test_failed_labs_clone_keeps_the_old_folder(self, sl, tmp_path):
         jws = tmp_path / 'jws'
