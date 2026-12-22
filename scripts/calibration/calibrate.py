@@ -6,7 +6,9 @@ Runs the calibrate_*.py tools in this folder in a fixed order, each with its
 own prompts, then shows old and new values and offers to restart teleop so
 the nodes load them. `racecar calibrate status` lists each calibration's state without ROS.
 `racecar calibrate check` runs each tool's --check against the live sensors,
-the last step of car prep: calibrate, restart teleop, check.
+the last step of car prep: calibrate, restart teleop, check. `racecar
+calibrate STEP --verify` does the three for one step and puts the previous
+values back when the check fails.
 
 The tools write the car profile (params/<name>.yaml under ~/.config/racecar,
 neoracer_ros2_driver.car_profile), outside the driver folder; launch reads
@@ -40,9 +42,10 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 from typing import Any
 
-from neoracer_ros2_driver import car_profile, units
+from neoracer_ros2_driver import car_profile, steering, units
 import yaml
 
 HERE = Path(__file__).resolve().parent
@@ -70,7 +73,7 @@ LIDAR_SETUP = (
     'Use a clear straight path of about 2 meters with walls or furniture nearby.\n' + DEADMAN
 )
 STEERING_SETUP = (
-    'Use a clear area of about 3 by 3 meters surrounded by walls or furniture.\n' + DEADMAN
+    'Use a clear area of about 5 by 5 meters surrounded by walls or furniture.\n' + DEADMAN
 )
 DYNAMICS_SETUP = (
     'Use a clear straight path of about 5 meters with walls or furniture nearby.\n'
@@ -172,7 +175,7 @@ STEPS = (
     # keeps a copy, so a new board or a full flash can be set back.
     Step(
         'steering',
-        'Steering trim, set in the ESP32 firmware',
+        'Steering trim and command-to-curvature table',
         'calibrate_steering.py',
         STEERING_SETUP,
         'steering',
@@ -259,7 +262,21 @@ def status_lines(config_dir: Path, color: bool = False) -> list[str]:
         lines += [f'  {k:<{width}}  {fmt(values[k], 7)}' for k in step.keys if k in values]
         if step.key == 'steering' and step.installed:
             lines.append(board_trim_line(values.get('trim_deg'), board_trim_live(), color))
+            lines.append(f'  {table_summary(steering.load())}')
     return lines
+
+
+def table_summary(table: steering.SteeringTable | None) -> str:
+    """Return the steering table's line in `racecar calibrate status`."""
+    if table is None:
+        return 'steering_table  not measured'
+    right, left = table.max_curvature()
+    return (
+        f'steering_table  {len(table.command)} commands, full lock radius '
+        f'{1 / left:.2f} m left, {-1 / right:.2f} m right'
+        + (', own reverse table' if table.curvature_reverse else '')
+        + (f', {table.measured}' if table.measured else '')
+    )
 
 
 # The board prints its trim with two decimals.
@@ -503,11 +520,153 @@ def run_checks(steps: list[Step]) -> int:
                 ]
                 return step, 'FAIL', criteria
             verdict, criteria = parsed
+            record_result(step.key, verdict, 'checked')
             return step, verdict, criteria
 
         results = [e if len(e) == 3 else (*e, []) for e in walk_steps(steps, header, run)]
     print('\n'.join(summary_lines(results, use_color())))
     return 1 if any(verdict == 'FAIL' for _, verdict, _ in results) else 0
+
+
+# Teleop is up again when active and its nodes have started.
+RESTART_TIMEOUT_SEC = 60.0
+RESTART_SETTLE_SEC = 10.0
+CAL_STATE_KEY = 'calibration'
+# Profile files a step writes besides its own: calibrate_steering.py writes the
+# table, and params/controller.yaml when it folds a driver trim into the board.
+EXTRA_FILES = {'steering': ('steering_table', 'controller')}
+
+
+def restart_teleop() -> bool:
+    """Restart teleop so the nodes load the new values; wait until it runs again."""
+    print(status_line('Restarting teleop.'))
+    # The sudoers drop-in (scripts/sudoers.d-neoracer) lets the racecar user
+    # restart teleop with no password; -n fails instead of asking.
+    restart = ['sudo', '-n', *systemctl(), 'restart', TELEOP_UNIT]
+    if subprocess.run(restart, check=False).returncode != 0:
+        # The nodes still hold the old values, so a check now would not test the new ones.
+        advice = 'Restart it: racecar service restart teleop'
+        print(status_line(f'{TELEOP_UNIT} did not restart. {advice}'))
+        return False
+    deadline = time.monotonic() + RESTART_TIMEOUT_SEC
+    while time.monotonic() < deadline:
+        if teleop_active():
+            time.sleep(RESTART_SETTLE_SEC)
+            return True
+        time.sleep(1.0)
+    print(status_line(f'{TELEOP_UNIT} did not start again.'))
+    return False
+
+
+def record_result(key: str, result: str, detail: str) -> None:
+    """Keep the step's last verified result in car.yaml under `calibration:`."""
+    path = car_profile.profile_dir() / 'car.yaml'
+    data = car_profile.read_yaml(path)
+    state = dict(data.get(CAL_STATE_KEY) or {})
+    state[key] = {
+        'result': result,
+        'time': datetime.now().strftime('%Y-%m-%d %H:%M'),
+        'detail': detail,
+    }
+    data[CAL_STATE_KEY] = state
+    car_profile.write_text(path, yaml.safe_dump(data, sort_keys=False))
+
+
+def yaml_number(text: bytes | None, key: str) -> float | None:
+    """Return the number under `key` in a YAML file's bytes, or None."""
+    data = yaml.safe_load(text.decode()) if text else None
+    value = data.get(key) if isinstance(data, dict) else None
+    return float(value) if isinstance(value, (int, float)) else None
+
+
+def board_trim_note(step: Step, old: bytes | None, new: bytes | None) -> str:
+    """
+    Return how to set the board's trim back after a failed steering check; '' otherwise.
+
+    The steering step writes its trim to the drive board, not to a file, so
+    putting the profile copy back leaves the board on the new trim. The step
+    writes the copy each time it writes the board, so an unchanged copy means
+    the board kept its trim.
+    """
+    if step.key != 'steering' or old == new:
+        return ''
+    copy = yaml_number(old, 'trim_deg')
+    if copy is None:
+        # No copy before the step: the copy it wrote holds the board's earlier trim.
+        copy = yaml_number(new, 'previous_trim_deg')
+    if copy is None:
+        return 'The board keeps the trim the step wrote; the profile had no copy to set back.'
+    return (
+        'The board keeps the trim the step wrote. Set it back: '
+        f'ros2 param set /controller_node board.steering_trim_deg {copy:.2f}'
+    )
+
+
+def verify_step(step: Step) -> int:
+    """
+    Calibrate one step, restart teleop, then run its check.
+
+    A check that fails puts the previous file back and restarts teleop again,
+    so a failed calibration is never kept. A step without a check passes once
+    it is written.
+    """
+    import progress
+
+    if not step.installed:
+        print(status_line(f'{step.missing_text}; nothing to run.'))
+        return 1
+    targets = [
+        car_profile.param_path(n) for n in (step.local_name, *EXTRA_FILES.get(step.key, ()))
+    ]
+    before = {t: t.read_bytes() if t.exists() else None for t in targets}
+    print()
+    print(step_header(step.label))
+    print(textwrap.indent(setup_text(step.position), '  '))
+    rc = subprocess.run(
+        [sys.executable, str(HERE / step.tool)], check=False, env={**os.environ, SESSION_ENV: '1'}
+    ).returncode
+    after = {t: t.read_bytes() if t.exists() else None for t in targets}
+    if rc != 0 or after == before:
+        reason = 'the calibration did not finish' if rc != 0 else 'nothing was written'
+        print(status_line(f'Calibration failed: {reason}.'))
+        progress.emit('outcome', result='FAIL', reason=reason)
+        record_result(step.key, 'FAIL', reason)
+        return 1
+    if not restart_teleop():
+        progress.emit('outcome', result='FAIL', reason='teleop did not start again')
+        return 1
+    if not step.check:
+        progress.emit('outcome', result='PASS', reason='written')
+        record_result(step.key, 'PASS', 'written')
+        return 0
+    with tempfile.TemporaryDirectory() as tmp:
+        report = Path(tmp) / 'check.json'
+        print()
+        print(step_header(f'Check: {step.label}'))
+        print(textwrap.indent(setup_text(step.check), '  '))
+        cmd = [sys.executable, str(HERE / step.tool), '--check', '--report', str(report)]
+        subprocess.run(cmd, check=False)
+        parsed = read_report(report)
+    verdict, criteria = parsed if parsed is not None else ('FAIL', [])
+    rows = [c.__dict__ for c in criteria]
+    if verdict == 'FAIL':
+        for target, old in before.items():
+            if old is None:
+                target.unlink(missing_ok=True)
+            elif after[target] != old:
+                car_profile.write_text(target, old.decode())
+        print(status_line('The check failed. The previous values are back.'))
+        note = board_trim_note(step, before[targets[0]], after[targets[0]])
+        if note:
+            print(status_line(note))
+        restart_teleop()
+        progress.emit('outcome', result='FAIL', reason='the check failed', criteria=rows)
+        record_result(step.key, 'FAIL', 'the check failed')
+        return 1
+    print(status_line(f'Check {verdict}.'))
+    progress.emit('outcome', result=verdict, reason='checked', criteria=rows)
+    record_result(step.key, verdict, 'checked')
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -522,6 +681,11 @@ def main(argv: list[str] | None = None) -> int:
         metavar='step',
         help=f'status; check [steps]; or steps to run in order ({", ".join(STEP_KEYS)}); '
         f'default: all but {", ".join(OPTIONAL_KEYS)}',
+    )
+    parser.add_argument(
+        '--verify',
+        action='store_true',
+        help='one step: calibrate, restart teleop, check; a failed check restores the old values',
     )
     args = parser.parse_args(argv)
 
@@ -553,6 +717,11 @@ def main(argv: list[str] | None = None) -> int:
             'Then run racecar calibrate again.'
         )
         return 1
+    if args.verify:
+        if checking or len(chosen) != 1:
+            print('--verify takes exactly one step.', file=sys.stderr)
+            return 2
+        return verify_step(chosen[0])
     return run_checks(chosen) if checking else run_steps(chosen)
 
 

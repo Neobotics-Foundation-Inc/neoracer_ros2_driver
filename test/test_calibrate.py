@@ -633,10 +633,11 @@ class TestNeoRacer:
     def test_steering_result_is_the_firmware_trim_with_a_copy(self, cal, config, params, tools):
         step = next(s for s in cal.STEPS if s.key == 'steering')
         assert (step.local_name, step.keys) == ('steering', ('trim_deg',))
-        assert 'ESP32 firmware' in step.label and 'trim set' in step.note
+        assert step.label == 'Steering trim and command-to-curvature table'
+        assert 'ESP32 firmware' in step.note and 'trim set' in step.note
         (params / 'steering.yaml').write_text('trim_deg: 0.8\n')
         lines = cal.status_lines(config)
-        i = lines.index('steering: Steering trim, set in the ESP32 firmware')
+        i = lines.index('steering: Steering trim and command-to-curvature table')
         assert lines[i + 2] == f'  {step.note}'
         assert lines[i + 3] == '  trim_deg  0.8'
 
@@ -652,8 +653,20 @@ class TestNeoRacer:
         (params / 'steering.yaml').write_text('trim_deg: -1.0\n')
         monkeypatch.setattr(cal, 'board_trim_live', lambda timeout=2.0: -1.0)
         lines = cal.status_lines(config)
-        i = lines.index('steering: Steering trim, set in the ESP32 firmware')
+        i = lines.index('steering: Steering trim and command-to-curvature table')
         assert lines[i + 4] == '  board     -1.00 deg (live), as the profile copy'
+        assert lines[i + 5] == '  steering_table  not measured'
+
+    def test_status_shows_the_stored_steering_table(self, cal, config, params, tools):
+        from neoracer_ros2_driver import car_profile, steering
+
+        t = steering.SteeringTable((-1.0, 0.0, 1.0), (-2.0, 0.0, 2.5), measured='2026-12-22 10:00')
+        car_profile.write_params(steering.NAME, '/**', steering.params_of(t), '')
+        lines = cal.status_lines(config)
+        assert (
+            '  steering_table  3 commands, full lock radius 0.40 m left, 0.50 m right, '
+            '2026-12-22 10:00'
+        ) in lines
 
     @pytest.mark.parametrize(
         'copy,live,text',
@@ -722,3 +735,17 @@ class TestNeoRacer:
         answers += ['', 'n']
         assert cal.run_steps([s for s in cal.STEPS if s.key == 'steering']) == 0
         assert 'steering   not installed' in capsys.readouterr().out
+
+
+class TestSteeringTableStatus:
+    def test_summary(self, cal):
+        from neoracer_ros2_driver import steering
+
+        assert cal.table_summary(None) == 'steering_table  not measured'
+        t = steering.SteeringTable((-1.0, 0.0, 1.0), (-2.0, 0.0, 2.5), measured='2026-11-09 10:00')
+        assert cal.table_summary(t) == (
+            'steering_table  3 commands, full lock radius 0.40 m left, 0.50 m right, '
+            '2026-11-09 10:00'
+        )
+        rev = steering.SteeringTable((-1.0, 0.0, 1.0), (-2.0, 0.0, 2.5), (-2.2, 0.0, 2.6))
+        assert cal.table_summary(rev).endswith('0.50 m right, own reverse table')

@@ -28,9 +28,11 @@ import threading
 import time
 from typing import Any
 
+import expected
 import numpy as np
 from neoracer_ros2_driver import car_profile, term
 from neoracer_ros2_driver.term import paint
+import progress
 import rclpy
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
@@ -54,6 +56,10 @@ DEADMAN = (
 )
 FIRST_MESSAGE_TIMEOUT = 15.0
 PROGRESS_INTERVAL = 5.0
+# Collection progress for the Calibration page: how often, and the window of
+# the stillness reading.
+LIVE_INTERVAL = 0.25
+STILL_WINDOW = 0.5
 
 
 def install_config_dir() -> Path | None:
@@ -109,6 +115,7 @@ def write_local_yaml(
     `params` sets them, so a tool that calibrates in steps can write each step.
     The file it replaces is kept under the profile's history/.
     """
+    progress.emit('result', values=expected.require(params))
     stamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     header = f'# Per-car calibration from {tool}, {stamp}.\n'
     return [car_profile.write_params(name, node, params, header, merge)]
@@ -121,6 +128,7 @@ def update_local_values(name: str, values: dict[str, float], tool: str) -> list[
     For plain key: value files such as frames.yaml, which several tools write
     into (not ROS parameter files).
     """
+    progress.emit('result', values=expected.require(values))
     stamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     header = f'# Per-car values; last written by {tool}, {stamp}.\n'
     return [car_profile.write_values(name, values, header)]
@@ -336,6 +344,7 @@ def run_sequence(
     i = 0
     while i < count:
         show(i)
+        progress.emit('stage', index=i, total=count)
         answer = read_prompt(prompt(i)).strip().lower()
         if answer == 'q':
             break
@@ -359,6 +368,13 @@ def run_sequence(
 def mean_vector(samples: list[list[float]]) -> list[float]:
     """Return the per-axis mean of a list of 3-vectors."""
     return [float(v) for v in np.asarray(samples, dtype=float).mean(axis=0)]
+
+
+def still_reading(recent: list[Any]) -> list[float]:
+    """Return the spread of recent samples when they are short vectors (odometry), else []."""
+    if not recent or not isinstance(recent[0], list | tuple) or len(recent[0]) > 9:
+        return []
+    return progress.spread([list(map(float, s)) for s in recent])
 
 
 class CalibratorNode(Node):
@@ -409,6 +425,7 @@ class CalibratorNode(Node):
         self._collecting = True
         start = time.monotonic()
         next_report = start + PROGRESS_INTERVAL
+        next_live = start
         while (now := time.monotonic()) - start < duration:
             if now >= next_report:
                 with self._lock:
@@ -418,7 +435,17 @@ class CalibratorNode(Node):
                     status_line(f'{description}: {remaining:.0f} seconds left, {n} samples')
                 )
                 next_report += PROGRESS_INTERVAL
-            time.sleep(0.1)
+            if progress.enabled() and now >= next_live:
+                with self._lock:
+                    n = len(self._samples)
+                    window = max(1, int(n / max(now - start, 1e-3) * STILL_WINDOW))
+                    recent = self._samples[-window:]
+                progress.emit(
+                    'collect', label=description, elapsed=round(now - start, 2),
+                    duration=duration, samples=n, still=still_reading(recent),
+                )  # fmt: skip
+                next_live += LIVE_INTERVAL
+            time.sleep(0.05)
         self._collecting = False
         with self._lock:
             samples = list(self._samples)
