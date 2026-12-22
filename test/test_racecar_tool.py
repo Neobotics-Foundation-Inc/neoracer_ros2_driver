@@ -1023,8 +1023,23 @@ class TestLibrary:
 
     def test_help_lists_actions(self, car):
         out = car.run('library', '--help').stdout
-        for action in ('--select', '--list', '--reset', '--status'):
+        for action in ('install', '--select', '--list', '--reset', '--status'):
             assert action in out
+
+    def test_install_hands_its_flags_to_the_installer(self, car):
+        # The installer's own help, so nothing is fetched or linked here.
+        result = car.run('library', 'install', '--help')
+        assert result.returncode == 0, result.stderr
+        assert 'usage: racecar library install' in result.stdout
+        for flag in ('--tag', '--no-labs', '--labs-if-missing'):
+            assert flag in result.stdout
+        assert car.calls() == []
+
+    def test_status_adds_the_pinned_and_installed_versions(self, car):
+        out = car.run('library', '--status').stdout
+        pinned = r'^pinned    library v[\d.]+-neobotics, labs v[\d.]+-neobotics$'
+        assert re.search(pinned, out, re.M)
+        assert re.search(r'^installed .* \(in /opt/neoracer-os\)$', out, re.M)
 
     def test_unknown_flag_errors(self, car):
         result = car.run('library', '--bogus')
