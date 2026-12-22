@@ -50,6 +50,7 @@ COMMANDS = (
     'selftest',
     'status',
     'health',
+    'handbook',
 )
 CORE = ('teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'files', 'battery-guard')
 DRIVE = ('wallfollow', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop')

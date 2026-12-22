@@ -1142,6 +1142,11 @@ __RC_SELFTEST_HELP__
             python3 "${RACECAR_HEALTH_SCRIPT:-$pkg_dir/scripts/health.py}" "$@"
             ;;
 
+        handbook)
+            # The handbook pages as static HTML; see scripts/handbook.py.
+            python3 "$pkg_dir/scripts/handbook.py" "$@"
+            ;;
+
         status)
             # Whole-car diagnostic. Read-only: it observes topics and reads
             # sysfs, and never commands the hardware. Exits non-zero when a
@@ -1377,6 +1382,9 @@ Commands:
                         ESP32 link, USB, the drive, data writes and the scan
                         rate, and name the step a fault happened in.
                         --seconds N sets the power and link time.
+    handbook build [DIR]
+                        Write the handbook (docs/handbook/) as static HTML,
+                        by default to handbook/ under the data root.
     help                Show this message.
 
 Extra args are forwarded:
@@ -1400,7 +1408,7 @@ _racecar_complete() {
     local sub="${COMP_WORDS[1]:-}"
 
     if [[ $COMP_CWORD -eq 1 ]]; then
-        COMPREPLY=( $(compgen -W "build test profile data log calibrate lint source ws cd teleop map launch compile clear udev watchdog service setup update library cleanup selftest status health help" -- "$cur") )
+        COMPREPLY=( $(compgen -W "build test profile data log calibrate lint source ws cd teleop map launch compile clear udev watchdog service setup update library cleanup selftest status health handbook help" -- "$cur") )
         return
     fi
 
@@ -1413,6 +1421,9 @@ _racecar_complete() {
             ;;
         health)
             COMPREPLY=( $(compgen -W "all power link nvme shake poke --seconds --help" -- "$cur") )
+            ;;
+        handbook)
+            COMPREPLY=( $(compgen -W "build --help" -- "$cur") )
             ;;
         profile)
             if [[ $COMP_CWORD -eq 2 ]]; then
