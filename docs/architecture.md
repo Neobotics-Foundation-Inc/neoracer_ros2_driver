@@ -30,6 +30,7 @@ one student library serves both cars; see [Topic contract](#topic-contract).
 | `racecar health` (scripts/health.py, scripts/health_watch.py) | hardware checks over time with a saved report under the data root's `health/<time>/`: the Jetson's input rail from the INA3221 for 30 s with the SoC's over-current counters before and after, the ARM clock and the battery against the guard's two levels; the controller's ESP32 link report for 30 s; the drive's model, a 256 MB write and read-back in the data root with O_DIRECT, free space, the hwmon temperature when the kernel exposes it, and this boot's kernel log for NVMe, PCIe and USB errors. `shake` and `poke` run timed steps (the car shaken on each axis, each connector in `config/health.yaml` pressed) while the input rail, the over-current counters, the kernel log, a data-root write, the ESP32 link and the scan rate are watched, and charge each event to its step. It reuses `diagnose.Check`, its status words and `nvme_check` ([Hardware health](#hardware-health)) | diagnose, sysinfo, battery, car_profile, data_root, controller_link, rclpy |
 | `racecar setup car` (scripts/car_setup.py) | the guided first setup of a car after `setup_all.sh` and its reboot: identity (name and nickname), hardware, access point, reboot, board firmware, student library, car geometry, calibration, health, car record and a profile backup. Each step has a check that reads the car (the device rows of `racecar status`, the active NetworkManager connections, `/api/about` on 8080 for the board's firmware, `paths.student_library()`, the calibration status rows, the newest `health/<time>/report.json`); a passing check records the step in the car profile's `car.yaml` under `setup:`, `done STEP` records it by hand, and the car record lives under `record:`. The 8080 page carries the open steps in `/api/status` as `setup` and shows how many are open above the apps; nothing locks on it. | car_profile, fileio, paths, term, sysinfo, diagnose, calibrate, data_root, frames, yaml |
 | terminal app (scripts/terminal.py, scripts/terminal.html, scripts/terminal_login.html, neoracer-terminal.service) | shells on the car in the browser on port 8091, behind the racecar user's password through PAM (service `neoracer-terminal`). One `ttyd` child on a Unix socket draws every terminal; each terminal is a tmux session `rcn-<id>` on the socket `neoracer-terminal`, so it outlives a reload. The layout and the car's presets live in the profile's `terminal/`, exports under the data root's `terminal/`. Installed, not enabled: the 8080 Terminal tile starts the unit through `sudo -n systemctl` ([Terminal app](#terminal-app)) | apps, webui, car_profile, data_root, ttyd, tmux, python3-pampy |
+| Car Profile app (scripts/profile_app.py, scripts/profile.html, scripts/profile_handbook.html, scripts/web/profile_nav.js, neoracer-profile.service) | the car's own page on port 8092: the parts of the NeoRacer, each with its live topic rates and message types, its calibration values, its `frames.yaml` position and its car record entry; the drive board's firmware from `/controller/firmware`, the Jetson's readings from `sysinfo`, the battery from the 8080 page's `/api/battery`; the handbook pages from `docs/handbook/` through `handbook.render`. One rclpy node subscribes to a selected part's topics (raw) only while a page polls, and the board's 200 Hz rates come from the link report on `/diagnostics`. A `.glb` in the data root's `models/car/` is drawn with three.js (`scripts/web/vendor/three/`); without one the page lists the parts. Enabled at boot with the core units | apps, car_profile, frames, paths, check_words, data_root, qos, handbook, sysinfo, webui, pty_job, rclpy |
 | Files app (scripts/files_app.py, scripts/files.html, scripts/handbook.py, neoracer-files.service) | the car's pages with their addresses and state, and a read-only browser of `~/jupyter_ws` on port 8089: folders, code with line numbers, Markdown and notebooks rendered through `handbook.render`, images, any file downloaded. A path never steps up with `..`, and a link in the workspace is followed only into the workspace, the student library under `/opt/neoracer-os` or the data root. Enabled at boot with the core units | apps, paths, units, data_root, webui, handbook |
 | web server (scripts/setup_web.sh, `apps.py nginx`) | nginx on port 80 with one `location /<path>/` per app from `config/apps.yaml`, so every app answers at `http://<car>/<name>/` and `http://<car>/` opens the home page; each app's port keeps working. `racecar setup web` installs `nginx-light` and the generated site | apps, nginx-light |
 | `camera` (neoracer_ros2_driver/camera.py) | USB webcam to `/camera/color` (JPEG-in-Image) | opencv, numpy |
@@ -187,8 +188,37 @@ with `systemctl is-active`; `/api/list` a folder; `/api/view` a file as text,
 or as HTML for Markdown (`handbook.render`, script links dropped) and notebooks
 (cells escaped, PNG outputs only when base64); `/api/raw` the bytes, HTML as
 text/plain and SVG under a `default-src 'none'` CSP. `scripts/handbook.py` is
-upstream's Markdown renderer with the NeoRacer stylesheet; its handbook pages
-and static build arrive with the Car Profile app.
+upstream's Markdown renderer with the NeoRacer stylesheet; the Car Profile app
+serves its pages and `racecar handbook build` writes them as static HTML.
+
+### Car Profile app
+
+`scripts/profile_app.py` (`neoracer-profile.service`, port 8092, core group)
+serves the car's own page. The home page (`scripts/profile.html`) lists the
+parts, draws the car model with three.js when one is present (vendored in
+`scripts/web/vendor/three/`, 0.170.0, MIT; `VERSION` names the files), and
+the sidebar (`web/profile_nav.js`) leads to the handbook pages
+(`scripts/profile_handbook.html`).
+
+```
+<data root>/models/car/*.glb ──▶ /model (ETag) ──▶ GLTFLoader ──▶ part click
+car.yaml, params/, frames ──▶ /api/car, /api/part ◀── PARTS (node id -> part)
+docs/handbook/*.md ──▶ handbook.render ──▶ /api/handbook/<page> ──▶ /handbook/<page>
+Live node: a part's topics subscribed while polled, IdleGate closes 10 s after
+```
+
+`PARTS` maps the part ids (the node names a NeoRacer model would carry) to
+topics, `racecar calibrate` steps, `frames.yaml` prefixes and car record keys.
+The board's 200 Hz topics (`/imu/fused`, `/odom`, `/encoder/speed`) take their
+rate from the controller's link report on `/diagnostics`
+(`sysinfo.DIAGNOSTIC_RATE_TOPICS`); the rest are counted from raw arrivals
+over 2 s. The drive board's firmware comes from the latched
+`/controller/firmware`, the Jetson's readings from `sysinfo` (temperature,
+ARM clock, GPU, fan, `VDD_IN`, power mode, memory), and the battery's voltage
+and charge from the 8080 page's `/api/battery`. No model ships with the
+driver; a car without one shows the part list only. `do_POST` answers 403 to
+any request whose Origin is not the page's own, a request with no Origin
+included.
 
 A new app is one entry, its unit, and for 8080 start and stop its lines in
 `scripts/sudoers.d-neoracer`; `test/test_apps.py` checks that the drop-in
