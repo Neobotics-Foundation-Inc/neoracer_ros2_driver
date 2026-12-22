@@ -24,6 +24,15 @@ racecar calibrate status    # what is calibrated, when, and the values
 racecar calibrate lidar     # one step by name
 ```
 
+The Calibration page of the Car Profile app
+(`http://<car>/profile/calibration`) runs one step at a time from a
+browser. Pick a step's tile, then follow the panel at the top of the page.
+A tile turns green when its calibration is done and its check passed. A
+result that fails its check is not saved, and the panel turns red. The
+lidar and steering steps drive the car from the page as they do from a
+terminal: flip the handset's mode switch DOWN (autonomy) to let the car
+drive when the panel asks. Flip it UP (manual) to stop it.
+
 | Step | Measures | Place |
 | ---- | -------- | ----- |
 | `lidar` | the lidar yaw against the direction of travel; the car drives forward for 2.5 seconds at 0.5 m/s and back | a clear straight path of about 2 meters with walls or furniture nearby |

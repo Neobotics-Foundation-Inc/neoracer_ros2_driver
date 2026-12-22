@@ -79,6 +79,12 @@ writes the web site again after an app is added.
 `racecar setup car` takes the car the rest of the way. It shows a
 checklist, then runs the next open step. Run it in a terminal on the car.
 
+The Setup page of the Car Profile app (`http://<car>/profile/setup`) runs
+the same steps from a browser. Tap a tile to run a step or fill in its
+answers. When the student library step asks for the password, type the
+car's password in the box that opens. One step runs at a time, from the
+page or the terminal.
+
 ```sh
 racecar setup car             # the checklist, then the next open step
 racecar setup car status      # the checklist only
@@ -88,8 +94,8 @@ racecar setup car done STEP   # mark a step done by hand
 
 Every step checks the car first, so a step already done shows `[DONE]`.
 Stop at any point and run `racecar setup car` again later to continue.
-The 8080 home page shows how many steps are open. Every app works while
-steps are open.
+The 8080 home page shows how many steps are open, with a link to the Setup
+page. Every app works while steps are open.
 
 ### Car identity {#identity}
 
@@ -136,7 +142,7 @@ Fail: the controller has not read a version. Check that teleop runs with
 
 The step installs the student library and the labs if they are missing
 (`racecar library install`). It needs the internet and may ask for the
-password.
+password; on the Setup page, type it in the box that opens.
 
 Pass: the library is installed.
 
