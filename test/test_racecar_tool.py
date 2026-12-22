@@ -51,7 +51,7 @@ COMMANDS = (
     'status',
     'health',
 )
-CORE = ('teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'battery-guard')
+CORE = ('teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'files', 'battery-guard')
 DRIVE = ('wallfollow', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop')
 LABS = ('camlabel', *DRIVE)
 # Installed, not enabled, started from the Terminal tile on the 8080 page.
@@ -399,7 +399,7 @@ class TestService:
             (car.units / file_name).write_text(body)
         lines = car.run('service', 'status').stdout.splitlines()
         ports = _unit_ports()
-        assert {'dashboard', 'jupyter', 'mapview', *APPS, *LABS} == set(ports)
+        assert {'dashboard', 'jupyter', 'mapview', 'files', *APPS, *LABS} == set(ports)
         for name in (*CORE, 'autonomy', *APPS, *LABS):
             line = next(ln for ln in lines if re.match(rf'\s+neoracer-{name}\s', ln))
             if name in ports:

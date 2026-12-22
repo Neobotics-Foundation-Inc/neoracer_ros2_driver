@@ -123,7 +123,7 @@ class TestBootUnits:
         assert apps.registry()['home']['unit'] in units.CORE
         diag = load_script('diagnose')
         at_boot = [a['id'] for a in apps.all_apps() if a['unit'] in units.CORE]
-        assert at_boot == ['jupyter', 'mapview']
+        assert at_boot == ['jupyter', 'files', 'mapview']
         for a in apps.all_apps():
             if a['unit'] in units.CORE:
                 assert a['unit'] in diag.SERVICE_UNITS, a['id']
@@ -209,6 +209,7 @@ class TestRoutes:
         # The NeoRacer's ids and ports, each at its id on port 80; the map viewer is the Mapper.
         routes = apps.routes()
         assert routes['terminal'] == ['terminal', 8091, False]
+        assert routes['files'] == ['files', 8089, False]
         for lab in ('wallfollow', 'camlabel', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop'):
             assert routes[lab][0] == lab and routes[lab][2] is False, lab
 
@@ -240,3 +241,15 @@ class TestNginx:
         assert site.count('server {') == 1 and 'server_name _;' in site
         assert 'listen [::]:80 default_server;' in site
 
+
+class TestFilesEntry:
+    def test_files_is_a_core_app_after_jupyter(self):
+        # Port 8089 (the NeoRacer's free port), in Core after JupyterLab, where
+        # the 8080 page drew its dashed placeholder; not started from a tile.
+        ids = [a['id'] for a in apps.all_apps()]
+        assert ids.index('files') == ids.index('jupyter') + 1
+        files = apps.app('files')
+        assert files['port'] == 8089 and files['group'] == 'core'
+        assert files['unit'] == 'neoracer-files' and files['unit'] in units.CORE
+        assert files['startable'] is False and files['exclusive'] is False
+        assert (SCRIPTS / 'neoracer-files.service').is_file()

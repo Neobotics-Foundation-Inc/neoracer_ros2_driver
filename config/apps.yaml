@@ -45,6 +45,17 @@ apps:
     startable: false
     desc: Notebooks and code
 
+  - id: files
+    name: Files
+    icon: folder
+    port: 8089
+    path: files
+    group: core
+    unit: neoracer-files
+    exclusive: false
+    startable: false
+    desc: Browse the car's pages and files
+
   - id: terminal
     name: Terminal
     icon: terminal

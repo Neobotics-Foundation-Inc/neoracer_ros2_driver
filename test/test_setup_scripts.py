@@ -72,7 +72,7 @@ PY_ENTRY_POINTS = [
 ]
 
 # Enabled at boot.
-BOOT_UNITS = ['data', 'teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'battery-guard']
+BOOT_UNITS = ['data', 'teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'files', 'battery-guard']
 # Installed, started on demand: autonomy by `racecar map`, the terminal app by
 # its tile on the 8080 page.
 ON_DEMAND_UNITS = ['autonomy', 'terminal']
@@ -85,6 +85,7 @@ SUDO_UNITS = [
     'dashboard',
     'jupyter',
     'mapview',
+    'files',
     'battery-guard',
     'autonomy',
     'terminal',
@@ -1439,6 +1440,7 @@ class TestRosExec:
             'neoracer-mapview.service',
             'neoracer-watchdog.service',
             'neoracer-terminal.service',
+            'neoracer-files.service',
         ):
             text = (SCRIPTS / unit).read_text()
             assert 'scripts/ros_exec.sh python3 ' in text and 'source /opt/ros' not in text, unit

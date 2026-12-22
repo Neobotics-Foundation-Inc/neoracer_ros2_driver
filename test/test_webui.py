@@ -149,9 +149,10 @@ def test_pages_link_shared_files_with_the_asset_version(webui):
         'mapview.html',
         'terminal.html',
         'terminal_login.html',
+        'files.html',
         *(f'dashboards/{name}/{html}' for name, html in LAB_PAGES),
     ]
-    assert len(pages) == 13
+    assert len(pages) == 14
     for page in (SCRIPTS / n for n in pages):
         text = page.read_text()
         for name in SHARED:
@@ -197,9 +198,10 @@ def test_app_pages_show_the_low_battery_banner(webui):
         'mapview.html',
         'health.html',
         'terminal.html',
+        'files.html',
         *(f'dashboards/{name}/{html}' for name, html in LAB_PAGES),
     ]
-    assert len(pages) == 11
+    assert len(pages) == 12
     tag = '<script src="ui/battery.js?v={{asset}}" defer></script>'
     for page in pages:
         assert tag in (SCRIPTS / page).read_text(), page

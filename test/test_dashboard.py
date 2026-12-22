@@ -530,14 +530,14 @@ class TestHome:
         groups = {g: [a['id'] for a in dashboard.APPS if a['group'] == g]
                   for g in ('core', 'tools', 'autonomy')}  # fmt: skip
         assert groups == {
-            'core': ['jupyter'],
+            'core': ['jupyter', 'files'],
             'tools': ['terminal', *LABS],
             'autonomy': ['mapview'],
         }
         assert by_id['mapview']['name'] == 'Mapper'
         ports = {a['id']: a['port'] for a in dashboard.APPS}
         assert ports == {
-            'terminal': 8091, 'jupyter': 8888, 'mapview': 8088, 'wallfollow': 8081,
+            'terminal': 8091, 'jupyter': 8888, 'files': 8089, 'mapview': 8088, 'wallfollow': 8081,
             'camlabel': 8082, 'pursuit': 8083, 'eps': 8084, 'smartfollow': 8085,
             'linefollow': 8086, 'webteleop': 8087,
         }  # fmt: skip
@@ -1257,7 +1257,8 @@ class TestOrigins:
             ('http://car.local:8087', True),
             ('http://car.local:8088', True),
             ('http://car.local:8888', True),
-            ('http://car.local:8089', False),
+            ('http://car.local:8089', True),
+            ('http://car.local:8099', False),
             ('http://car.local:8080', False),
             ('https://car.local:8081', False),
             ('http://other:8081', False),
