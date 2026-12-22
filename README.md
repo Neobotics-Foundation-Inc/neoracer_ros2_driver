@@ -15,6 +15,8 @@ ROS 2 driver for the NeoRacer V1, a 1:12-scale autonomous Ackermann-steering rac
 - [Battery guard](#battery-guard)
 - [Terminal app](#terminal-app)
 - [Files app](#files-app)
+- [Car Profile app](#car-profile-app)
+- [Handbook](#handbook)
 - [Hardware health](#hardware-health)
 - [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library)
 - [GPU stack](#gpu-stack)
@@ -80,7 +82,7 @@ Safety and uptime layers:
 
 - **Mux** forwards fresh `/drive` and publishes zero once it is older than `command_timeout_sec` (0.5 s), so a stopped program stops the car. A lost handset does not zero it; see `config/mux.yaml`.
 - **Watchdog** (`scripts/watchdog.py`) supervises the control and sensor nodes, restarts a dead node, and monitors `/imu/fused` and `/scan` freshness.
-- **Eight systemd units at boot** (`neoracer-{data,teleop,watchdog,dashboard,jupyter,mapview,files,battery-guard}.service`), wired with `BindsTo=`/`Wants=` so the watchdog follows teleop up and down. `neoracer-autonomy.service` runs SLAM on top of teleop on demand. Setup installs it but does not enable it; see [Autonomy: SLAM](#autonomy-slam). `neoracer-terminal.service`, the terminal app on port 8091, is installed the same way and starts from its tile on the 8080 page; see [Terminal app](#terminal-app). nginx on port 80 serves every app at `http://<car>/<name>/`; see [Web dashboard](#web-dashboard). The battery guard, dashboard, map viewer, Files, terminal and watchdog units, the autonomy unit's stop step and the lab dashboard units start through `scripts/ros_exec.sh`, which sources ROS 2 Humble and the workspace.
+- **Nine systemd units at boot** (`neoracer-{data,teleop,watchdog,dashboard,jupyter,mapview,profile,files,battery-guard}.service`), wired with `BindsTo=`/`Wants=` so the watchdog follows teleop up and down. `neoracer-autonomy.service` runs SLAM on top of teleop on demand. Setup installs it but does not enable it; see [Autonomy: SLAM](#autonomy-slam). `neoracer-terminal.service`, the terminal app on port 8091, is installed the same way and starts from its tile on the 8080 page; see [Terminal app](#terminal-app). nginx on port 80 serves every app at `http://<car>/<name>/`; see [Web dashboard](#web-dashboard). The battery guard, dashboard, map viewer, Car Profile, Files, terminal and watchdog units, the autonomy unit's stop step and the lab dashboard units start through `scripts/ros_exec.sh`, which sources ROS 2 Humble and the workspace.
 - **Battery guard** (`scripts/battery_guard.py`) warns on every terminal, on the 8x8 display and on the 8080 page when the pack voltage is low. It warns only; the board stops the motor by itself below 10.8 V. See [Battery guard](#battery-guard).
 - **Launch wrapper** (`scripts/launch_teleop.sh`) creates `~/logs/<timestamp>/`, updates `~/logs/latest`, sweeps FastRTPS SHM orphans, and `exec`s `ros2 launch` so systemd tracks the launch PID.
 
@@ -179,7 +181,7 @@ The steps, in order:
 | `record` | The car record (parts and labels), with the stock build as defaults |
 | `finish` | Backs up the profile to the data root and prints `racecar status` |
 
-Each step checks the car first, so a step already done shows as done and the tool can stop and start again at any point. The state and the car record are kept in the profile's `car.yaml`. The 8080 home page shows how many steps are open, above the apps, and locks nothing: every app stays open whatever the checklist says. Upstream's checklist also sets a car number and the hostname, sets up an NVMe drive, checks the ESC and flashes the board and camera firmware; the NeoRacer has none of those steps.
+Each step checks the car first, so a step already done shows as done and the tool can stop and start again at any point. The state and the car record are kept in the profile's `car.yaml`. The 8080 home page shows how many steps are open, above the apps, with a link to the [Car Profile app](#car-profile-app), and locks nothing: every app stays open whatever the checklist says. A step that ends open prints the address of its page in the [handbook](#handbook). Upstream's checklist also sets a car number and the hostname, sets up an NVMe drive, checks the ESC and flashes the board and camera firmware; the NeoRacer has none of those steps.
 
 ### What `setup_all.sh` does
 
@@ -261,6 +263,7 @@ racecar udev                    # re-install the udev rules
 racecar status                  # whole-car diagnostic (--quick, --json, --strict)
 racecar health                  # power, the ESP32 link and the data drive over time, with a saved report
 racecar health shake|poke       # look for a loose contact while the car is shaken or a connector pressed
+racecar handbook build          # the handbook as static HTML in handbook/ under the data root
 racecar cleanup [--force]       # list / kill stale processes + SHM orphans
 racecar help                    # full usage
 ```
@@ -392,12 +395,13 @@ car's access point. It opens the home page (`/home/`, also
 through each of these addresses.
 
 **Name addresses.** Every app has a name address on port 80 as well as its port:
-`/home/`, `/jupyter/`, `/files/`, `/terminal/`, `/wallfollow/`, `/camlabel/`,
-`/pursuit/`, `/eps/`, `/smartfollow/`, `/linefollow/`, `/webteleop/`, `/mapper/`.
+`/home/`, `/profile/`, `/jupyter/`, `/files/`, `/terminal/`, `/wallfollow/`,
+`/camlabel/`, `/pursuit/`, `/eps/`, `/smartfollow/`, `/linefollow/`, `/webteleop/`,
+`/mapper/`.
 The names come from the `path` field of `config/apps.yaml`. Run
 `racecar setup web` after an app is added, so the nginx site names it.
 
-- **Apps**: one tile per app, in three rows. Core: JupyterLab and [Files](#files-app), which run from boot. Tools: Terminal and the seven lab dashboards, which start when opened; Clear apps stops them. Autonomy: Mapper (the map viewer), which runs from boot. A tile opens its app in a new tab; a Tools tile first starts its app's service when it is stopped. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). See [Terminal app](#terminal-app).
+- **Apps**: one tile per app, in three rows. Core: [Car Profile](#car-profile-app), JupyterLab and [Files](#files-app), which run from boot. Tools: Terminal and the seven lab dashboards, which start when opened; Clear apps stops them. Autonomy: Mapper (the map viewer), which runs from boot. A tile opens its app in a new tab; a Tools tile first starts its app's service when it is stopped. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). See [Terminal app](#terminal-app).
 - **Features**: the camera, detections and autonomy. Turning the camera or detections on or off restarts teleop. Camera Label and Line Follow need the camera, Pure Pursuit and Smart Follow need detections, and the page offers to turn them on.
 - **System status**: the battery, each node's state and topic rate, the junction temperature, throttling, the data root (with the drive's temperature on a kernel that exposes it), the ESP32 link, the autonomy service, and the tail of `~/logs/latest/watchdog.log`. These health chips refresh every 15 s. The rates of `/imu/fused` and `/odom` come from the controller's link report, so the page holds no subscription on the 200 Hz topics.
 - **Battery**: the badge in the bar reads System OK or Check system, and the [battery guard](#battery-guard)'s level replaces that word: Low battery at the first level, Charge now at the stronger one. A banner at the top of the page says the same, yellow at the first level and red at the stronger one; the same banner (`scripts/web/battery.js`) sits on every other page the car serves: the launch page, the Mapper, System Health and the seven lab dashboards, which ask this page for the level through `/api/battery`, while the 8080 page feeds it from its own status poll. The battery card under System status keeps the voltage and the 3S percent, and reads Empty below 10.8 V, where the board has stopped the motor. Upstream's time and power pills sit in the bar hidden: they show the time left and the power drawn, which need a current reading the board does not give.
@@ -507,6 +511,44 @@ its maps, bags and dashboard logs, the student library under `/opt/neoracer-os`)
 line numbers, Markdown and notebooks rendered, images, and a download button
 for any file. It changes nothing. A link in the workspace that leads anywhere
 else (`/etc`, `~/.ssh`) is answered with 404.
+
+## Car Profile app
+
+`neoracer-profile.service` serves the car's own page on port 8092 (`/profile/`)
+from boot. The home page lists the car's parts: the lidar, the camera, the
+IMU, the drive board, the battery, the ESC, the motor, the steering servo, the
+wheels, the Jetson, the dot matrix, the object detection, the handset and the
+wheel encoder. Tap a part to see what it is, its live data rate and message
+type, its calibration values, its position from `frames.yaml` and its car
+record entry. The drive board shows the firmware version the controller read
+on `/controller/firmware`; the Jetson shows its temperature, clocks, GPU, fan,
+input power, power mode and memory; the battery shows the voltage and the
+charge from the 8080 page. The menu leads to the [handbook](#handbook) pages.
+The 8080 Core group has its tile.
+
+The page draws the car in 3D when a `.glb` model is in `models/car/` under the
+data root. No model ships with the driver, so the page lists the parts without
+the 3D view. With no page open, the app holds no ROS subscriptions; the rates
+of the board's 200 Hz topics come from the controller's link report, so the
+page never subscribes to them.
+
+## Handbook
+
+`docs/handbook/` is the operator handbook: installation, health checks,
+calibration and upgrades, one step at a time, for the NeoRacer. The Car
+Profile app serves the pages at `http://neoracer.local/profile/handbook/index`.
+The pages are Markdown in a small subset that `scripts/handbook.py` renders
+with no dependencies.
+
+```sh
+racecar handbook build          # static HTML in handbook/ under the data root
+racecar handbook build DIR      # static HTML in DIR
+```
+
+The build stops with an error and writes nothing when a page has Markdown
+outside the subset (raw HTML, block quotes, headings past `####`). A heading ending in `{#id}` keeps that anchor
+when its text changes; the installation page's anchors are the
+`racecar setup car` step names.
 
 ## Hardware health
 

@@ -614,7 +614,8 @@ actions:
   logs [name]    journalctl -u neoracer-<name> -f; default = teleop
   status         active/enabled snapshot for every unit (default)
 core units:      teleop, watchdog, dashboard (8080), jupyter (8888),
-                 files (8089), mapview (8088), battery-guard (the low-battery warning)
+                 profile (8092), files (8089), mapview (8088),
+                 battery-guard (the low-battery warning)
 terminal app:    terminal (8091), installed but not enabled; the Terminal tile
                  on the 8080 page starts it, and it runs alongside every unit
 lab dashboards:  camlabel (8082), wallfollow (8081), pursuit (8083),
@@ -1142,6 +1143,11 @@ __RC_SELFTEST_HELP__
             python3 "${RACECAR_HEALTH_SCRIPT:-$pkg_dir/scripts/health.py}" "$@"
             ;;
 
+        handbook)
+            # The handbook pages as static HTML; see scripts/handbook.py.
+            python3 "$pkg_dir/scripts/handbook.py" "$@"
+            ;;
+
         status)
             # Whole-car diagnostic. Read-only: it observes topics and reads
             # sysfs, and never commands the hardware. Exits non-zero when a
@@ -1323,8 +1329,9 @@ Commands:
                           logs [name]          journalctl -f for neoracer-<name>
                           status               active/enabled summary (default)
                         Core units: teleop, watchdog, dashboard (8080),
-                          jupyter (8888), files (8089), mapview (8088), battery-guard (the
-                          low-battery warning on the terminals; it warns only)
+                          jupyter (8888), profile (8092), files (8089), mapview (8088),
+                          battery-guard (the low-battery warning on the
+                          terminals; it warns only)
                         Terminal app: terminal (8091), installed but not
                           enabled; the Terminal tile on the 8080 page starts it
                         Lab dashboards, off until started. One that drives
@@ -1382,6 +1389,9 @@ Commands:
                         ESP32 link, USB, the drive, data writes and the scan
                         rate, and name the step a fault happened in.
                         --seconds N sets the power and link time.
+    handbook build [DIR]
+                        Write the handbook (docs/handbook/) as static HTML,
+                        by default to handbook/ under the data root.
     help                Show this message.
 
 Extra args are forwarded:
@@ -1405,7 +1415,7 @@ _racecar_complete() {
     local sub="${COMP_WORDS[1]:-}"
 
     if [[ $COMP_CWORD -eq 1 ]]; then
-        COMPREPLY=( $(compgen -W "build test profile data log calibrate lint source ws cd teleop map launch compile clear udev watchdog service setup update library cleanup selftest status health help" -- "$cur") )
+        COMPREPLY=( $(compgen -W "build test profile data log calibrate lint source ws cd teleop map launch compile clear udev watchdog service setup update library cleanup selftest status health handbook help" -- "$cur") )
         return
     fi
 
@@ -1418,6 +1428,9 @@ _racecar_complete() {
             ;;
         health)
             COMPREPLY=( $(compgen -W "all power link nvme shake poke --seconds --help" -- "$cur") )
+            ;;
+        handbook)
+            COMPREPLY=( $(compgen -W "build --help" -- "$cur") )
             ;;
         profile)
             if [[ $COMP_CWORD -eq 2 ]]; then
@@ -1552,7 +1565,7 @@ _racecar_complete() {
                 local action="${COMP_WORDS[2]}"
                 case "$action" in
                     start|stop|restart|logs|enable|disable)
-                        COMPREPLY=( $(compgen -W "teleop watchdog dashboard jupyter mapview files battery-guard autonomy terminal camlabel wallfollow pursuit eps smartfollow linefollow webteleop" -- "$cur") )
+                        COMPREPLY=( $(compgen -W "teleop watchdog dashboard jupyter mapview profile files battery-guard autonomy terminal camlabel wallfollow pursuit eps smartfollow linefollow webteleop" -- "$cur") )
                         ;;
                 esac
             fi

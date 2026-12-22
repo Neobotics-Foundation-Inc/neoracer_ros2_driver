@@ -150,9 +150,11 @@ def test_pages_link_shared_files_with_the_asset_version(webui):
         'terminal.html',
         'terminal_login.html',
         'files.html',
+        'profile.html',
+        'profile_handbook.html',
         *(f'dashboards/{name}/{html}' for name, html in LAB_PAGES),
     ]
-    assert len(pages) == 14
+    assert len(pages) == 16
     for page in (SCRIPTS / n for n in pages):
         text = page.read_text()
         for name in SHARED:
@@ -171,6 +173,7 @@ def test_pages_link_shared_files_with_the_asset_version(webui):
         ('logs.js', 'NrLogs'),
         ('joystick.js', 'NrJoystick'),
         ('route.js', 'NrRoute'),
+        ('profile_nav.js', 'NrProfileNav'),
     ],
 )
 def test_kit_scripts_carry_the_tree_names(webui, name, global_name):
@@ -199,9 +202,11 @@ def test_app_pages_show_the_low_battery_banner(webui):
         'health.html',
         'terminal.html',
         'files.html',
+        'profile.html',
+        'profile_handbook.html',
         *(f'dashboards/{name}/{html}' for name, html in LAB_PAGES),
     ]
-    assert len(pages) == 12
+    assert len(pages) == 14
     tag = '<script src="ui/battery.js?v={{asset}}" defer></script>'
     for page in pages:
         assert tag in (SCRIPTS / page).read_text(), page

@@ -18,14 +18,15 @@ AUTONOMY = 'neoracer-autonomy'
 TERMINAL = 'neoracer-terminal'
 
 # Enabled at boot and expected running: teleop, its watchdog, the 8080 home,
-# JupyterLab, the map viewer and the Files app (app units in config/apps.yaml),
-# the battery guard.
+# JupyterLab, the map viewer, the Car Profile app and the Files app (app units
+# in config/apps.yaml), the battery guard.
 CORE = (
     TELEOP,
     WATCHDOG,
     'neoracer-dashboard',
     'neoracer-jupyter',
     'neoracer-mapview',
+    'neoracer-profile',
     'neoracer-files',
     BATTERY_GUARD,
 )

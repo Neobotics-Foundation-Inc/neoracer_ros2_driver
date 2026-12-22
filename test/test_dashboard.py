@@ -533,14 +533,15 @@ class TestHome:
         groups = {g: [a['id'] for a in dashboard.APPS if a['group'] == g]
                   for g in ('core', 'tools', 'autonomy')}  # fmt: skip
         assert groups == {
-            'core': ['jupyter', 'files'],
+            'core': ['profile', 'jupyter', 'files'],
             'tools': ['terminal', *LABS],
             'autonomy': ['mapview'],
         }
         assert by_id['mapview']['name'] == 'Mapper'
         ports = {a['id']: a['port'] for a in dashboard.APPS}
         assert ports == {
-            'terminal': 8091, 'jupyter': 8888, 'files': 8089, 'mapview': 8088, 'wallfollow': 8081,
+            'profile': 8092, 'terminal': 8091, 'jupyter': 8888, 'files': 8089, 'mapview': 8088,
+            'wallfollow': 8081,
             'camlabel': 8082, 'pursuit': 8083, 'eps': 8084, 'smartfollow': 8085,
             'linefollow': 8086, 'webteleop': 8087,
         }  # fmt: skip

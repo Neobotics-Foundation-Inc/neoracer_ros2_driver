@@ -316,3 +316,16 @@ class TestRunsWithoutSideEffects:
         assert 'Board firmware: V1.2-20260714-gab06ac4' in capsys.readouterr().out
         assert cs.run_firmware(FakeCar(cs, about={})) == 0
         assert 'racecar service start teleop' in capsys.readouterr().out
+
+
+def test_open_step_prints_its_handbook_link(cs, car_profile_dir, capsys, monkeypatch):
+    write_car(car_profile_dir, {'name': 'bill'})
+    step = cs.Step(
+        'hardware', 'Hardware connection check', lambda car: cs.Result(False, 'lidar missing'),
+        lambda car: 0,
+    )  # fmt: skip
+    monkeypatch.setattr(cs.socket, 'gethostname', lambda: 'neoracer')
+    monkeypatch.setattr(cs, 'STEPS', (step,))
+    cs.run_step(cs.Car(), step)
+    out = capsys.readouterr().out
+    assert 'Handbook: http://neoracer.local:8092/handbook/installation#hardware' in out

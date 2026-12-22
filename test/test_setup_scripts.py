@@ -79,6 +79,7 @@ BOOT_UNITS = [
     'dashboard',
     'jupyter',
     'mapview',
+    'profile',
     'files',
     'battery-guard',
 ]
@@ -94,6 +95,7 @@ SUDO_UNITS = [
     'dashboard',
     'jupyter',
     'mapview',
+    'profile',
     'files',
     'battery-guard',
     'autonomy',
