@@ -122,9 +122,16 @@ done
 
 # The student library and labs (config/student_library.yaml): the library at
 # its pinned tag in /opt/neoracer-os, linked into ~/jupyter_ws/neoracer-os;
-# the labs installed when there is no labs folder yet. Without network, setup
-# goes on and names the command to run later.
+# the labs installed when there is no labs folder yet. `racecar update --labs`
+# sets RACECAR_LABS_REFRESH to 1, and the labs are installed again from their
+# tag; the installer moves the present labs folder to ~/backups first. Without
+# network, setup goes on and names the command to run later.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if ! sudo -u "$USER_NAME" python3 "$SCRIPT_DIR/student_library.py" install --labs-if-missing; then
+if [ "${RACECAR_LABS_REFRESH:-0}" = 1 ]; then
+    INSTALL=(python3 "$SCRIPT_DIR/student_library.py" install)
+else
+    INSTALL=(python3 "$SCRIPT_DIR/student_library.py" install --labs-if-missing)
+fi
+if ! sudo -u "$USER_NAME" "${INSTALL[@]}"; then
     echo "  Student library and labs not installed. Run: racecar library install"
 fi

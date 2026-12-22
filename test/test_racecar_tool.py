@@ -686,8 +686,8 @@ class TestUpdate:
     def test_help_documents_the_labs_flag(self, car):
         out = car.run('help').stdout
         assert re.search(r'^    update \[--labs\] ', out, re.M)
-        assert re.search(r'^ +--labs +refresh the labs too', out, re.M)
-        assert 'labs-backup-<date>-<time>' in out
+        assert re.search(r'^ +--labs +install the labs again from their tag', out, re.M)
+        assert 'moves to ~/backups first' in out
 
     def test_restarts_at_most_one_drive_dashboard(self, tmp_path):
         # The running dashboard is disabled, so it comes after the enabled

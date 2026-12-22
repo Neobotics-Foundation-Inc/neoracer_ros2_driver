@@ -419,6 +419,65 @@ class TestEnableState:
         assert enabled == ['neoracer-mapview.service', *after]
 
 
+class TestStudentLibraryInstall:
+    """
+    setup_jupyter.sh hands the library and the labs to scripts/student_library.py.
+
+    The part of the script from its student library comment to the end runs
+    on its own against a stub sudo and a stub python3 that logs its
+    arguments, so a run on a car fetches nothing and touches no folder.
+    """
+
+    def run(self, tmp_path, **env_extra):
+        text = read('setup_jupyter.sh')
+        marker = '\n# The student library and labs'
+        part = text.split(marker, 1)[1]
+        script = tmp_path / 'student_side.sh'
+        script.write_text(f'#!/bin/bash\nset -eo pipefail\nUSER_NAME=racecar\n{marker}{part}')
+        stubs = tmp_path / 'bin'
+        stubs.mkdir()
+        (stubs / 'sudo').write_text(
+            '#!/bin/bash\n# Stub: drops -u <user> and runs the command.\n'
+            '[[ "$1" == -u ]] && shift 2\nexec "$@"\n'
+        )
+        (stubs / 'python3').write_text(
+            '#!/bin/bash\necho "python3 $*" >> "$RC_LOG"\nexit "${RC_INSTALL_RC:-0}"\n'
+        )
+        for stub in stubs.iterdir():
+            stub.chmod(0o755)
+        log = tmp_path / 'calls.log'
+        log.write_text('')
+        env = {k: v for k, v in os.environ.items() if k != 'RACECAR_LABS_REFRESH'}
+        env.update({'PATH': f'{stubs}:{os.environ["PATH"]}', 'RC_LOG': str(log), **env_extra})
+        result = subprocess.run(
+            ['bash', str(script)], capture_output=True, text=True, timeout=30, env=env
+        )
+        return result, log.read_text().splitlines()
+
+    def installer(self, tmp_path):
+        return f'python3 {tmp_path}/student_library.py install'
+
+    @pytest.mark.parametrize('refresh', [None, '0'])
+    def test_setup_installs_the_labs_only_when_missing(self, tmp_path, refresh):
+        env = {} if refresh is None else {'RACECAR_LABS_REFRESH': refresh}
+        result, calls = self.run(tmp_path, **env)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert calls == [f'{self.installer(tmp_path)} --labs-if-missing']
+
+    def test_update_labs_installs_the_labs_again(self, tmp_path):
+        # `racecar update --labs` sets RACECAR_LABS_REFRESH=1; the installer
+        # then replaces the labs after moving the present folder to ~/backups.
+        result, calls = self.run(tmp_path, RACECAR_LABS_REFRESH='1')
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert calls == [self.installer(tmp_path)]
+
+    def test_a_failed_install_does_not_stop_setup(self, tmp_path):
+        result, calls = self.run(tmp_path, RC_INSTALL_RC='3')
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert len(calls) == 1
+        assert 'Run: racecar library install' in result.stdout
+
+
 class TestLaunchWrapper:
     """launch_teleop.sh is what neoracer-teleop.service and `racecar teleop` run."""
 

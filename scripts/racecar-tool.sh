@@ -292,8 +292,9 @@ racecar() {
             # reset --hard discards local edits in the driver repo.
             # setup_jupyter.sh leaves the labs as they are unless --labs is
             # given. RACECAR_LABS_REFRESH carries the choice through
-            # setup_all.sh. It is set on every update, so a value exported in
-            # the shell never refreshes the labs without --labs.
+            # setup_all.sh to the labs install (scripts/student_library.py).
+            # It is set on every update, so a value exported in the shell
+            # never replaces the labs without --labs.
             local labs=0 arg
             for arg in "$@"; do
                 case "$arg" in
@@ -1253,9 +1254,8 @@ Commands:
                         the terminal app) ends with that restart. Needs
                         internet. The labs in ~/jupyter_ws/neoracer-os/labs
                         stay as they are.
-                          --labs   refresh the labs too; setup first copies
-                                   the labs folder to labs-backup-<date>-<time>
-                                   beside it
+                          --labs   install the labs again from their tag; the
+                                   present labs folder moves to ~/backups first
     launch <name>       Shortcut for `ros2 launch neoracer_ros2_driver <name>.launch.py`.
                         Examples: racecar launch lidar
                                   racecar launch camera
