@@ -344,6 +344,22 @@ does for every other unit). Standard library only, plus `pam` from
 - `racecar status` reads the unit with `systemctl is-active` and counts the
   `rcn-` sessions on the socket; `racecar service status` lists the unit.
 
+## Student library
+
+`config/student_library.yaml` pins the library tag and the labs tag.
+`scripts/student_library.py` (`racecar library install`, run by
+`setup_jupyter.sh` with `--labs-if-missing`) clones the library as root into
+`/opt/neoracer-os/library-<tag>/`, precompiles it, and points the
+`~/jupyter_ws/neoracer-os/library` link at its `library/` folder; the labs
+repo is a bare clone in `~/.cache/neoracer-os/labs.git`, and its whole tree
+at the tag is unpacked into `~/jupyter_ws/neoracer-os/labs`, stamped with
+its version in `.racecar-labs-version`. Folders it replaces move to
+`~/backups/<time>_neoracer-os-<labs|library>-<version>`. `racecar update
+--labs` runs the labs install through `RACECAR_LABS_REFRESH=1`. Python finds
+the selected library through `racecar_student.pth` in user site-packages
+(`racecar library --select`); driver code finds the pinned one with
+`paths.student_library()`.
+
 ## Hardware health
 
 `scripts/health.py` is the sampling counterpart of `racecar status`: it reuses

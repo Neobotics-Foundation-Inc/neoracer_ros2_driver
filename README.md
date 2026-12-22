@@ -110,7 +110,7 @@ git clone https://github.com/Neobotics-Foundation-Inc/neoracer_ros2_driver.git
 bash neoracer_ros2_driver/scripts/setup_all.sh
 ```
 
-`setup_all.sh` is idempotent. Each phase checks for existing state and skips when already applied, so re-running is safe.
+`setup_all.sh` is idempotent. Each phase checks for existing state and skips when already applied, so re-running is safe. A failed phase stops the run and prints the command that resumes there (`bash scripts/setup_all.sh --from N`); see [What `setup_all.sh` does](#what-setup_allsh-does).
 
 ### 4. Apply group memberships
 
@@ -161,14 +161,21 @@ Eight phases, all under `scripts/`:
 4. **`setup_udev.sh`**: installs `/etc/udev/rules.d/99-racecar.rules` (stable `/dev/osrbot_*`)
 5. **`setup_workspace.sh`**: clones the LakiBeam1 driver into `src/lakibeam1` at a pinned tag, then `colcon build --symlink-install`
 6. **`setup_ml.sh`**: PyTorch/torchvision for Tegra, Ultralytics, ONNX export tooling; verifies the JetPack TensorRT bindings
-7. **`setup_jupyter.sh`**: JupyterLab, `~/jupyter_ws/`, and the student library at a pinned tag + labs
+7. **`setup_jupyter.sh`**: JupyterLab, `~/jupyter_ws/`, and the [student library and labs](#jupyter-notebooks-and-the-student-library) through `racecar library install --labs-if-missing`
 8. **`setup_services.sh`**: installs the systemd units and `/etc/sudoers.d/neoracer`; core stack, map viewer and battery guard enabled at first install, `neoracer-autonomy` and `neoracer-terminal` installed but not enabled, one unit per lab dashboard listed in `config/apps.yaml`, rendered by `setup_dashboards.sh` from `scripts/dashboards/neoracer-app.service.in` and left disabled
 
-Networking is not one of the phases: it reconfigures WiFi and would drop an SSH-over-WiFi install. Any phase script runs on its own to redo a step, e.g. `bash scripts/setup_udev.sh` after a hardware swap.
+A failed phase stops the run and prints the command that resumes there:
+
+```bash
+bash scripts/setup_all.sh --from 5      # start at phase 5
+bash scripts/setup_all.sh --skip 6,7    # leave out phases 6 and 7
+```
+
+Networking is not one of the phases: it reconfigures WiFi and would drop an SSH-over-WiFi install. Any phase script runs on its own to redo a step, e.g. `racecar setup services` to reinstall the core units, or `bash scripts/setup_udev.sh` after a hardware swap.
 
 The lidar driver (package `lakibeam1`) is third-party and is not vendored in this repo. Phase 5 clones it from the [Neobotics fork](https://github.com/Neobotics-Foundation-Inc/Lakibeam_ROS2_Driver) at tag `v1.0-neobotics`, which carries the scan-health fixes described in [docs/lidar_scan_health.md](docs/lidar_scan_health.md). Override with `LAKI_REPO=` / `LAKI_PIN=` to test an unreleased revision.
 
-Phase 7 clones the [student library fork](https://github.com/Neobotics-Foundation-Inc/racecar-neo-library) at tag `v0.9.2-neobotics`, the library this driver release was tested with. Override with `LIB_REPO=` / `LIB_PIN=` to test an unreleased revision, for example `LIB_PIN=<branch> bash scripts/setup_all.sh`. `LIB_PIN` names a tag or a branch, not a commit. Phase 7 clones the [labs](https://github.com/Neobotics-Foundation-Inc/neoracer-labs) at tag `v0.9.2-neobotics` too, and `LABS_REPO=` / `LABS_PIN=` override them the same way. Phase 7 clones the labs only on a car that has none yet or for a labs refresh. If a clone fails, setup stops at phase 7 and leaves the car's library and labs as they were.
+Phase 7 installs the student library and the labs named in `config/student_library.yaml`: the [library fork](https://github.com/Neobotics-Foundation-Inc/racecar-neo-library) at tag `v0.9.2-neobotics`, the library this driver release was tested with, read-only in `/opt/neoracer-os/library-<tag>/`, and the [labs](https://github.com/Neobotics-Foundation-Inc/neoracer-labs) at tag `v0.9.2-neobotics`, only on a car that has no labs folder yet. `racecar library install --tag <tag>` installs another library tag beside it. Without network, phase 7 goes on and names the command to run later: `racecar library install`. See [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library).
 
 ## The `racecar` shell tool
 
@@ -205,12 +212,14 @@ racecar calibrate           # guided calibration: lidar, odom, steering (dynamic
 racecar calibrate status    # what is calibrated on this car, when, and the values
 racecar calibrate check     # each calibration against the live sensors
 
-racecar setup all           # every setup phase
+racecar setup all           # every setup phase (--from N resumes, --skip N,M leaves out)
+racecar setup services      # install and enable the core units
 racecar setup networking    # WiFi AP + Ethernet + lidar subnet
 racecar update              # repo to latest main + full setup + service restart
-racecar update --labs       # ...and refresh the labs after a backup copy
+racecar update --labs       # ...and install the labs again; the old folder moves to ~/backups
 
 racecar ws [neoracer|osracer]   # switch this shell between workspaces
+racecar library install         # pinned student library and the labs
 racecar library --list          # student library folders in ~/jupyter_ws
 racecar library --select <dir>  # point the student library at a notebook tree
 racecar selftest --led[=TEXT]   # send test text to the 8x8 display
@@ -223,7 +232,7 @@ racecar cleanup [--force]       # list / kill stale processes + SHM orphans
 racecar help                    # full usage
 ```
 
-`racecar update` resets the repo to `origin/main` (discarding local edits), runs the full setup, and restarts every enabled service, then every on-demand unit that is running: the terminal app or a lab dashboard started from the 8080 page, named on a line of their own, so none keeps running the old code. The terminal app's restart ends the shells in it. Run the update from SSH or the console: a shell in a unit the update restarts (a JupyterLab terminal, the terminal app) ends with that restart. A stopped lab dashboard stays down across an update. Requires internet. It leaves the labs as they are. `racecar update --labs` also refreshes them, as [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library) describes.
+`racecar update` resets the repo to `origin/main` (discarding local edits), runs the full setup, and restarts every enabled service, then every on-demand unit that is running: the terminal app or a lab dashboard started from the 8080 page, named on a line of their own, so none keeps running the old code. The terminal app's restart ends the shells in it. Run the update from SSH or the console: a shell in a unit the update restarts (a JupyterLab terminal, the terminal app) ends with that restart. A stopped lab dashboard stays down across an update. Requires internet. It leaves the labs as they are. `racecar update --labs` installs them again from their tag after moving the present folder to `~/backups/`, as [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library) describes.
 
 `racecar test` leaves out the on-car hardware tests in `test/test_hardware.py`. Run them on the car with teleop running and the handset on: `racecar cd`, then `python3 -m pytest -m hardware test/test_hardware.py -v`. Each failure names the device and gives a fix.
 
@@ -480,19 +489,24 @@ The car's kernel exposes no hwmon entry for the NVMe drive, so `racecar status` 
 
 `http://neoracer.local:8888` serves JupyterLab from `~/jupyter_ws`, with `import rclpy` preconfigured.
 
-Setup also installs the student side into `~/jupyter_ws/neoracer-os`: the `racecar-neo-library` and the NeoRacer labs, from the Neobotics forks. That library carries `rc.slam` / `rc.nav` and the FlySky auto-start fix. The FlySky RC has no START button, so `rc.go()` enters your program without one; the upstream MIT library waits for the Xbox START.
+Setup installs the student library and labs named in `config/student_library.yaml`, from the Neobotics forks:
+
+- The [library](https://github.com/Neobotics-Foundation-Inc/racecar-neo-library) at its pinned tag, read-only in `/opt/neoracer-os/library-<tag>/`. Its `library/` folder is linked at `~/jupyter_ws/neoracer-os/library`. That library carries `rc.slam` / `rc.nav` and the FlySky auto-start fix. The FlySky RC has no START button, so `rc.go()` enters your program without one; the upstream MIT library waits for the Xbox START.
+- The [labs](https://github.com/Neobotics-Foundation-Inc/neoracer-labs) at their pinned tag, in `~/jupyter_ws/neoracer-os/labs`. Setup installs them only when that folder does not exist.
 
 The `rc.*` API matches MIT's RACECAR Neo, so a lab written for either car runs on the other. Four capabilities have no hardware here and raise `NotImplementedError` naming the missing part rather than returning a placeholder: `rc.camera.get_depth_image()` (monocular webcam, no depth sensor), `rc.physics.get_battery_current()` (no current shunt), `rc.led.*` (no addressable strip), and `rc.display.set_matrix()` / `get_matrix()` / `set_matrix_intensity()` (the 8x8 panel takes text only; `show_text()` and `clear()` work). Topic-level detail is in [docs/architecture.md](docs/architecture.md#topic-contract).
 
 ```sh
-racecar library --list             # valid folders in ~/jupyter_ws
-racecar library --select <folder>  # choose which library is on the Python path
-racecar library --status           # show the current selection
+racecar library install             # pinned library, and the labs again from their tag
+racecar library install --no-labs   # library only; labs stay as they are
+racecar library --status            # selected library, pinned and installed versions
+racecar library --list              # valid folders in ~/jupyter_ws
+racecar library --select <folder>   # choose which library is on the Python path
 ```
 
-Every setup run, `racecar update` included, replaces the library in `~/jupyter_ws/neoracer-os/library`, so it matches the driver. The first setup copies the labs into `~/jupyter_ws/neoracer-os/labs`. After that, setup and `racecar update` leave the labs as they are. `racecar update --labs` refreshes them. It first copies the labs folder to `~/jupyter_ws/neoracer-os/labs-backup-<date>-<time>`, for example `labs-backup-20261127-141500`. It then replaces each shipped lab file with the new version. Files a student added stay in place. Setup does not delete old backup folders. Delete one when it is no longer needed. `RACECAR_LABS_REFRESH=1 racecar setup all` refreshes the labs the same way with no git reset.
+`racecar library install` moves an existing labs folder to `~/backups/YYYYMMDD_HHMMSS_neoracer-os-labs-<version>` before it installs the new one, so a student's work is kept; `racecar update --labs` runs that install. A library folder that is not the link moves to `~/backups` the same way, which is what the first install does on a car set up by an earlier release. Older library tags stay in `/opt/neoracer-os` for rollback. Both need internet. Setup does not delete old backup folders. Delete one when it is no longer needed.
 
-Setup selects the `neoracer-os` library on every run, unless a student selected another library with `racecar library --select` and that folder still holds `racecar_core.py`.
+`racecar library --select <folder>` chooses which library Python imports: `neoracer-os`, or another `~/jupyter_ws` folder with a `library/` and `labs/` pair copied from a computer. The first install selects `neoracer-os` when nothing is selected.
 
 ## GPU stack
 
