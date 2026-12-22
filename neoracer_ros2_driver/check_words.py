@@ -38,7 +38,7 @@ def check_detail(detail: str) -> str:
         return 'No reading'
     m = KERNEL_LOG.match(detail)
     if m:
-        counts = zip((int(g) for g in m.groups()), ('NVMe', 'PCIe', 'USB'))
+        counts = zip((int(g) for g in m.groups()), ('NVMe', 'PCIe', 'USB'), strict=True)
         parts = [f'{n} {what} error{"" if n == 1 else "s"}' for n, what in counts if n]
         return (', '.join(parts) or 'No errors') + ' this boot'
     m = STEP_LIST.fullmatch(detail)

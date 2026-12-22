@@ -263,8 +263,8 @@ class TestSystemHealth:
         [
             (None, 'healthy', '', 'GB free'),
             (57.0, 'healthy', '', '57 \u00b0C'),
-            (72.0, 'stale', 'Drive hot', '72 C'),
-            (81.0, 'dead', 'Drive too hot', '81 C'),
+            (72.0, 'stale', 'Drive hot', '72 \u00b0C'),
+            (81.0, 'dead', 'Drive too hot', '81 \u00b0C'),
         ],
     )
     def test_data_drive_temperature(

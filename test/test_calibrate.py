@@ -325,7 +325,7 @@ class TestChecks:
         monkeypatch.setattr(cal, 'ask', lambda _p='': '')
         steps = [s for s in cal.STEPS if s.key == 'lidar']
         assert cal.run_checks(steps) == 1
-        assert 'lidar      FAIL' in capsys.readouterr().out
+        assert 'lidar      [FAIL]' in capsys.readouterr().out
 
     def test_check_routes_only_checkable_steps(self, cal, monkeypatch):
         seen = []
