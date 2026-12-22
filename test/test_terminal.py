@@ -43,121 +43,29 @@ class TestSessions:
         assert not s.touch(token, 1.0)
 
 
-IP, OTHER = '10.42.0.5', '10.42.0.6'
-
-
-def _fail(guard, ip, now, times=1):
-    for _ in range(times):
-        assert guard.begin(ip, now)
-        guard.settle(ip, False, now)
-
-
 class TestLoginGuard:
-    def test_locks_an_address_after_five_failures(self):
+    def test_locks_after_five_failures(self):
         g = term.LoginGuard()
-        _fail(g, IP, 0.0, 4)
-        assert not g.locked(IP, 0.0)
-        _fail(g, IP, 0.0)
-        assert g.locked(IP, 1.0) and not g.begin(IP, 1.0)
-        assert not g.locked(IP, 61.0) and g.begin(IP, 61.0)
+        for _ in range(4):
+            g.record(False, 0.0)
+        assert not g.locked(0.0)
+        g.record(False, 0.0)
+        assert g.locked(1.0) and not g.locked(61.0)
 
-    def test_another_address_still_logs_in(self):
+    def test_success_resets(self):
         g = term.LoginGuard()
-        _fail(g, IP, 0.0, 5)
-        assert not g.begin(IP, 1.0)
-        assert not g.locked(OTHER, 1.0) and g.begin(OTHER, 1.0)
-        g.settle(OTHER, True, 1.0)
-
-    def test_success_clears_the_count(self):
-        g = term.LoginGuard()
-        _fail(g, IP, 0.0, 4)
-        assert g.begin(IP, 0.0)
-        g.settle(IP, True, 0.0)
-        _fail(g, IP, 0.0)
-        assert not g.locked(IP, 0.0)
-
-    @pytest.mark.parametrize('later', [60.0, 3600.0])
-    def test_a_wrong_password_a_minute_old_no_longer_counts(self, later):
-        # Four mistyped passwords from an hour ago leave the address a fresh
-        # five tries, not one.
-        g = term.LoginGuard()
-        _fail(g, IP, 0.0, 4)
-        assert g.begin(IP, later)
-        g.settle(IP, False, later)
-        assert g._clients[IP].failures == 1 and not g.locked(IP, later)
-
-    @pytest.mark.parametrize('later', [30.0, 59.9])
-    def test_five_wrong_passwords_within_a_minute_lock(self, later):
-        g = term.LoginGuard()
-        _fail(g, IP, 0.0, 4)
-        _fail(g, IP, later)
-        assert g.locked(IP, later) and not g.begin(IP, later)
-
-    def test_the_prune_drops_an_entry_whose_last_failure_is_a_minute_old(self):
-        g = term.LoginGuard()
-        _fail(g, IP, 0.0, 4)
-        assert len(g) == 1
-        assert g.begin(OTHER, 59.0)
-        assert IP in g._clients  # its failures still count
-        assert g.begin('10.42.0.7', 60.0)
-        assert IP not in g._clients
-
-    def test_an_attempt_counts_before_it_settles(self):
-        # Ten wrong passwords at once from one address: five reach PAM.
-        g = term.LoginGuard()
-        assert [g.begin(IP, 0.0) for _ in range(10)] == [True] * 5 + [False] * 5
-        assert not g.locked(IP, 0.0) and g.begin(OTHER, 0.0)
-        for _ in range(5):
-            g.settle(IP, False, 0.1)
-        assert g.locked(IP, 1.0) and not g.locked(OTHER, 1.0)
-
-    def test_twenty_failures_from_any_addresses_lock_everyone(self):
-        g = term.LoginGuard()
-        for i in range(19):
-            _fail(g, f'10.42.0.{i + 10}', float(i))
-        assert g.begin('10.42.0.100', 19.0)
-        g.settle('10.42.0.100', False, 19.0)
-        assert g.locked('10.42.0.200', 19.5) and not g.begin('10.42.0.200', 19.5)
-        assert not g.locked('10.42.0.200', 80.0) and g.begin('10.42.0.200', 80.0)
-
-    def test_old_failures_leave_the_global_window(self):
-        g = term.LoginGuard()
-        for i in range(19):
-            _fail(g, f'10.42.0.{i + 10}', float(i))
-        _fail(g, '10.42.0.100', 70.0)
-        assert g.begin('10.42.0.200', 70.0)
-
-    def test_a_success_leaves_the_global_window(self):
-        # Correct logins never count toward the backstop, so a class logging
-        # in within a minute locks nobody out.
-        g = term.LoginGuard()
-        for i in range(19):
-            _fail(g, f'10.42.0.{i + 10}', 0.0)
-        for _ in range(5):
-            assert g.begin(OTHER, 1.0)
-            g.settle(OTHER, True, 1.0)
-        assert g.begin('10.42.0.200', 2.0)
-
-    def test_an_entry_goes_once_its_lock_has_ended(self):
-        g = term.LoginGuard()
-        _fail(g, IP, 0.0, 5)
-        assert g.begin(OTHER, 1.0)
-        g.settle(OTHER, True, 1.0)
-        assert len(g) == 2  # the locked address and the success, until the next attempt
-        assert g.begin('10.42.0.7', 59.0)
-        assert OTHER not in g._clients and IP in g._clients  # the lock still holds
-        assert g.begin('10.42.0.8', 61.0)
-        assert IP not in g._clients  # its lock has ended with no failure counted
-
-    def test_the_oldest_address_goes_when_the_table_is_full(self):
-        g = term.LoginGuard(addresses=2)
-        for ip in ('10.42.0.10', '10.42.0.11', '10.42.0.12'):
-            assert g.begin(ip, 0.0)  # three attempts in flight
-        assert len(g) == 2 and '10.42.0.10' not in g._clients
+        for _ in range(4):
+            g.record(False, 0.0)
+        g.record(True, 0.0)
+        g.record(False, 0.0)
+        assert not g.locked(0.0)
 
     def test_constants(self):
+        # Upstream's lock, and the NeoRacer's delay after a wrong password.
         assert term.LOCK_FAILURES == 5 and term.LOCK_SEC == 60.0
-        assert term.GLOBAL_LOCK_FAILURES == 20 and term.FAIL_DELAY_SEC == 3.0
+        assert term.FAIL_DELAY_SEC == 3.0
+        for gone in ('GLOBAL_LOCK_FAILURES', 'LOCK_ADDRESSES', 'begin(', 'settle('):
+            assert gone not in Path(term.__file__).read_text(), gone
 
 
 class TestRules:
@@ -293,8 +201,9 @@ class TestNeoRacerNames:
     @pytest.mark.parametrize('page', ['terminal.html', 'terminal_login.html'])
     def test_pages_use_the_neoracer_assets(self, page):
         text = (Path(term.SCRIPT_DIR) / page).read_text()
-        assert '/ui/neoracer.css?v=' in text and '/ui/theme.js?v=' in text
-        assert 'class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg"' in text
+        assert 'ui/neoracer.css?v=' in text and 'ui/theme.js?v=' in text
+        assert 'class="for-dark" src="ui/brand/neoracer-logo-reversed.svg"' in text
+        assert '"/ui/' not in text
         assert '<title>Terminal · NeoRacer</title>' in text
         lower = text.lower()
         for banned in ('--rcn-', 'rcn.css', 'racecar neo', 'barlow', 'kernel'):
@@ -384,7 +293,7 @@ def client(tmp_path):
 class TestServer:
     def test_login_page_without_a_session(self, client):
         resp, body = client('GET', '/')
-        assert resp.status == 200 and b'action="/login"' in body
+        assert resp.status == 200 and b'action="login"' in body
 
     def test_login_sets_a_strict_cookie(self, client):
         resp = client.login()
@@ -429,6 +338,23 @@ class TestServer:
         assert slept == [2.5]
         client.login('right')
         assert slept == [2.5]
+
+    def test_the_network_rule_reads_the_address_nginx_forwards(self, client):
+        # Through port 80 the peer is the car itself; X-Real-IP names the client.
+        off_car = {'X-Real-IP': '10.0.0.5'}
+        assert client('GET', '/', headers=off_car)[0].status == 403
+        on_ap = {'X-Real-IP': '10.42.0.5'}
+        assert client('GET', '/', headers=on_ap)[0].status == 200
+
+    def test_redirects_stay_under_the_name_path(self, client):
+        prefix = {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'X-Forwarded-Prefix': '/terminal/',
+        }
+        resp, _ = client('POST', '/login', 'password=wrong', prefix)
+        assert resp.status == 303 and resp.getheader('Location') == '/terminal/?e=password'
+        resp, _ = client('POST', '/login', 'password=right', prefix)
+        assert resp.getheader('Location') == '/terminal/'
 
     def test_app_page_with_a_session(self, client):
         cookie = client.login().getheader('Set-Cookie').split(';')[0]
@@ -594,7 +520,7 @@ class TestLayoutApi:
 
     def test_page_places_panes_without_moving_iframes(self):
         html = (Path(__file__).resolve().parent.parent / 'scripts' / 'terminal.html').read_text()
-        assert 'frame.src = `/pane/${id}/`' in html
+        assert 'frame.src = `pane/${id}/`' in html
         assert 'Ctrl+Shift+E' in html and 'Ctrl+Shift+O' in html
         assert 'attachCustomKeyEventHandler' in html
         assert 'data-tip' not in html

@@ -362,7 +362,7 @@ class TestDashboardHTML:
 
     def test_html_references_api_endpoint(self, dashboard):
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
-        assert "'/api/status'" in html and "'/api/status?refresh=1'" in html
+        assert "'api/status'" in html and "'api/status?refresh=1'" in html
 
     def test_title_says_neoracer(self, dashboard):
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
@@ -533,14 +533,14 @@ class TestHome:
         groups = {g: [a['id'] for a in dashboard.APPS if a['group'] == g]
                   for g in ('core', 'tools', 'autonomy')}  # fmt: skip
         assert groups == {
-            'core': ['jupyter'],
+            'core': ['jupyter', 'files'],
             'tools': ['terminal', *LABS],
             'autonomy': ['mapview'],
         }
         assert by_id['mapview']['name'] == 'Mapper'
         ports = {a['id']: a['port'] for a in dashboard.APPS}
         assert ports == {
-            'terminal': 8091, 'jupyter': 8888, 'mapview': 8088, 'wallfollow': 8081,
+            'terminal': 8091, 'jupyter': 8888, 'files': 8089, 'mapview': 8088, 'wallfollow': 8081,
             'camlabel': 8082, 'pursuit': 8083, 'eps': 8084, 'smartfollow': 8085,
             'linefollow': 8086, 'webteleop': 8087,
         }  # fmt: skip
@@ -708,7 +708,7 @@ class TestHome:
 
     def test_launch_page_opens_then_waits(self, dashboard):
         html = dashboard.webui.read_page(dashboard._LAUNCH_PATH)
-        assert "NrApi.post('/api/open'" in html and '/api/ready?app=' in html
+        assert "NrApi.post('api/open'" in html and 'api/ready?app=' in html
         assert 'location.replace' in html and 'id="cancel"' in html
         assert 'window.close()' in html
         assert 'Try again' not in html
@@ -779,10 +779,10 @@ class TestHome:
 
     def test_page_uses_the_shared_assets(self, dashboard):
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
-        assert '/ui/neoracer.css' in html and '/ui/brand/' in html and '/launch?app=' in html
-        assert 'class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg"' in html
-        assert 'class="for-light" src="/ui/brand/neoracer-logo.svg"' in html
-        assert 'href="/health"' in html
+        assert 'ui/neoracer.css' in html and 'ui/brand/' in html and 'launch?app=' in html
+        assert 'class="for-dark" src="ui/brand/neoracer-logo-reversed.svg"' in html
+        assert 'class="for-light" src="ui/brand/neoracer-logo.svg"' in html
+        assert 'href="health"' in html
 
     @pytest.mark.parametrize('page', ['dashboard.html', 'dashboard_launch.html'])
     def test_pages_carry_no_upstream_brand_or_licensed_face(self, page):
@@ -1260,7 +1260,8 @@ class TestOrigins:
             ('http://car.local:8087', True),
             ('http://car.local:8088', True),
             ('http://car.local:8888', True),
-            ('http://car.local:8089', False),
+            ('http://car.local:8089', True),
+            ('http://car.local:8099', False),
             ('http://car.local:8080', False),
             ('https://car.local:8081', False),
             ('http://other:8081', False),
@@ -1404,7 +1405,7 @@ class TestBatteryPage:
         # The shared script draws the banner, fed from this page's poll; the
         # page keeps no copy, and the script loads before the page's own.
         assert 'NrBattery.update(e)' in html
-        tag = '<script src="/ui/battery.js?v='
+        tag = '<script src="ui/battery.js?v='
         assert tag in html and html.index(tag) < html.index("'use strict';")
         for element in ('battery-banner', 'battery-text'):
             assert f'id="{element}"' not in html

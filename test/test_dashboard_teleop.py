@@ -533,7 +533,7 @@ def test_the_profile_loads_over_the_defaults(params):
 
 def test_page_has_the_joystick():
     page = (BASE / 'teleop.html').read_text()
-    assert '/ui/joystick.js?v={{asset}}' in page and 'id="joymode"' in page
+    assert 'ui/joystick.js?v={{asset}}' in page and 'id="joymode"' in page
     assert 'Joystick mode' in page
     assert "matchMedia('(pointer: coarse)')" in page
     assert 'joy.active' in page and 'size: 180' in page

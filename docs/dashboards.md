@@ -42,9 +42,12 @@ Each dashboard is an entry in `config/apps.yaml` with its `dir` and `script`;
 its unit is rendered from `scripts/dashboards/neoracer-app.service.in`.
 
 Every page loads the shared NeoRacer styles, fonts, logos, charts and theme
-from `/ui/`, which each server answers through `scripts/webui.py`. Each page
+from `ui/`, which each server answers through `scripts/webui.py`; the links
+are relative, and `webui.AppHandler.page` puts `<base href>` and `route.js`
+first in the head, so a page works at `http://<car>/<name>/` through nginx and
+on its own port. Each page
 has the Dark and Light themes, `lost.js` covers a page whose server has
-stopped with a link back to the apps page on 8080, and `battery.js` asks that
+stopped with a link back to the apps page, and `battery.js` asks that
 page for the battery guard's level and shows its banner while the battery is
 low. Web teleop, wall follow and smart follow draw the lidar with `lidar.js`,
 one top-down view with the car in the middle, nose up, rings every meter and
@@ -92,9 +95,11 @@ Logs section). Web teleop, line follow, wall follow, camera label, pursuit,
 smart follow and eps run on it.
 A page keeps its grid columns and what only it draws. Every page also gets
 the footer (`footer.js`: NeoRacer OS, the driver version, and the board's
-firmware version from the 8080 page's `/api/about` once the controller has
+firmware version from the home page's `/api/about` once the controller has
 read it) and the home shortcut (`home.js`: the logo closes the tab, or loads
-the 8080 page) from `webui.read_page`, so no page links them.
+the home page) from `webui.read_page`, so no page links them. Both reach the
+home page through `NrRoute.app('home', ...)`, at the address the page was
+opened on.
 
 ## Tuning and logs
 

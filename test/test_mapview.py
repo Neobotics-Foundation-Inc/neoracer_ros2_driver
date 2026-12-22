@@ -435,8 +435,8 @@ class TestNeoRacerPage:
             assert banned not in lower, banned
 
     def test_shows_the_logo_for_each_theme(self, page):
-        assert 'class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg"' in page
-        assert 'class="for-light" src="/ui/brand/neoracer-logo.svg"' in page
+        assert 'class="for-dark" src="ui/brand/neoracer-logo-reversed.svg"' in page
+        assert 'class="for-light" src="ui/brand/neoracer-logo.svg"' in page
         assert 'data-theme-pick="dark"' in page and 'data-theme-pick="light"' in page
 
     def test_uses_only_icons_the_shared_set_has(self, mv, page):

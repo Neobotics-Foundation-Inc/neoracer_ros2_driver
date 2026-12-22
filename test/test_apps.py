@@ -123,7 +123,7 @@ class TestBootUnits:
         assert apps.registry()['home']['unit'] in units.CORE
         diag = load_script('diagnose')
         at_boot = [a['id'] for a in apps.all_apps() if a['unit'] in units.CORE]
-        assert at_boot == ['jupyter', 'mapview']
+        assert at_boot == ['jupyter', 'files', 'mapview']
         for a in apps.all_apps():
             if a['unit'] in units.CORE:
                 assert a['unit'] in diag.SERVICE_UNITS, a['id']
@@ -189,3 +189,78 @@ class TestCli:
         )
         assert r.returncode == 0, r.stderr
         assert 'terminal' in r.stdout.split()
+
+
+class TestRoutes:
+    def test_every_app_and_home_has_a_path(self):
+        routes = apps.routes()
+        assert set(routes) == {'home', *(a['id'] for a in apps.all_apps())}
+        paths = [r[0] for r in routes.values()]
+        assert len(paths) == len(set(paths))
+        assert all(re.fullmatch(r'[a-z0-9-]+', p) for p in paths)
+
+    def test_mapper_and_jupyter(self):
+        routes = apps.routes()
+        assert routes['mapview'][0] == 'mapper'
+        assert routes['jupyter'] == ['jupyter', 8888, True]
+        assert routes['home'] == ['home', apps.home_port(), False]
+
+    def test_the_neoracer_paths(self):
+        # The NeoRacer's ids and ports, each at its id on port 80; the map viewer is the Mapper.
+        routes = apps.routes()
+        assert routes['terminal'] == ['terminal', 8091, False]
+        assert routes['files'] == ['files', 8089, False]
+        for lab in (
+            'wallfollow',
+            'camlabel',
+            'pursuit',
+            'eps',
+            'smartfollow',
+            'linefollow',
+            'webteleop',
+        ):
+            assert routes[lab][0] == lab and routes[lab][2] is False, lab
+
+
+class TestNginx:
+    def test_one_location_per_route(self):
+        site = apps.nginx_site()
+        for path, port, prefixed in apps.routes().values():
+            upstream = f'/{path}/' if prefixed else '/'
+            assert f'location /{path}/ {{' in site
+            assert f'proxy_pass http://127.0.0.1:{port}{upstream};' in site
+            assert f'location = /{path} {{ return 301 /{path}/; }}' in site
+
+    def test_headers_and_root(self):
+        site = apps.nginx_site()
+        headers = (
+            'X-Forwarded-Prefix',
+            'X-Real-IP $remote_addr',
+            'Upgrade $http_upgrade',
+            'Host $host',
+        )
+        assert all(h in site for h in headers)
+        assert 'listen 80 default_server;' in site
+        assert 'location = / { return 302 /home/; }' in site
+
+    def test_cli(self):
+        assert '\n'.join(_cli('nginx')) == apps.nginx_site().rstrip('\n')
+
+    def test_any_host_name_or_address(self):
+        # One default server with no name: the car's IP and its .local name both reach it.
+        site = apps.nginx_site()
+        assert site.count('server {') == 1 and 'server_name _;' in site
+        assert 'listen [::]:80 default_server;' in site
+
+
+class TestFilesEntry:
+    def test_files_is_a_core_app_after_jupyter(self):
+        # Port 8089 (the NeoRacer's free port), in Core after JupyterLab, where
+        # the 8080 page drew its dashed placeholder; not started from a tile.
+        ids = [a['id'] for a in apps.all_apps()]
+        assert ids.index('files') == ids.index('jupyter') + 1
+        files = apps.app('files')
+        assert files['port'] == 8089 and files['group'] == 'core'
+        assert files['unit'] == 'neoracer-files' and files['unit'] in units.CORE
+        assert files['startable'] is False and files['exclusive'] is False
+        assert (SCRIPTS / 'neoracer-files.service').is_file()

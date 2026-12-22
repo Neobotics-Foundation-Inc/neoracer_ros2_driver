@@ -10,7 +10,7 @@
 
 set -eo pipefail
 
-PHASES=8
+PHASES=9
 FROM=1
 SKIP=","
 usage() {
@@ -130,6 +130,10 @@ phase 7 bash "$SCRIPT_DIR/setup_jupyter.sh"
 echo
 echo "==> [8/$PHASES] systemd services (core stack and map viewer enabled at first install, autonomy and the terminal app on demand, lab dashboards off)"
 phase 8 bash "$SCRIPT_DIR/setup_services.sh"
+
+echo
+echo "==> [9/$PHASES] Web server (every app at http://<car>/<name>/)"
+phase 9 bash "$SCRIPT_DIR/setup_web.sh"
 
 echo
 echo "Setup complete."

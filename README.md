@@ -14,6 +14,7 @@ ROS 2 driver for the NeoRacer V1, a 1:12-scale autonomous Ackermann-steering rac
 - [Lab dashboards](#lab-dashboards)
 - [Battery guard](#battery-guard)
 - [Terminal app](#terminal-app)
+- [Files app](#files-app)
 - [Hardware health](#hardware-health)
 - [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library)
 - [GPU stack](#gpu-stack)
@@ -79,7 +80,7 @@ Safety and uptime layers:
 
 - **Mux** forwards fresh `/drive` and publishes zero once it is older than `command_timeout_sec` (0.5 s), so a stopped program stops the car. A lost handset does not zero it; see `config/mux.yaml`.
 - **Watchdog** (`scripts/watchdog.py`) supervises the control and sensor nodes, restarts a dead node, and monitors `/imu/fused` and `/scan` freshness.
-- **Seven systemd units at boot** (`neoracer-{data,teleop,watchdog,dashboard,jupyter,mapview,battery-guard}.service`), wired with `BindsTo=`/`Wants=` so the watchdog follows teleop up and down. `neoracer-autonomy.service` runs SLAM on top of teleop on demand. Setup installs it but does not enable it; see [Autonomy: SLAM](#autonomy-slam). `neoracer-terminal.service`, the terminal app on port 8091, is installed the same way and starts from its tile on the 8080 page; see [Terminal app](#terminal-app). The battery guard, dashboard, map viewer, terminal and watchdog units, the autonomy unit's stop step and the lab dashboard units start through `scripts/ros_exec.sh`, which sources ROS 2 Humble and the workspace.
+- **Eight systemd units at boot** (`neoracer-{data,teleop,watchdog,dashboard,jupyter,mapview,files,battery-guard}.service`), wired with `BindsTo=`/`Wants=` so the watchdog follows teleop up and down. `neoracer-autonomy.service` runs SLAM on top of teleop on demand. Setup installs it but does not enable it; see [Autonomy: SLAM](#autonomy-slam). `neoracer-terminal.service`, the terminal app on port 8091, is installed the same way and starts from its tile on the 8080 page; see [Terminal app](#terminal-app). nginx on port 80 serves every app at `http://<car>/<name>/`; see [Web dashboard](#web-dashboard). The battery guard, dashboard, map viewer, Files, terminal and watchdog units, the autonomy unit's stop step and the lab dashboard units start through `scripts/ros_exec.sh`, which sources ROS 2 Humble and the workspace.
 - **Battery guard** (`scripts/battery_guard.py`) warns on every terminal, on the 8x8 display and on the 8080 page when the pack voltage is low. It warns only; the board stops the motor by itself below 10.8 V. See [Battery guard](#battery-guard).
 - **Launch wrapper** (`scripts/launch_teleop.sh`) creates `~/logs/<timestamp>/`, updates `~/logs/latest`, sweeps FastRTPS SHM orphans, and `exec`s `ros2 launch` so systemd tracks the launch PID.
 
@@ -139,7 +140,7 @@ racecar status --quick      # host checks only, without the ROS sampling window
 racecar service status      # core units running
 ```
 
-Browse to `http://neoracer.local:8080` for the live dashboard.
+Browse to `http://neoracer.local/` for the live dashboard (`http://neoracer.local:8080` also works).
 
 ### 6. (Optional) Switch to AP-mode networking
 
@@ -182,7 +183,7 @@ Each step checks the car first, so a step already done shows as done and the too
 
 ### What `setup_all.sh` does
 
-Eight phases, all under `scripts/`:
+Nine phases, all under `scripts/`:
 
 1. **`setup_ros2.sh`**: ROS 2 Humble apt repo + message/driver packages
 2. **`setup_dev_tools.sh`**: build tools and Python hardware libraries, and `ttyd` and `python3-pampy` for the terminal app
@@ -192,6 +193,7 @@ Eight phases, all under `scripts/`:
 6. **`setup_ml.sh`**: PyTorch/torchvision for Tegra, Ultralytics, ONNX export tooling; verifies the JetPack TensorRT bindings
 7. **`setup_jupyter.sh`**: JupyterLab, `~/jupyter_ws/`, and the [student library and labs](#jupyter-notebooks-and-the-student-library) through `racecar library install --labs-if-missing`
 8. **`setup_services.sh`**: installs the systemd units and `/etc/sudoers.d/neoracer`; core stack, map viewer and battery guard enabled at first install, `neoracer-autonomy` and `neoracer-terminal` installed but not enabled, one unit per lab dashboard listed in `config/apps.yaml`, rendered by `setup_dashboards.sh` from `scripts/dashboards/neoracer-app.service.in` and left disabled
+9. **`setup_web.sh`**: installs `nginx-light` and writes the port-80 site from `config/apps.yaml`, so every app answers at `http://<car>/<name>/`; ends by loading the home page through the car's name and each of its addresses
 
 A failed phase stops the run and prints the command that resumes there:
 
@@ -200,7 +202,7 @@ bash scripts/setup_all.sh --from 5      # start at phase 5
 bash scripts/setup_all.sh --skip 6,7    # leave out phases 6 and 7
 ```
 
-Networking is not one of the phases: it reconfigures WiFi and would drop an SSH-over-WiFi install. Any phase script runs on its own to redo a step, e.g. `racecar setup services` to reinstall the core units, or `bash scripts/setup_udev.sh` after a hardware swap.
+Networking is not one of the phases: it reconfigures WiFi and would drop an SSH-over-WiFi install. Any phase script runs on its own to redo a step, e.g. `racecar setup services` to reinstall the core units, `racecar setup web` after an app is added, or `bash scripts/setup_udev.sh` after a hardware swap.
 
 The lidar driver (package `lakibeam1`) is third-party and is not vendored in this repo. Phase 5 clones it from the [Neobotics fork](https://github.com/Neobotics-Foundation-Inc/Lakibeam_ROS2_Driver) at tag `v1.0-neobotics`, which carries the scan-health fixes described in [docs/lidar_scan_health.md](docs/lidar_scan_health.md). Override with `LAKI_REPO=` / `LAKI_PIN=` to test an unreleased revision.
 
@@ -347,7 +349,7 @@ The Mapper is a web page for mapping and localization. It shows the map the car 
 
 On the map, walls are white, free space is grey and unexplored space is dark. The car is a yellow arrow. It is faded while the car is not localized. The trail is a gold line and the scan is red dots. A short red line and a green line mark the x and y axes at the map's origin. A scale bar sits at the bottom left.
 
-`scripts/mapview.py` serves the page on port 8088. On a phone or laptop on the car's network, open `http://neoracer.local:8088`. If that name does not resolve, use the car's IP address instead, for example `http://10.42.0.1:8088` on the car's access point. The apps page on 8080 links to it.
+`scripts/mapview.py` serves the page on port 8088. On a phone or laptop on the car's network, open `http://neoracer.local/mapper/` (or `http://neoracer.local:8088`). If that name does not resolve, use the car's IP address instead, for example `http://10.42.0.1/mapper/` on the car's access point. The apps page links to it.
 
 The top bar shows the mode (Mapping or Localization), the map's name, and Localized or Not localized. Details adds the scan fit, the pose spread, the car's pose, the CPU load, the Jetson's junction temperature, and the theme switch. A banner under the bar shows these:
 
@@ -380,9 +382,19 @@ Or run `python3 ~/ros2_ws/src/neoracer_ros2_driver/scripts/mapview.py` in a term
 
 ## Web dashboard
 
-With `neoracer-dashboard` running, browse to `http://neoracer.local:8080`:
+With `neoracer-dashboard` running, browse to the car with no port:
+`http://neoracer.local/`, or an address such as `http://10.42.0.1/` on the
+car's access point. It opens the home page (`/home/`, also
+`http://neoracer.local:8080`). `racecar setup web` ends by loading the home page
+through each of these addresses.
 
-- **Apps**: one tile per app, in three rows. Core: JupyterLab, which runs from boot. Tools: Terminal and the seven lab dashboards, which start when opened; Clear apps stops them. Autonomy: Mapper (the map viewer), which runs from boot. A tile opens its app in a new tab; a Tools tile first starts its app's service when it is stopped. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). See [Terminal app](#terminal-app).
+**Name addresses.** Every app has a name address on port 80 as well as its port:
+`/home/`, `/jupyter/`, `/files/`, `/terminal/`, `/wallfollow/`, `/camlabel/`,
+`/pursuit/`, `/eps/`, `/smartfollow/`, `/linefollow/`, `/webteleop/`, `/mapper/`.
+The names come from the `path` field of `config/apps.yaml`. Run
+`racecar setup web` after an app is added, so the nginx site names it.
+
+- **Apps**: one tile per app, in three rows. Core: JupyterLab and [Files](#files-app), which run from boot. Tools: Terminal and the seven lab dashboards, which start when opened; Clear apps stops them. Autonomy: Mapper (the map viewer), which runs from boot. A tile opens its app in a new tab; a Tools tile first starts its app's service when it is stopped. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). See [Terminal app](#terminal-app).
 - **Features**: the camera, detections and autonomy. Turning the camera or detections on or off restarts teleop. Camera Label and Line Follow need the camera, Pure Pursuit and Smart Follow need detections, and the page offers to turn them on.
 - **System status**: the battery, each node's state and topic rate, the junction temperature, throttling, the data root (with the drive's temperature on a kernel that exposes it), the ESP32 link, the autonomy service, and the tail of `~/logs/latest/watchdog.log`. These health chips refresh every 15 s. The rates of `/imu/fused` and `/odom` come from the controller's link report, so the page holds no subscription on the 200 Hz topics.
 - **Battery**: the badge in the bar reads System OK or Check system, and the [battery guard](#battery-guard)'s level replaces that word: Low battery at the first level, Charge now at the stronger one. A banner at the top of the page says the same, yellow at the first level and red at the stronger one; the same banner (`scripts/web/battery.js`) sits on every other page the car serves: the launch page, the Mapper, System Health and the seven lab dashboards, which ask this page for the level through `/api/battery`, while the 8080 page feeds it from its own status poll. The battery card under System status keeps the voltage and the 3S percent, and reads Empty below 10.8 V, where the board has stopped the motor. Upstream's time and power pills sit in the bar hidden: they show the time left and the power drawn, which need a current reading the board does not give.
@@ -399,7 +411,7 @@ web_hosts: [lab-car-7.school.edu]
 
 **Footer.** Every page the car serves shows the car (its hostname, with the nickname from the car profile's `car.yaml` in parentheses when it has one), "NeoRacer OS", the driver version and the board's firmware version at the bottom of the screen. The firmware reads as its version, `Firmware V1.2`; hovering over it or clicking it shows the board's whole answer (`ProjectVer=<firmware build>, Proto=<protocol version>`). The span appears once the controller has read the version from the board; before that the footer shows the driver version alone. The pages on the other ports ask this page for the car and the firmware version through `/api/about`.
 
-**Home shortcut.** On every app page, the NeoRacer logo in the header goes home. It closes the tab and leaves the 8080 page in front. A tab opened from a bookmark loads the 8080 page instead.
+**Home shortcut.** On every app page, the NeoRacer logo in the header goes home. It closes the tab and leaves the home page in front. A tab opened from a bookmark loads the home page instead, at the address in use: the name address through port 80, or port 8080.
 
 ## Lab dashboards
 
@@ -452,9 +464,9 @@ A level is set as soon as the median reaches it, from at least 12 readings in th
 
 ## Terminal app
 
-Shells on the car in a browser, at `http://neoracer.local:8091`. Open it from the Terminal tile in Tools on the 8080 page; the first tap starts `neoracer-terminal.service`, which setup installs without enabling it. `scripts/terminal.py` serves the page and checks the login; one `ttyd` child draws the terminals, and each terminal is a tmux session on the socket `neoracer-terminal`, so it outlives a reload or a dropped link.
+Shells on the car in a browser, at `http://neoracer.local/terminal/` (or `http://neoracer.local:8091`). Open it from the Terminal tile in Tools on the 8080 page; the first tap starts `neoracer-terminal.service`, which setup installs without enabling it. `scripts/terminal.py` serves the page and checks the login; one `ttyd` child draws the terminals, and each terminal is a tmux session on the socket `neoracer-terminal`, so it outlives a reload or a dropped link.
 
-**Login.** Use the racecar user's password. A wrong password is answered after at least 3 s. Five wrong passwords from one address, each within a minute of the one before, lock that address for a minute; a minute without a wrong password clears the count. Twenty from any addresses within a minute lock the login for everyone for a minute. A login lasts until Log out, or 30 minutes without use. Logins work from the car's access point (`10.42.0.0/24`, the hotspot `racecar setup networking` makes), from the router link (`192.168.10.0/24`) and from the car itself. To log in from another network, set `terminal: {allow_lan: true}` in `~/.config/racecar/car.yaml`, as [Launch](#launch) describes, and restart the app with `racecar service restart terminal`. The password crosses the network unencrypted: on the access point WPA2 protects it, and on a shared LAN anyone on that network can read it, so allow it only on a network you trust.
+**Login.** Use the racecar user's password. A wrong password is answered after at least 3 s. Five wrong passwords in a row lock the login for a minute, for every address. A login lasts until Log out, or 30 minutes without use. Logins work from the car's access point (`10.42.0.0/24`, the hotspot `racecar setup networking` makes), from the router link (`192.168.10.0/24`) and from the car itself; through port 80 the rule reads the browser's address that nginx forwards, not the car's own. To log in from another network, set `terminal: {allow_lan: true}` in `~/.config/racecar/car.yaml`, as [Launch](#launch) describes, and restart the app with `racecar service restart terminal`. The password crosses the network unencrypted: on the access point WPA2 protects it, and on a shared LAN anyone on that network can read it, so allow it only on a network you trust.
 
 **Terminals.** Each new terminal opens in `~/jupyter_ws`. Up to 8 fit on the page.
 
@@ -482,6 +494,16 @@ tmux -L neoracer-terminal attach -t rcn-main   # Ctrl+B, then D, to detach
 ```
 
 `racecar service stop terminal` stops the app and every terminal. `racecar status` has a `neoracer-terminal` row under services, and `racecar service status` lists the unit with its address.
+
+## Files app
+
+`neoracer-files.service` serves port 8089 (`/files/`) from boot. The Pages
+list shows every app, its address, and a green dot when it runs. The file
+browser opens `~/jupyter_ws` and the folders it links to (the data root with
+its maps, bags and dashboard logs, the student library under `/opt/neoracer-os`): code with
+line numbers, Markdown and notebooks rendered, images, and a download button
+for any file. It changes nothing. A link in the workspace that leads anywhere
+else (`/etc`, `~/.ssh`) is answered with 404.
 
 ## Hardware health
 
@@ -523,7 +545,7 @@ The car's kernel exposes no hwmon entry for the NVMe drive, so `racecar status` 
 
 ## Jupyter notebooks and the student library
 
-`http://neoracer.local:8888` serves JupyterLab from `~/jupyter_ws`, with `import rclpy` preconfigured.
+`http://neoracer.local/jupyter/` or `http://neoracer.local:8888/jupyter/lab` (`:8888/` and `:8888/lab` lead there) serves JupyterLab from `~/jupyter_ws`, with `import rclpy` preconfigured.
 
 Setup installs the student library and labs named in `config/student_library.yaml`, from the Neobotics forks:
 
@@ -737,7 +759,7 @@ The car profile's `car.yaml` holds the car's name and nickname, the setup checkl
 
 **A yellow or red "Low battery" line on the terminal, LOW and BATT on the display.** The battery guard's first level: the pack's 30 s median voltage is at or under `warn_cell_volts` per cell (`config/battery.yaml`). The line is written when the first level is entered, and the tmux status bar shows it for 15 s; the 8080 page's badge reads Low battery, with a banner on every page the car serves. The display shows the words while the level holds, ahead of a student's text, and gives the text back about 2 s after the level clears; CHARGE and NOW mean the stronger level. Charge or swap the battery. The car keeps running; the board stops the motor by itself once the pack reads below 10.8 V for 3 s. `ros2 topic echo /battery/estimate` shows the level and the voltage. See [Battery guard](#battery-guard).
 
-**The terminal page says "Not allowed from this network."** The browser is not on the car's access point. Join the access point, or set `terminal: {allow_lan: true}` in `~/.config/racecar/car.yaml` and restart the app, as [Terminal app](#terminal-app) describes. "Too many tries." means five wrong passwords from your address, each within a minute of the one before; the login opens again after a minute. The login page comes back after a while because a login ends after 30 minutes without use, and every login ends when the app restarts.
+**The terminal page says "Not allowed from this network."** The browser is not on the car's access point. Join the access point, or set `terminal: {allow_lan: true}` in `~/.config/racecar/car.yaml` and restart the app, as [Terminal app](#terminal-app) describes. "Too many tries." means five wrong passwords in a row; the login opens again after a minute. The login page comes back after a while because a login ends after 30 minutes without use, and every login ends when the app restarts.
 
 **The terminals are gone.** Stopping the app (`racecar service stop terminal`, a reboot) ends every terminal. The layout is kept, so the page opens new shells in the same places. "Reload in a moment." means `ttyd` has not opened its socket yet, or started again; reload after a few seconds, and `racecar service logs terminal` shows why it stopped.
 

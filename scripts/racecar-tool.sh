@@ -614,7 +614,7 @@ actions:
   logs [name]    journalctl -u neoracer-<name> -f; default = teleop
   status         active/enabled snapshot for every unit (default)
 core units:      teleop, watchdog, dashboard (8080), jupyter (8888),
-                 mapview (8088), battery-guard (the low-battery warning)
+                 files (8089), mapview (8088), battery-guard (the low-battery warning)
 terminal app:    terminal (8091), installed but not enabled; the Terminal tile
                  on the 8080 page starts it, and it runs alongside every unit
 lab dashboards:  camlabel (8082), wallfollow (8081), pursuit (8083),
@@ -654,7 +654,7 @@ __RC_SVC_HELP__
             case "$phase" in
                 "")
                     echo "usage: racecar setup <phase>" >&2
-                    echo "  phases: all, car, dashboards, ml, networking, services" >&2
+                    echo "  phases: all, car, dashboards, ml, networking, services, web" >&2
                     return 2
                     ;;
                 all)
@@ -667,6 +667,10 @@ __RC_SVC_HELP__
                 services)
                     # The core units (phase 8 of setup_all.sh), e.g. after an upgrade.
                     bash "$pkg_dir/scripts/setup_services.sh" "$@"
+                    ;;
+                web)
+                    # The port-80 web server: every app at /<name>/ (phase 9 of setup_all.sh).
+                    bash "$pkg_dir/scripts/setup_web.sh" "$@"
                     ;;
                 dashboards)
                     # Installs a unit per lab dashboard in config/apps.yaml,
@@ -831,7 +835,7 @@ __RC_NET_HELP__
                     ;;
                 *)
                     echo "racecar setup: unknown phase '$phase'" >&2
-                    echo "  phases: all, car, dashboards, ml, networking, services" >&2
+                    echo "  phases: all, car, dashboards, ml, networking, services, web" >&2
                     return 2
                     ;;
             esac
@@ -1299,6 +1303,8 @@ Commands:
                                            --show / --reset
                           services     - setup_services.sh: install the core
                                          units (enabled at first install)
+                          web          - setup_web.sh: nginx on port 80, every
+                                         app at http://<car>/<name>/
     service <action>    systemd service control. Actions:
                           install              setup_services.sh (core enabled
                                                at first install, autonomy and
@@ -1312,7 +1318,7 @@ Commands:
                           logs [name]          journalctl -f for neoracer-<name>
                           status               active/enabled summary (default)
                         Core units: teleop, watchdog, dashboard (8080),
-                          jupyter (8888), mapview (8088), battery-guard (the
+                          jupyter (8888), files (8089), mapview (8088), battery-guard (the
                           low-battery warning on the terminals; it warns only)
                         Terminal app: terminal (8091), installed but not
                           enabled; the Terminal tile on the 8080 page starts it
@@ -1471,7 +1477,7 @@ _racecar_complete() {
             ;;
         setup)
             if [[ $COMP_CWORD -eq 2 ]]; then
-                COMPREPLY=( $(compgen -W "all car dashboards ml networking services" -- "$cur") )
+                COMPREPLY=( $(compgen -W "all car dashboards ml networking services web" -- "$cur") )
             elif [[ "${COMP_WORDS[2]}" == "networking" ]]; then
                 COMPREPLY=( $(compgen -W "--ssid= --psk= --channel= --ap-addr= --eth-static= --lidar-host= --wifi-iface= --eth-iface= --show --reset --help" -- "$cur") )
             elif [[ "${COMP_WORDS[2]}" == "dashboards" ]]; then
@@ -1541,7 +1547,7 @@ _racecar_complete() {
                 local action="${COMP_WORDS[2]}"
                 case "$action" in
                     start|stop|restart|logs|enable|disable)
-                        COMPREPLY=( $(compgen -W "teleop watchdog dashboard jupyter mapview battery-guard autonomy terminal camlabel wallfollow pursuit eps smartfollow linefollow webteleop" -- "$cur") )
+                        COMPREPLY=( $(compgen -W "teleop watchdog dashboard jupyter mapview files battery-guard autonomy terminal camlabel wallfollow pursuit eps smartfollow linefollow webteleop" -- "$cur") )
                         ;;
                 esac
             fi

@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>System Health · NeoRacer</title>
-<link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v={{asset}}">
-<script src="/ui/theme.js?v={{asset}}"></script>
-<script src="/ui/battery.js?v={{asset}}" defer></script>
-<script src="/ui/charts.js?v={{asset}}" defer></script>
+<link rel="icon" href="ui/brand/n-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/neoracer.css?v={{asset}}">
+<script src="ui/theme.js?v={{asset}}"></script>
+<script src="ui/battery.js?v={{asset}}" defer></script>
+<script src="ui/charts.js?v={{asset}}" defer></script>
 <style>
   /* This page only: chart heights, and the sensor panels from scripts/overview.py. */
   .load-chart { height: 220px; }
@@ -42,8 +42,8 @@
 <body>
 <header class="nr-header">
   <a class="nr-logo" href="/" aria-label="NeoRacer, back to the system page">
-    <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
-    <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
+    <img class="for-dark" src="ui/brand/neoracer-logo-reversed.svg" alt="">
+    <img class="for-light" src="ui/brand/neoracer-logo.svg" alt="">
   </a>
   <span class="nr-divider"></span>
   <h1 class="nr-title">System Health</h1>
@@ -286,7 +286,7 @@
   async function poll() {
     const live = $('live');
     try {
-      const [host, status] = await Promise.all([get('/api/host'), get('/api/status').catch(() => null)]);
+      const [host, status] = await Promise.all([get('api/host'), get('api/status').catch(() => null)]);
       renderHost(host);
       if (status) renderNodes(status);
       misses = 0;
@@ -416,7 +416,7 @@
     // The new frame replaces the old element, so the browser never fetches it twice.
     next.onload = () => { if (showCamera) img.replaceWith(next); else delete img.dataset.busy; frameMisses = 0; renderCamera(); };
     next.onerror = () => { delete img.dataset.busy; frameMisses++; renderCamera(); };
-    next.src = `/api/overview/color.jpg?t=${frameTick++}`;
+    next.src = `api/overview/color.jpg?t=${frameTick++}`;
   }
 
   // The camera shows as soon as the page opens. The server reads frames only
@@ -454,7 +454,7 @@
     if (ovBusy) return;
     ovBusy = true;
     try {
-      ov = await get('/api/overview');
+      ov = await get('api/overview');
       renderOverview();
     } catch (err) { /* the host poll says when the car stops answering */ }
     finally { ovBusy = false; }
@@ -464,7 +464,7 @@
     if (document.hidden || histBusy) return;
     histBusy = true;
     try {
-      runHist = await get('/api/history', HISTORY_POLL_MS - 2000);
+      runHist = await get('api/history', HISTORY_POLL_MS - 2000);
       renderHistory();
       // Just after the server starts, the first samples are seconds away.
       if (!runHist.system.length && !histRetry) {

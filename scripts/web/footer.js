@@ -3,7 +3,7 @@
 
    Shows the car (hostname, and its nickname when it has one), the driver
    version (filled in when the script is sent), and the board's firmware
-   version; the car and the firmware come from the home page on 8080, once
+   version; the car and the firmware come from the home page, once
    a minute. The firmware span appears only once the board has answered: a car
    whose board has not answered shows no firmware, never "unknown". On a
    page that is not a flex column the footer is pinned to the bottom edge
@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const PERIOD_MS = 60000;
-  const url = `${location.protocol}//${location.hostname}:{{home}}/api/about`;
+  const url = NrRoute.app('home', 'api/about');
   const footer = document.createElement('footer');
   footer.className = 'nr-footer';
   footer.innerHTML = '<span class="nr-car"></span><span>NeoRacer OS</span>'

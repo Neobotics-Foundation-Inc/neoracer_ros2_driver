@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NeoRacer</title>
-<link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v={{asset}}">
-<script src="/ui/theme.js?v={{asset}}"></script>
-<script src="/ui/ui.js?v={{asset}}"></script>
-<script src="/ui/api.js?v={{asset}}"></script>
-<script src="/ui/battery.js?v={{asset}}" defer></script>
+<link rel="icon" href="ui/brand/n-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/neoracer.css?v={{asset}}">
+<script src="ui/theme.js?v={{asset}}"></script>
+<script src="ui/ui.js?v={{asset}}"></script>
+<script src="ui/api.js?v={{asset}}"></script>
+<script src="ui/battery.js?v={{asset}}" defer></script>
 <style>
   /* This page only: one app opening, its tile in yellow while it starts and a bar that fills. */
   .launch { max-width: 460px; margin: 0 auto; padding: 15vh 16px 32px; }
@@ -28,8 +28,8 @@
 <body>
 <header class="nr-header">
   <a class="nr-logo" href="/" aria-label="NeoRacer, back to the apps page">
-    <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
-    <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
+    <img class="for-dark" src="ui/brand/neoracer-logo-reversed.svg" alt="">
+    <img class="for-light" src="ui/brand/neoracer-logo.svg" alt="">
   </a>
 </header>
 <main class="launch">
@@ -73,14 +73,14 @@ async function launch() {
   $('fill').style.width = '0';
   let app = null;
   try {
-    app = ((await (await fetch('/api/status')).json()).apps || []).find((a) => a.id === id);
+    app = ((await (await fetch('api/status')).json()).apps || []).find((a) => a.id === id);
   } catch (err) { /* reported below */ }
   if (!app) { fail('No such app.'); return; }
   document.title = `${app.name} · NeoRacer`;
-  $('glyph').innerHTML = `<svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg?v={{asset}}#${app.icon}"/></svg>`;
+  $('glyph').innerHTML = `<svg class="nr-icon" aria-hidden="true"><use href="ui/icons.svg?v={{asset}}#${app.icon}"/></svg>`;
   $('title').textContent = app.name;
   try {
-    const r = await (await NrApi.post('/api/open', { app: id })).json();
+    const r = await (await NrApi.post('api/open', { app: id })).json();
     if (!r.ok) { fail(r.message); return; }
   } catch (err) { fail(NrApi.LOST); return; }
 
@@ -90,12 +90,12 @@ async function launch() {
     // Most apps answer within 5 to 15 s; the bar slows toward the end rather than stopping.
     $('fill').style.width = `${Math.round(95 * (1 - Math.exp(-elapsed / 6000)))}%`;
     try {
-      const s = await (await fetch(`/api/ready?app=${encodeURIComponent(id)}`)).json();
+      const s = await (await fetch(`api/ready?app=${encodeURIComponent(id)}`)).json();
       if (cancelled) return;
       if (s.ready) {
         // Let the bar reach the end before the app replaces this page.
         await fillTo(100);
-        location.replace(`${location.protocol}//${location.hostname}:${s.port}/`);
+        location.replace(NrRoute.app(id));
         return;
       }
     } catch (err) { /* keep trying until the limit */ }

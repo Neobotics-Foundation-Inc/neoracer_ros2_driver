@@ -2,7 +2,7 @@
 
    Every 2 s the page asks its own server for a small shared file. Two misses
    in a row (the app was stopped, for example by opening another driving app)
-   cover the page with a screen that links back to the apps page on 8080. If
+   cover the page with a screen that links back to the apps page. If
    the server answers again, the page reloads. */
 (function () {
   'use strict';
@@ -14,11 +14,11 @@
   function show() {
     if (shown) return;
     shown = true;
-    const back = `${location.protocol}//${location.hostname}:{{home}}/`;
+    const back = NrRoute.app('home');
     const el = document.createElement('div');
     el.id = 'nr-lost';
     el.innerHTML = `<div class="box">
-      <img class="nr-mark" src="/ui/brand/n-mark.svg" alt="NeoRacer">
+      <img class="nr-mark" src="ui/brand/n-mark.svg" alt="NeoRacer">
       <h2></h2>
       <a class="nr-btn primary" href="${back}">Back to apps</a></div>`;
     el.querySelector('h2').textContent = `${name} closed`;
@@ -27,7 +27,7 @@
 
   async function check() {
     try {
-      await fetch(`/ui/brand/n-mark.svg?t=${Date.now()}`, { cache: 'no-store' });
+      await fetch(`ui/brand/n-mark.svg?t=${Date.now()}`, { cache: 'no-store' });
       if (shown) { location.reload(); return; }
       misses = 0;
     } catch (err) {

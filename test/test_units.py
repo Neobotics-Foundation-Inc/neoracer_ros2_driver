@@ -25,6 +25,7 @@ def test_on_demand_units_are_install_only():
 def test_app_units_in_core_match_the_registry():
     registry = apps.registry()
     named = {registry['home']['unit'], apps.app('jupyter')['unit'], apps.app('mapview')['unit']}
+    named.add(apps.app('files')['unit'])
     assert named <= set(units.CORE)
     assert apps.app('terminal')['unit'] == units.TERMINAL
 

@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pure Pursuit · NeoRacer</title>
-<link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v={{asset}}">
-<script src="/ui/theme.js?v={{asset}}"></script>
-<script src="/ui/battery.js?v={{asset}}" defer></script>
-<script src="/ui/lost.js?v={{asset}}" defer></script>
-<script src="/ui/ui.js?v={{asset}}"></script>
-<script src="/ui/api.js?v={{asset}}"></script>
-<script src="/ui/tune.js?v={{asset}}"></script>
+<link rel="icon" href="ui/brand/n-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/neoracer.css?v={{asset}}">
+<script src="ui/theme.js?v={{asset}}"></script>
+<script src="ui/battery.js?v={{asset}}" defer></script>
+<script src="ui/lost.js?v={{asset}}" defer></script>
+<script src="ui/ui.js?v={{asset}}"></script>
+<script src="ui/api.js?v={{asset}}"></script>
+<script src="ui/tune.js?v={{asset}}"></script>
 <style>
   /* This page only. The shared pieces are in /ui/neoracer.css. */
   #cam { height: auto; aspect-ratio: 4 / 3; }
@@ -20,8 +20,8 @@
 <body>
 <header class="nr-header">
   <a class="nr-logo" href="/" aria-label="NeoRacer, back to the apps page">
-    <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
-    <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
+    <img class="for-dark" src="ui/brand/neoracer-logo-reversed.svg" alt="">
+    <img class="for-light" src="ui/brand/neoracer-logo.svg" alt="">
   </a>
   <span class="nr-divider"></span>
   <h1 class="nr-title">Pure Pursuit</h1>
@@ -78,15 +78,15 @@ const form = NrTune.sliders($('form'), [
   { key: 'max_detections', label: 'Max detections', tip: 'Keep this many best-scoring detections', min: 1, max: 20, step: 1, int: true },
 ]);
 
-function saveTune() { post('/save').then(() => NrUi.toast('Saved to the car profile.')); }
-function reset() { post('/load'); }
+function saveTune() { post('save').then(() => NrUi.toast('Saved to the car profile.')); }
+function reset() { post('load'); }
 
 // ---- camera: the live frame, with the detections drawn over it ----
 const c = $('cam'), ctx = c.getContext('2d');
 const img = new Image();
 let last = null;
 img.onload = draw;
-NrUi.frames(img, '/frame', 160);
+NrUi.frames(img, 'frame', 160);
 
 function draw() {
   ctx.drawImage(img, 0, 0, c.width, c.height);
@@ -134,7 +134,7 @@ function beat(ok) {
   }
 }
 
-NrApi.poll('/state', 200, (d) => {
+NrApi.poll('state', 200, (d) => {
   beat(true);
   last = d;
   $('model').textContent = d.model;
