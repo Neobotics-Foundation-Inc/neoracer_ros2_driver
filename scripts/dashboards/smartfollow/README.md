@@ -42,7 +42,7 @@ Both controllers run continuously and each keeps its own error, steering, and th
                                   |
                           target seen within
                           target_hold seconds?
-                            yes -> CAR FOLLOWING
+                            yes -> Car following
                              no -> WALL FOLLOWING
 ```
 
@@ -56,13 +56,13 @@ Top row, the two sensor views side by side at the same width, then the state box
 
 - Lidar view: the shared top-down view (`scripts/web/lidar.js`) with the car in the middle, nose up, rings every meter, the zoom buttons and the wheel to zoom; on top of it the search arc and the heading the gap follower picked. The heading dims while the car follower is driving, so the line the wall follower would have taken stays visible.
 - Camera view: detection boxes, the target in red, the yellow dashed stop size (safety_area), and the center line the steering chases. It renders at the pursuit dashboard's width from the same 320 px preview, so it costs the browser no more than pursuit does.
-- State box: CAR FOLLOWING (red) or WALL FOLLOWING (solid ink), why, and the `target_hold` slider.
+- State box: Car following (red) or Wall following (solid ink), why, and the `target_hold` slider.
 
 The state box carries the live error vs setpoint chart under it. Both controllers report a normalized -1 to +1 error, so one axis serves the whole run; the strip along the bottom is red where the car follower was driving. Markers land at every parameter change. The chart is drawn from an even sample of the history rather than every row; the saved csv keeps all of them.
 
 Second row, full width:
 
-- Tune panel: the wallfollow settings and the pursuit settings in their original order, one group per column, all sliders (`NrTune.sliders`). A slider applies while it is dragged; the car clamps what it is sent and the slider follows.
+- Settings panel: the wallfollow settings and the pursuit settings in their original order, one group per column, all sliders (`NrTune.sliders`). A slider applies while it is dragged; the car clamps what it is sent and the slider follows.
 - Save writes the values the car is running now to the car profile's smartfollow.yaml; Load and Reset (top bar) re-read it.
 - Save log snapshots what is on the live chart to LogN.csv, including a state column. Load log defaults to the latest save, markers and the state strip included.
 
