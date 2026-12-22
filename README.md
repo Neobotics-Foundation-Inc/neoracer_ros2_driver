@@ -175,7 +175,7 @@ Networking is not one of the phases: it reconfigures WiFi and would drop an SSH-
 
 The lidar driver (package `lakibeam1`) is third-party and is not vendored in this repo. Phase 5 clones it from the [Neobotics fork](https://github.com/Neobotics-Foundation-Inc/Lakibeam_ROS2_Driver) at tag `v1.0-neobotics`, which carries the scan-health fixes described in [docs/lidar_scan_health.md](docs/lidar_scan_health.md). Override with `LAKI_REPO=` / `LAKI_PIN=` to test an unreleased revision.
 
-Phase 7 installs the student library and the labs named in `config/student_library.yaml`: the [library fork](https://github.com/Neobotics-Foundation-Inc/racecar-neo-library) at tag `v0.9.2-neobotics`, the library this driver release was tested with, read-only in `/opt/neoracer-os/library-<tag>/`, and the [labs](https://github.com/Neobotics-Foundation-Inc/neoracer-labs) at tag `v0.9.2-neobotics`, only on a car that has no labs folder yet. `racecar library install --tag <tag>` installs another library tag beside it. Without network, phase 7 goes on and names the command to run later: `racecar library install`. See [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library).
+Phase 7 installs the student library and the labs named in `config/student_library.yaml`: the [library fork](https://github.com/Neobotics-Foundation-Inc/racecar-neo-library) at tag `v0.9.2-neobotics`, the library this driver release was tested with, read-only in `/opt/neoracer-os/library-<tag>/`, and the [labs](https://github.com/Neobotics-Foundation-Inc/neoracer-labs) at tag `v0.9.2-neobotics`, only on a car that has no labs folder yet. `racecar library install --tag <tag> --no-labs` installs another library tag beside it and links that tag. Without `--no-labs`, the command also installs the labs again. The next setup run links the pinned tag again. Without network, phase 7 goes on and names the command to run later: `racecar library install`. See [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library).
 
 ## The `racecar` shell tool
 
@@ -213,7 +213,7 @@ racecar calibrate status    # what is calibrated on this car, when, and the valu
 racecar calibrate check     # each calibration against the live sensors
 
 racecar setup all           # every setup phase (--from N resumes, --skip N,M leaves out)
-racecar setup services      # install and enable the core units
+racecar setup services      # install the core units (enabled at first install)
 racecar setup networking    # WiFi AP + Ethernet + lidar subnet
 racecar update              # repo to latest main + full setup + service restart
 racecar update --labs       # ...and install the labs again; the old folder moves to ~/backups
@@ -504,7 +504,7 @@ racecar library --list              # valid folders in ~/jupyter_ws
 racecar library --select <folder>   # choose which library is on the Python path
 ```
 
-`racecar library install` moves an existing labs folder to `~/backups/YYYYMMDD_HHMMSS_neoracer-os-labs-<version>` before it installs the new one, so a student's work is kept; `racecar update --labs` runs that install. A library folder that is not the link moves to `~/backups` the same way, which is what the first install does on a car set up by an earlier release. Older library tags stay in `/opt/neoracer-os` for rollback. Both need internet. Setup does not delete old backup folders. Delete one when it is no longer needed.
+`racecar library install` moves an existing labs folder to `~/backups/YYYYMMDD_HHMMSS_neoracer-os-labs-<version>` before it installs the new one, so a student's work is kept; `racecar update --labs` runs that install. A library folder that is not the link moves to `~/backups` the same way. On a car set up by an earlier release, the first install moves the library folder there. Older library tags stay in `/opt/neoracer-os` for rollback. Both need internet. Setup does not delete old backup folders. Delete one when it is no longer needed.
 
 `racecar library --select <folder>` chooses which library Python imports: `neoracer-os`, or another `~/jupyter_ws` folder with a `library/` and `labs/` pair copied from a computer. The first install selects `neoracer-os` when nothing is selected.
 
