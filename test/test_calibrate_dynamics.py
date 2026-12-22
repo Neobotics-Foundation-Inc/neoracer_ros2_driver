@@ -153,6 +153,27 @@ class TestKeys:
         assert md.motor_mps(1.0 / 6.0) == pytest.approx(1.0)
 
 
+class TestBagGuard:
+    def test_a_bag_without_odometry_is_named(self, md, monkeypatch, tmp_path):
+        import importlib
+        import sys
+        from types import SimpleNamespace
+
+        class Reader:
+            def has_next(self):
+                return False
+
+        bags = importlib.import_module('neoracer_ros2_driver.bags')
+        monkeypatch.setattr(bags, 'open_reader', lambda path: (Reader(), {}))
+        utilities = SimpleNamespace(get_message=None)
+        serialization = SimpleNamespace(deserialize_message=None)
+        monkeypatch.setitem(sys.modules, 'rclpy.serialization', serialization)
+        monkeypatch.setitem(sys.modules, 'rosidl_runtime_py', SimpleNamespace(utilities=utilities))
+        monkeypatch.setitem(sys.modules, 'rosidl_runtime_py.utilities', utilities)
+        with pytest.raises(ValueError, match='run7: no /odom/integrated recorded; drive the run'):
+            md.read_bag(tmp_path / 'run7')
+
+
 class TestArming:
     def test_a_switch_left_down_does_not_arm(self, md):
         arming = md.Arming()
