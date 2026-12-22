@@ -426,10 +426,10 @@ def run_steps(steps: list[Step]) -> int:
             print(f'      {key}: {old} -> {fmt(after.get(key, "?"))}')
 
     if any(outcome == 'done' for _, outcome, *_ in results):
-        restart = [*shlex.split(os.environ.get('RACECAR_SUDO', 'sudo')), *systemctl()]
-        restart += ['restart', TELEOP_UNIT]
+        # The sudoers drop-in (scripts/sudoers.d-neoracer) lets the racecar
+        # user restart teleop with no password; -n fails instead of asking.
+        restart = ['sudo', '-n', *systemctl(), 'restart', TELEOP_UNIT]
         print()
-        print('  Restarting teleop uses sudo, which may ask for your password.')
         if ask('Restart teleop now? [y/N] ') == 'y':
             subprocess.run(restart, check=False)
         else:

@@ -151,6 +151,35 @@ racecar setup networking
 
 Run this from a wired session or the console. It reconfigures the WiFi interface and will drop SSH-over-WiFi. See [Networking (optional)](#networking-optional).
 
+### 7. Car setup
+
+`racecar setup car` takes the car the rest of the way. Run it in a terminal on the car.
+
+```sh
+racecar setup car             # the checklist, then the next open step
+racecar setup car status      # the checklist only
+racecar setup car STEP        # run one step again
+racecar setup car done STEP   # mark a step done by hand
+```
+
+The steps, in order:
+
+| Step | What it does |
+|---|---|
+| `identity` | Asks the car's name and an optional nickname; the hostname stays as it is |
+| `hardware` | Checks every device answers and names what to plug in (`racecar status --section devices`) |
+| `access_point` | Checks that the `neoracer-ap` connection is up. The access point is optional: `racecar setup networking` (step 6) sets it up, and `racecar setup car done access_point` closes the step without it |
+| `reboot` | Reads done: nothing on the NeoRacer waits for a reboot after the one in step 5 |
+| `firmware` | Reads the drive board's firmware version from the controller (`/controller/firmware`); the driver never flashes the board |
+| `extras` | Installs the student library and labs if missing (`racecar library install`, which uses sudo and may ask for your password) |
+| `measurements` | Keeps the stock geometry, or takes your measurements into the profile's `params/frames.yaml` |
+| `calibration` | Runs `racecar calibrate`, then `racecar calibrate check` |
+| `health` | Runs `racecar health` |
+| `record` | The car record (parts and labels), with the stock build as defaults |
+| `finish` | Backs up the profile to the data root and prints `racecar status` |
+
+Each step checks the car first, so a step already done shows as done and the tool can stop and start again at any point. The state and the car record are kept in the profile's `car.yaml`. The 8080 home page shows how many steps are open, above the apps, and locks nothing: every app stays open whatever the checklist says. Upstream's checklist also sets a car number and the hostname, sets up an NVMe drive, checks the ESC and flashes the board and camera firmware; the NeoRacer has none of those steps.
+
 ### What `setup_all.sh` does
 
 Eight phases, all under `scripts/`:
@@ -213,6 +242,7 @@ racecar calibrate status    # what is calibrated on this car, when, and the valu
 racecar calibrate check     # each calibration against the live sensors
 
 racecar setup all           # every setup phase (--from N resumes, --skip N,M leaves out)
+racecar setup car           # guided first setup: the checklist, then the next open step
 racecar setup services      # install the core units (enabled at first install)
 racecar setup networking    # WiFi AP + Ethernet + lidar subnet
 racecar update              # repo to latest main + full setup + service restart
@@ -685,7 +715,7 @@ Remove the key and restart teleop to lift it. Manual driving with the mode switc
 
 The battery guard's settings work the same way: `params/battery.yaml` in the car profile, under `battery_guard:` and `ros__parameters:`, overrides any key of `config/battery.yaml`, and `sudo systemctl restart neoracer-battery-guard.service` applies it. The keys that act on the NeoRacer: `cells` (3; 0 reads the count from the first voltage, which on USB power alone would fix it at 1), `warn_cell_volts` and `floor_cell_volts` (the two levels, per cell), `stale_sec`, `plausible_min_cell_volts` and `plausible_max_cell_volts` (readings outside them never warn). Upstream's curve, load correction, capacity, learner and minutes-left keys need a current reading, which the board does not give, so they set nothing here. `shutdown_enabled` is false, and the guard has no shutdown sequence, so true changes nothing.
 
-The car profile's `car.yaml` holds the car's name, the extra names the apps answer to (`web_hosts`, see [Web dashboard](#web-dashboard)) and one setting of the [terminal app](#terminal-app): by default its login answers only from the car's access point, and `terminal: {allow_lan: true}` opens it to every network the car is on. `racecar service restart terminal` applies a change, and removing the key and restarting the app closes it again. The login sends the password over plain HTTP, so open it only on a network you trust.
+The car profile's `car.yaml` holds the car's name and nickname, the setup checklist and the car record ([Car setup](#7-car-setup)), the extra names the apps answer to (`web_hosts`, see [Web dashboard](#web-dashboard)) and one setting of the [terminal app](#terminal-app): by default its login answers only from the car's access point, and `terminal: {allow_lan: true}` opens it to every network the car is on. `racecar service restart terminal` applies a change, and removing the key and restarting the app closes it again. The login sends the password over plain HTTP, so open it only on a network you trust.
 
 ## Troubleshooting
 
