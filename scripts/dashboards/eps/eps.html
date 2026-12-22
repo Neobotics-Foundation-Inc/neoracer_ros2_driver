@@ -195,7 +195,7 @@ let last = null;
 function send(path, body) { return NrApi.post(path, body).then(() => state.now()); }
 function label(result) { return send('/episode/label', { result }); }
 function saveTune() { send('/save').then(() => toast('Saved to the car profile.')); }
-function loadTune() { send('/load').then(() => toast('Loaded.')); }
+function loadTune() { send('/load'); }
 
 const INIT_KEYS = ['kp', 'kd', 'speed_kp', 'speed_kd', 'start_speed',
                    'width', 'window', 'side_weight', 'lookahead'];

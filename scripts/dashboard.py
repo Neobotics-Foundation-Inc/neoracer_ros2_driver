@@ -54,9 +54,9 @@ APPS: list[dict[str, Any]] = apps.all_apps()
 # restarts teleop. Autonomy is its own unit, started from the map viewer.
 FEATURES: list[dict[str, Any]] = [
     {'id': 'camera', 'name': 'Camera', 'icon': 'camera',
-     'desc': 'Turn the USB camera on or off'},
+     'desc': 'USB camera'},
     {'id': 'detections', 'name': 'Detections', 'icon': 'target',
-     'desc': 'Turn the YOLO detection node on or off'},
+     'desc': 'YOLO object detection'},
     {'id': 'autonomy', 'name': 'Autonomy', 'icon': 'radar',
      'desc': 'Mapping or localization'},
 ]

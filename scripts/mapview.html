@@ -393,7 +393,7 @@ function showBanner() {
   else if (sys.throttled_this_run && sys.throttled_this_run.length) msg = { text: 'Over-current throttling during this run. Check the battery and its connector. This run is not valid.', kind: 'bad' };
   else if (sys.temp_c != null && sys.hot_c != null && sys.temp_c >= sys.hot_c) msg = { text: `Jetson is hot (${sys.temp_c.toFixed(0)} \u00b0C).`, kind: 'warn' };
   // With the mode switch UP the sticks drive through the firmware, whose only cap is the speed switch's.
-  else if (s.mode === 'mapping') msg = { text: 'Mapping: keep the speed switch UP (slow). Turn gently to prevent map blur.', kind: 'warn' };
+  else if (s.mode === 'mapping') msg = { text: 'Keep the speed switch UP (slow). Turn gently.', kind: 'warn' };
   else if (s.mode === 'localization' && !localized()) msg = { text: 'Drive slowly until localized.', kind: 'warn' };
   b.textContent = msg ? msg.text : '';
   b.className = msg ? `show ${msg.kind}` : '';

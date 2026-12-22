@@ -729,9 +729,7 @@ scripts/setup_networking.sh (Wi-Fi AP + Ethernet dual-IP + Lakibeam subnet).
   --show   print current persisted overrides and exit
   --reset  delete the saved settings and the access point connection
            (asks first over SSH through the access point)
-Persistence runs BEFORE --show or --reset, so
-  racecar setup networking --ssid=foo --show
-saves foo, then prints the new file contents.
+--show after other flags prints the new values.
 WARNING: this reconfigures Wi-Fi. If you're SSH'd over Wi-Fi, run from a
 wired session or the console instead.
 __RC_NET_HELP__

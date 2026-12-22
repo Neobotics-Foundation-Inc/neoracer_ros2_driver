@@ -353,7 +353,7 @@ NrApi.poll('/state', 120, (d) => {
   detToggle.disabled = !d.params.detections_topic;
   $('detswitch').title = !d.params.detections_topic
     ? 'No detector set up'
-    : !d.det_ok ? 'No detections. Turn detections on from the apps page (inference is off at boot)'
+    : !d.det_ok ? 'No detections. Turn detections on from the apps page'
       : `${d.dets.length} detection${d.dets.length === 1 ? '' : 's'} at ${d.det_fps} Hz`;
   drawOverlay();
 

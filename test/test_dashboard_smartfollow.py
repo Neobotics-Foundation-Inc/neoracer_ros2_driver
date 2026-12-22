@@ -434,7 +434,7 @@ def test_a_car_profile_block_merges_over_the_defaults(params):
     assert sf._params['wall_kd'] == 4.0  # the rest of the block from the defaults
     assert sf._params['car_angle_kp'] == 1.0
     assert sf._params['target_hold'] == 1.0
-    assert [m[1] for m in sf._marks] == ['yaml load']
+    assert [m[1] for m in sf._marks] == ['Settings loaded']
 
 
 def test_logs_go_to_the_data_root(data_root_dir, monkeypatch):

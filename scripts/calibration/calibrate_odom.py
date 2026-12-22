@@ -716,9 +716,9 @@ class OdomCalibrator(CalibratorNode):
         log_block(log, result_lines(rows))
         if not scale_ok(scale):
             log.error(
-                f'Gyro scale {scale:.3f} is outside 0.8 to 1.25. The ESP32 sends the gyro '
-                'in rad/s, so check imu.accel_gyro_axis_order, imu.accel_gyro_axis_sign '
-                'and odometry.yaw_rate_axis, and that the car turned as many times as asked.'
+                f'Gyro scale {scale:.3f} is outside 0.8 to 1.25. Check imu.accel_gyro_axis_order, '
+                'imu.accel_gyro_axis_sign and odometry.yaw_rate_axis, and that the car turned '
+                'as many times as asked.'
             )
             return None
         if self.source == 'integrated':
