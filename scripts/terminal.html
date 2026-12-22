@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Terminal · NeoRacer</title>
-<link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v={{asset}}">
-<script src="/ui/theme.js?v={{asset}}"></script>
-<script src="/ui/ui.js?v={{asset}}"></script>
-<script src="/ui/api.js?v={{asset}}"></script>
-<script src="/ui/battery.js?v={{asset}}" defer></script>
+<link rel="icon" href="ui/brand/n-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/neoracer.css?v={{asset}}">
+<script src="ui/theme.js?v={{asset}}"></script>
+<script src="ui/ui.js?v={{asset}}"></script>
+<script src="ui/api.js?v={{asset}}"></script>
+<script src="ui/battery.js?v={{asset}}" defer></script>
 <style>
   html, body { height: 100%; }
   body { display: flex; flex-direction: column; overflow: hidden; }
@@ -50,8 +50,8 @@
 <body>
 <header class="nr-header">
   <a class="nr-logo" href="/" aria-label="NeoRacer terminal">
-    <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
-    <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
+    <img class="for-dark" src="ui/brand/neoracer-logo-reversed.svg" alt="">
+    <img class="for-light" src="ui/brand/neoracer-logo.svg" alt="">
   </a>
   <span class="nr-divider"></span>
   <h1 class="nr-title">Terminal</h1>
@@ -65,7 +65,7 @@
     <button class="nr-btn quiet small" id="reset" title="Close all but Terminal 1">Reset</button>
     <button class="nr-btn quiet small" id="font-down" title="Smaller text">A-</button>
     <button class="nr-btn quiet small" id="font-up" title="Larger text">A+</button>
-    <form method="post" action="/logout"><button class="nr-btn quiet small" type="submit">Log out</button></form>
+    <form method="post" action="logout"><button class="nr-btn quiet small" type="submit">Log out</button></form>
     <div class="nr-seg" role="group" aria-label="Theme">
       <button type="button" data-theme-pick="dark">Dark</button>
       <button type="button" data-theme-pick="light">Light</button>
@@ -138,7 +138,7 @@ function makePane(id) {
     <button data-act="close" title="Close (Ctrl+Shift+D)">Close</button></div>`;
   const frame = document.createElement('iframe');
   frame.title = 'Terminal';
-  frame.src = `/pane/${id}/`;
+  frame.src = `pane/${id}/`;
   el.append(frame);
   el.querySelector('.bar').onclick = (ev) => {
     const act = ev.target.dataset && ev.target.dataset.act;
@@ -289,7 +289,7 @@ async function closePane(id) {
   layout = removePane(layout, id);
   render();
   await save();
-  post('/api/pane/close', { id });
+  post('api/pane/close', { id });
 }
 async function reset() {
   const [keep, ...rest] = ids(layout);
@@ -300,7 +300,7 @@ async function reset() {
   maximized = null;
   render();
   await save();
-  for (const id of rest) post('/api/pane/close', { id });
+  for (const id of rest) post('api/pane/close', { id });
 }
 $('reset').onclick = reset;
 function toggleMax(id) {
@@ -332,7 +332,7 @@ function download(name, text, type) {
 }
 async function exportText(id) {
   try {
-    const r = await post('/api/scrollback', { id, title: titleOf(id) });
+    const r = await post('api/scrollback', { id, title: titleOf(id) });
     const o = await r.json();
     if (!r.ok) { say(o.message); return; }
     download(o.name, o.text, 'text/plain');
@@ -356,7 +356,7 @@ function renderPresets() {
 }
 async function loadPresets() {
   try {
-    const r = await fetch('/api/presets');
+    const r = await fetch('api/presets');
     if (r.ok) { presets = await r.json(); renderPresets(); }
   } catch (err) { say(LOST); }
 }
@@ -382,7 +382,7 @@ async function applyPreset(name, kind) {
   toggleMenu(false);
   if (!confirm(`Replace the open terminals with ${name}?`)) return;
   try {
-    const r = await post('/api/presets/apply', { name, kind });
+    const r = await post('api/presets/apply', { name, kind });
     const o = await r.json();
     if (r.ok) { maximized = null; adopt(o); } else say(o.message || 'Could not open the preset.');
   } catch (err) { say(LOST); }
@@ -393,7 +393,7 @@ async function savePreset() {
   if (!name || !name.trim()) return;
   if (presets.user.some((p) => p.name === name.trim()) && !confirm(`Replace the preset ${name.trim()}?`)) return;
   try {
-    const r = await post('/api/presets/save', { name: name.trim(), layout });
+    const r = await post('api/presets/save', { name: name.trim(), layout });
     if (r.ok) { presets = await r.json(); renderPresets(); }
     else say((await r.json()).message);
   } catch (err) { say(LOST); }
@@ -401,7 +401,7 @@ async function savePreset() {
 async function deletePreset(name) {
   if (!confirm(`Delete ${name}?`)) return;
   try {
-    const r = await post('/api/presets/delete', { name });
+    const r = await post('api/presets/delete', { name });
     if (r.ok) { presets = await r.json(); renderPresets(); }
   } catch (err) { say(LOST); }
 }
@@ -411,7 +411,7 @@ $('import-file').onchange = async () => {
   if (!file) return;
   try {
     const list = JSON.parse(await file.text());
-    const r = await post('/api/presets/import', { presets: list });
+    const r = await post('api/presets/import', { presets: list });
     const o = await r.json();
     if (r.ok) { presets = o; renderPresets(); } else say('That file has no presets.');
   } catch (err) { say('That file has no presets.'); }
@@ -424,7 +424,7 @@ async function post(path, body) {
 }
 async function save() {
   try {
-    const r = await post('/api/layout', { version, layout });
+    const r = await post('api/layout', { version, layout });
     const state = await r.json();
     if (r.ok || r.status === 409) adopt(state);
     if (r.status === 409) say('Changed on another device.');
@@ -438,7 +438,7 @@ function adopt(state) {
 async function poll() {
   if (dragging) return;
   try {
-    const r = await fetch('/api/layout');
+    const r = await fetch('api/layout');
     if (r.status === 401) { location.reload(); return; }
     const state = await r.json();
     if (state.version !== version) adopt(state);

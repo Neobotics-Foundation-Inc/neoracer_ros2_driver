@@ -13,7 +13,7 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   // Hidden from screen readers, as the 8080 page's icons were: the word beside it is read.
-  const icon = (name, cls = 'nr-icon') => `<svg class="${cls}" aria-hidden="true"><use href="/ui/icons.svg?v={{asset}}#${esc(name)}"/></svg>`;
+  const icon = (name, cls = 'nr-icon') => `<svg class="${cls}" aria-hidden="true"><use href="ui/icons.svg?v={{asset}}#${esc(name)}"/></svg>`;
   const STATUS_ICON = { ok: 'check', warn: 'alert', err: 'cross', off: 'info', info: 'info' };
   // kind: ok | warn | err | off, each with its icon and word. The NeoRacer's
   // pill is the badge; its nr-status is a whole box.

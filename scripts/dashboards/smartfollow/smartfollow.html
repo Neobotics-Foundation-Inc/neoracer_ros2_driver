@@ -4,17 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Smart Follow · NeoRacer</title>
-<link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v={{asset}}">
-<script src="/ui/theme.js?v={{asset}}"></script>
-<script src="/ui/battery.js?v={{asset}}" defer></script>
-<script src="/ui/lost.js?v={{asset}}" defer></script>
-<script src="/ui/charts.js?v={{asset}}"></script>
-<script src="/ui/ui.js?v={{asset}}"></script>
-<script src="/ui/api.js?v={{asset}}"></script>
-<script src="/ui/tune.js?v={{asset}}"></script>
-<script src="/ui/logs.js?v={{asset}}"></script>
-<script src="/ui/lidar.js?v={{asset}}"></script>
+<link rel="icon" href="ui/brand/n-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/neoracer.css?v={{asset}}">
+<script src="ui/theme.js?v={{asset}}"></script>
+<script src="ui/battery.js?v={{asset}}" defer></script>
+<script src="ui/lost.js?v={{asset}}" defer></script>
+<script src="ui/charts.js?v={{asset}}"></script>
+<script src="ui/ui.js?v={{asset}}"></script>
+<script src="ui/api.js?v={{asset}}"></script>
+<script src="ui/tune.js?v={{asset}}"></script>
+<script src="ui/logs.js?v={{asset}}"></script>
+<script src="ui/lidar.js?v={{asset}}"></script>
 <style>
   /* This page only. The shared pieces are in /ui/neoracer.css. */
   #chart { height: 160px; }
@@ -31,8 +31,8 @@
 <body>
 <header class="nr-header">
   <a class="nr-logo" href="/" aria-label="NeoRacer, back to the apps page">
-    <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
-    <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
+    <img class="for-dark" src="ui/brand/neoracer-logo-reversed.svg" alt="">
+    <img class="for-light" src="ui/brand/neoracer-logo.svg" alt="">
   </a>
   <span class="nr-divider"></span>
   <h1 class="nr-title">Smart Follow</h1>
@@ -65,8 +65,8 @@
     <div class="nr-view nr-lidar">
       <canvas id="lidar" width="560" height="560"></canvas>
       <div class="nr-zoom">
-        <button type="button" class="nr-btn" onclick="lidar.zoom(1 / 1.25)" aria-label="Zoom in"><svg class="nr-icon"><use href="/ui/icons.svg#plus"/></svg></button>
-        <button type="button" class="nr-btn" onclick="lidar.zoom(1.25)" aria-label="Zoom out"><svg class="nr-icon"><use href="/ui/icons.svg#minus"/></svg></button>
+        <button type="button" class="nr-btn" onclick="lidar.zoom(1 / 1.25)" aria-label="Zoom in"><svg class="nr-icon"><use href="ui/icons.svg#plus"/></svg></button>
+        <button type="button" class="nr-btn" onclick="lidar.zoom(1.25)" aria-label="Zoom out"><svg class="nr-icon"><use href="ui/icons.svg#minus"/></svg></button>
       </div>
       <span class="cap">Range <span id="lidarRange">4.0</span> m</span>
     </div>
@@ -145,9 +145,9 @@ const carForm = NrTune.sliders($('carform'), CAR);
 const holdForm = NrTune.sliders($('holdform'), HOLD);
 let last = null;
 
-function saveTune() { post('/save').then(() => NrUi.toast('Saved to the car profile.')); }
-function loadTune() { post('/load'); }
-function reset() { post('/load'); }
+function saveTune() { post('save').then(() => NrUi.toast('Saved to the car profile.')); }
+function loadTune() { post('load'); }
+function reset() { post('load'); }
 
 // ---- lidar: the scan, plus the search arc and the heading the gap follower picked ----
 const lidar = NrLidar.view($('lidar'), $('lidarRange'));
@@ -170,7 +170,7 @@ function drawLidar(scan, ov, active) {
 const cam = $('cam'), ctx = cam.getContext('2d'), img = new Image();
 const BOX_TEXT = '#FFFFFF';  // over the picture, in both themes
 img.onload = drawCam;
-NrUi.frames(img, '/frame', 160);
+NrUi.frames(img, 'frame', 160);
 
 function drawCam() {
   ctx.drawImage(img, 0, 0, cam.width, cam.height);
@@ -217,7 +217,7 @@ function beat(ok) {
 }
 
 // lidar publishes about 30 Hz; the arbiter 15 Hz. Poll faster than either.
-NrApi.poll('/state', 120, (d) => {
+NrApi.poll('state', 120, (d) => {
   beat(true);
   last = d;
   const car = d.state === 'car', ov = d.overlay || {};

@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Map · NeoRacer</title>
-<link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v={{asset}}">
-<script src="/ui/theme.js?v={{asset}}"></script>
-<script src="/ui/ui.js?v={{asset}}"></script>
-<script src="/ui/api.js?v={{asset}}"></script>
-<script src="/ui/battery.js?v={{asset}}" defer></script>
+<link rel="icon" href="ui/brand/n-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/neoracer.css?v={{asset}}">
+<script src="ui/theme.js?v={{asset}}"></script>
+<script src="ui/ui.js?v={{asset}}"></script>
+<script src="ui/api.js?v={{asset}}"></script>
+<script src="ui/battery.js?v={{asset}}" defer></script>
 <style>
 :root {
   /* Map colors, read by the script. They stay the same in both themes, as in
@@ -77,9 +77,9 @@ main.maps-open #hint { left: calc(min(340px, 80%) + var(--nr-space-3)); }
 </head>
 <body>
 <header class="nr-header" id="head">
-  <a class="nr-logo" href="/" aria-label="NeoRacer, the apps page on port 8080">
-    <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
-    <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
+  <a class="nr-logo" href="/" aria-label="NeoRacer, the apps page">
+    <img class="for-dark" src="ui/brand/neoracer-logo-reversed.svg" alt="">
+    <img class="for-light" src="ui/brand/neoracer-logo.svg" alt="">
   </a>
   <span class="nr-divider"></span>
   <h1 class="nr-title">Map</h1>
@@ -101,10 +101,10 @@ main.maps-open #hint { left: calc(min(340px, 80%) + var(--nr-space-3)); }
   <div id="hint" class="nr-small"></div>
   <aside id="maps"><div class="top"><h2>Maps</h2><button class="nr-btn quiet small" id="mapsclose">Close</button></div><div id="maplist"></div></aside>
   <div id="tools">
-    <button class="nr-btn" id="zin" title="Zoom in" aria-label="Zoom in"><svg class="nr-icon"><use href="/ui/icons.svg?v={{asset}}#plus"/></svg></button>
-    <button class="nr-btn" id="zout" title="Zoom out" aria-label="Zoom out"><svg class="nr-icon"><use href="/ui/icons.svg?v={{asset}}#minus"/></svg></button>
-    <button class="nr-btn" id="center" title="Center on the car" aria-label="Center on the car"><svg class="nr-icon"><use href="/ui/icons.svg?v={{asset}}#target"/></svg></button>
-    <button class="nr-btn" id="cleartrail" title="Clear trail" aria-label="Clear trail"><svg class="nr-icon"><use href="/ui/icons.svg?v={{asset}}#eraser"/></svg></button>
+    <button class="nr-btn" id="zin" title="Zoom in" aria-label="Zoom in"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#plus"/></svg></button>
+    <button class="nr-btn" id="zout" title="Zoom out" aria-label="Zoom out"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#minus"/></svg></button>
+    <button class="nr-btn" id="center" title="Center on the car" aria-label="Center on the car"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#target"/></svg></button>
+    <button class="nr-btn" id="cleartrail" title="Clear trail" aria-label="Clear trail"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#eraser"/></svg></button>
   </div>
 </main>
 <div id="job"><span id="jobtitle"></span><button class="nr-btn quiet small" id="jobmore">Show output</button><pre class="nr-code" id="joblines"></pre></div>
@@ -342,7 +342,7 @@ $('center').onclick = () => {
 };
 
 $('cleartrail').onclick = async () => {
-  try { await NrApi.post('/api/trail/clear'); } catch (err) { /* the next poll shows it */ }
+  try { await NrApi.post('api/trail/clear'); } catch (err) { /* the next poll shows it */ }
   trail = { id: -1, from: 0, points: [] };
   draw();
 };
@@ -364,7 +364,7 @@ async function finishPose(x, y, yaw) {
   if (purpose === 'set') {
     if (!confirm(`Set the car's pose to ${text}?`)) { poseTool.start = poseTool.end = null; draw(); return; }
     poseTool = null; hint('');
-    report(await post('/api/pose', { x, y, yaw }));
+    report(await post('api/pose', { x, y, yaw }));
   } else {
     const req = pending;
     if (!confirm(`Start mapping "${req.name}" from "${req.source}" with the car at ${text}?`)) {
@@ -403,10 +403,10 @@ async function action(body) {
   // Mapping and localization run without the driving apps; their names come from the car.
   if (body.action === 'start' || body.action === 'load') {
     let driving = [];
-    try { driving = (await (await fetch('/api/driving', { cache: 'no-store' })).json()).apps || []; } catch (err) { /* the car stops them anyway */ }
+    try { driving = (await (await fetch('api/driving', { cache: 'no-store' })).json()).apps || []; } catch (err) { /* the car stops them anyway */ }
     if (driving.length && !confirm(`Close ${driving.join(' and ')} and continue?`)) return { ok: false };
   }
-  const r = await post('/api/action', body);
+  const r = await post('api/action', body);
   if (!r.ok) report(r);
   poll();
   return r;
@@ -438,7 +438,7 @@ function render() {
     f.append(button('Set pose', '', () => startPoseTool('set'), running, 'map'));
     f.append(button('Find me', '', async () => {
       if (!confirm('Search the whole map for the car?')) return;
-      report(await post('/api/find', {}));
+      report(await post('api/find', {}));
     }, running || s.localizer !== 'amcl', 'target'));
     f.append(button('Stop', 'danger', () => { if (confirm('Stop localization?')) action({ action: 'stop' }); }, running, 'stop'));
   } else {
@@ -460,7 +460,7 @@ function openStart(source) {
 $('startcancel').onclick = () => $('startsheet').classList.remove('show');
 async function nameTaken(name) {
   try {
-    const data = await (await fetch('/api/maps', { cache: 'no-store' })).json();
+    const data = await (await fetch('api/maps', { cache: 'no-store' })).json();
     return data.maps.some((m) => m.name === name);
   } catch (err) { return false; }
 }
@@ -475,7 +475,7 @@ $('startgo').onclick = async () => {
     replace = true;
   }
   if (source) {
-    preview = await fetchGrid(`/api/saved?name=${encodeURIComponent(source)}`);
+    preview = await fetchGrid(`api/saved?name=${encodeURIComponent(source)}`);
     if (!preview) { flash(`Could not read ${source}.`, 'bad'); return; }
     fit(preview); pending = { name, source, replace }; startPoseTool('extend'); draw();
     return;
@@ -491,7 +491,7 @@ async function openMaps() {
   mapsOpen = true;
   document.querySelector('main').classList.add('maps-open');
   render(); draw();
-  const res = await fetch('/api/maps', { cache: 'no-store' });
+  const res = await fetch('api/maps', { cache: 'no-store' });
   const data = await res.json();
   const list = $('maplist'); list.replaceChildren();
   if (!data.maps.length) { list.textContent = 'No maps'; return; }
@@ -499,7 +499,7 @@ async function openMaps() {
   for (const m of data.maps) {
     const row = document.createElement('div'); row.className = 'map';
     const img = document.createElement('img'); img.loading = 'lazy'; img.alt = '';
-    img.src = `/api/thumb?name=${encodeURIComponent(m.name)}&t=${encodeURIComponent(m.saved)}`;
+    img.src = `api/thumb?name=${encodeURIComponent(m.name)}&t=${encodeURIComponent(m.saved)}`;
     const info = document.createElement('div'); info.className = 'info';
     info.innerHTML = '<div class="name"></div><div class="nr-small nr-muted"></div><div class="acts"></div>';
     info.querySelector('.name').textContent = m.name + (m.note ? ` (${m.note})` : '');
@@ -563,7 +563,7 @@ async function waitForJob() {
   for (;;) {
     await new Promise((res) => setTimeout(res, 300));
     try {
-      const j = (await (await fetch('/api/state', { cache: 'no-store' })).json()).job || {};
+      const j = (await (await fetch('api/state', { cache: 'no-store' })).json()).job || {};
       if (!j.running) return j.code === 0;
     } catch (err) { /* keep waiting */ }
   }
@@ -611,7 +611,7 @@ async function poll() {
   busy = true;
   try {
     const next = trail.from + trail.points.length;
-    const res = await fetch(`/api/state?trail_from=${next}&trail_id=${trail.id}`, { cache: 'no-store' });
+    const res = await fetch(`api/state?trail_from=${next}&trail_id=${trail.id}`, { cache: 'no-store' });
     const s = await res.json();
     const t = s.trail;
     // The server sends the points from `next` on, or the whole trail after a restart.
@@ -621,7 +621,7 @@ async function poll() {
     lostContact = false;
     if (s.map_version && s.map_version !== gridVersion) {
       gridVersion = s.map_version;
-      const g = await fetchGrid('/api/map');
+      const g = await fetchGrid('api/map');
       if (g) { grid = g; if (!view.fitted && !preview) fit(grid); }
     }
     if (!s.map_version) grid = null;

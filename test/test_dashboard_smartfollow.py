@@ -530,9 +530,9 @@ def test_a_car_slider_raised_after_stop_keeps_zero_until_a_new_detection(node, p
 def test_the_page_runs_on_the_kit_and_keeps_no_copy_of_its_own():
     text = (sf.BASE / 'smartfollow.html').read_text()
     for script in ('ui.js', 'api.js', 'tune.js', 'logs.js', 'lidar.js'):
-        assert f'/ui/{script}?v={{{{asset}}}}' in text, script
+        assert f'ui/{script}?v={{{{asset}}}}' in text, script
     # lidar.js reads the theme's colors through the kit, so ui.js loads first.
-    assert text.index('/ui/ui.js') < text.index('/ui/lidar.js')
+    assert text.index('ui/ui.js') < text.index('ui/lidar.js')
     for kit in (
         'NrApi.poll(',
         'NrLogs.mount(',

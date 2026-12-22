@@ -11,6 +11,10 @@
 #   name, icon, desc
 #               tile label, icon in scripts/web/icons.svg, hover tip
 #   port        where the app serves its page
+#   path        its name on the car's web server: http://<car>/<path>/ (port 80
+#               forwards to the port; setup_web.sh writes the nginx site)
+#   prefixed    the app itself serves under /<path>/ on its port too
+#               (JupyterLab's base_url); the others serve at / on their port
 #   group       the 8080 row: core, tools, or autonomy. Clear apps stops every
 #               app whose unit is not started at boot (units.CORE).
 #   unit        systemd unit without .service; leave it out for a tile that
@@ -25,6 +29,7 @@
 
 home:
   port: 8080
+  path: home
   unit: neoracer-dashboard
 
 apps:
@@ -32,6 +37,8 @@ apps:
     name: JupyterLab
     icon: notebook
     port: 8888
+    path: jupyter
+    prefixed: true
     group: core
     unit: neoracer-jupyter
     exclusive: false
@@ -42,6 +49,7 @@ apps:
     name: Terminal
     icon: terminal
     port: 8091
+    path: terminal
     group: tools
     unit: neoracer-terminal
     exclusive: false
@@ -52,6 +60,7 @@ apps:
     name: Wall Follow
     icon: wall
     port: 8081
+    path: wallfollow
     group: tools
     unit: neoracer-wallfollow
     exclusive: true
@@ -64,6 +73,7 @@ apps:
     name: Camera Label
     icon: tag
     port: 8082
+    path: camlabel
     group: tools
     unit: neoracer-camlabel
     exclusive: false
@@ -77,6 +87,7 @@ apps:
     name: Pure Pursuit
     icon: target
     port: 8083
+    path: pursuit
     group: tools
     unit: neoracer-pursuit
     exclusive: true
@@ -90,6 +101,7 @@ apps:
     name: Policy Search
     icon: refresh
     port: 8084
+    path: eps
     group: tools
     unit: neoracer-eps
     exclusive: true
@@ -102,6 +114,7 @@ apps:
     name: Smart Follow
     icon: merge
     port: 8085
+    path: smartfollow
     group: tools
     unit: neoracer-smartfollow
     exclusive: true
@@ -115,6 +128,7 @@ apps:
     name: Line Follow
     icon: line
     port: 8086
+    path: linefollow
     group: tools
     unit: neoracer-linefollow
     exclusive: true
@@ -128,6 +142,7 @@ apps:
     name: Web Teleop
     icon: gamepad
     port: 8087
+    path: webteleop
     group: tools
     unit: neoracer-webteleop
     exclusive: true
@@ -140,6 +155,7 @@ apps:
     name: Mapper
     icon: map
     port: 8088
+    path: mapper
     group: autonomy
     unit: neoracer-mapview
     exclusive: false

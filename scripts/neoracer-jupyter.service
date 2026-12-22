@@ -22,6 +22,8 @@ ExecStart=/bin/bash -c '\
         --notebook-dir=/home/racecar/jupyter_ws \
         --ServerApp.token="" \
         --ServerApp.password="" \
+        --ServerApp.base_url=/jupyter/ \
+        --ServerApp.jpserver_extensions=neoracer_jupyter_redirect=True \
         2>&1 | tee -a "$LOG_DIR/jupyter.log"'
 Restart=on-failure
 RestartSec=5
@@ -29,6 +31,9 @@ RestartSec=5
 # units. Hardcoding it missed /opt/ros/humble/local/lib/python3.10/dist-packages,
 # where rclpy actually lives, so notebooks could not import it.
 Environment=HOME=/home/racecar
+# scripts/jupyter: neoracer_jupyter_redirect, the server extension that sends
+# :8888/ and :8888/lab to /jupyter/. setup.bash adds the ROS paths in front.
+Environment=PYTHONPATH=/home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/jupyter
 WorkingDirectory=/home/racecar/jupyter_ws
 
 [Install]

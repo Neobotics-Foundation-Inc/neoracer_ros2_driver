@@ -41,6 +41,7 @@ PHASE_SCRIPTS = [
     'setup_ml.sh',
     'setup_jupyter.sh',
     'setup_services.sh',
+    'setup_web.sh',
 ]
 ORCHESTRATOR = 'setup_all.sh'
 # setup_services.sh runs it, so setup_all.sh does not name it.
@@ -591,7 +592,7 @@ class TestSetupAllPhases:
         assert out.count('skipped') == 2 and out.index('3:') < out.index('skipped')
 
     @pytest.mark.parametrize(
-        'args', [('--from',), ('--from', '0'), ('--from', '9'), ('--skip', 'x'), ('--bogus',)]
+        'args', [('--from',), ('--from', '0'), ('--from', '10'), ('--skip', 'x'), ('--bogus',)]
     )
     def test_bad_options_exit_2(self, args):
         assert self._run(*args).returncode == 2
@@ -612,6 +613,28 @@ def test_terminal_app_packages_are_installed_by_setup():
     text = read('setup_dev_tools.sh')
     for package in ('ttyd', 'python3-pampy', 'tmux'):
         assert f' {package}' in text, package
+
+
+class TestSetupWeb:
+    """setup_web.sh: nginx on port 80 with every app at /<name>/, from the registry."""
+
+    def test_installs_nginx_light_and_the_generated_site(self):
+        text = read('setup_web.sh')
+        assert 'sudo apt-get install -y nginx-light' in text
+        assert 'python3 "$PKG_DIR/neoracer_ros2_driver/apps.py" nginx > "$TMP_SITE"' in text
+        assert 'SITE=/etc/nginx/sites-available/neoracer' in text
+        assert 'ENABLED=/etc/nginx/sites-enabled/neoracer' in text
+        assert 'sudo rm -f /etc/nginx/sites-enabled/default' in text
+        assert text.index('sudo nginx -t') < text.index('sudo systemctl reload-or-restart nginx')
+        assert 'systemctl is-active --quiet neoracer-dashboard' in text
+        assert 'racecar_neo' not in text and 'racecar-dashboard' not in text
+
+    def test_is_the_last_phase_and_a_tool_command(self):
+        text = read(ORCHESTRATOR)
+        assert 'phase 9 bash "$SCRIPT_DIR/setup_web.sh"' in text
+        assert text.index('phase 8 ') < text.index('phase 9 ')
+        tool = read('racecar-tool.sh')
+        assert 'bash "$pkg_dir/scripts/setup_web.sh" "$@"' in tool
 
 
 class TestTerminalUnit:
@@ -1075,7 +1098,7 @@ class TestTreeAndLint:
             text = page.read_text()
             for word in ('Kernel', 'Barlow', 'Akzidenz', 'RACECAR Neo', '--rcn-', 'override.js'):
                 assert word not in text, f'{page.name}: {word}'
-            assert '/ui/neoracer.css' in text and '/ui/lost.js' in text
+            assert 'ui/neoracer.css' in text and 'ui/lost.js' in text
 
 
 def git(cwd, *args):

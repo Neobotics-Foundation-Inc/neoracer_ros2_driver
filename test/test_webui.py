@@ -155,8 +155,10 @@ def test_pages_link_shared_files_with_the_asset_version(webui):
     for page in (SCRIPTS / n for n in pages):
         text = page.read_text()
         for name in SHARED:
-            for link in re.findall(rf'"/ui/{re.escape(name)}[^"]*"', text):
-                assert link == f'"/ui/{name}?v={{{{asset}}}}"', (page.name, link)
+            for link in re.findall(rf'"ui/{re.escape(name)}[^"]*"', text):
+                assert link == f'"ui/{name}?v={{{{asset}}}}"', (page.name, link)
+        # Relative, so the page works under its name path and on its port.
+        assert '"/ui/' not in text and "'/api/" not in text, page.name
 
 
 @pytest.mark.parametrize(
@@ -167,6 +169,7 @@ def test_pages_link_shared_files_with_the_asset_version(webui):
         ('tune.js', 'NrTune'),
         ('logs.js', 'NrLogs'),
         ('joystick.js', 'NrJoystick'),
+        ('route.js', 'NrRoute'),
     ],
 )
 def test_kit_scripts_carry_the_tree_names(webui, name, global_name):
@@ -197,16 +200,16 @@ def test_app_pages_show_the_low_battery_banner(webui):
         *(f'dashboards/{name}/{html}' for name, html in LAB_PAGES),
     ]
     assert len(pages) == 11
-    tag = '<script src="/ui/battery.js?v={{asset}}" defer></script>'
+    tag = '<script src="ui/battery.js?v={{asset}}" defer></script>'
     for page in pages:
         assert tag in (SCRIPTS / page).read_text(), page
     home = (SCRIPTS / 'dashboard.html').read_text()
     assert (
-        '<script src="/ui/battery.js?v={{asset}}"></script>' in home and '<body data-home>' in home
+        '<script src="ui/battery.js?v={{asset}}"></script>' in home and '<body data-home>' in home
     )
     body, kind = webui.static_file('/ui/battery.js')
     assert kind.startswith('text/javascript')
-    assert b':8080/api/battery' in body and b'nr-banner' in body
+    assert b"NrRoute.app('home', 'api/battery')" in body and b'nr-banner' in body
     assert b'window.NrBattery = api;' in body and b"hasAttribute('data-home')" in body
     for level, word in ((b"'warn'", b'Low battery'), (b"'floor'", b'Charge now')):
         assert level in body and word in body
@@ -217,8 +220,8 @@ def test_app_pages_show_the_low_battery_banner(webui):
 
 def test_the_health_page_shows_the_logo_for_each_theme():
     text = (SCRIPTS / 'health.html').read_text()
-    assert 'class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg"' in text
-    assert 'class="for-light" src="/ui/brand/neoracer-logo.svg"' in text
+    assert 'class="for-dark" src="ui/brand/neoracer-logo-reversed.svg"' in text
+    assert 'class="for-light" src="ui/brand/neoracer-logo.svg"' in text
     assert 'data-theme-pick="dark"' in text and 'data-theme-pick="light"' in text
 
 
@@ -256,7 +259,7 @@ class TestFill:
         page.write_text('<body><main></main></body>')
         text = webui.read_page(page)
         for name in ('footer.js', 'home.js'):
-            assert text.index(f'/ui/{name}?v={webui.ASSET_VERSION}') < text.index('</body>')
+            assert text.index(f'ui/{name}?v={webui.ASSET_VERSION}') < text.index('</body>')
         bare = tmp_path / 'bare.html'
         bare.write_text('<main></main>')
         assert webui.read_page(bare).endswith(
@@ -270,7 +273,7 @@ class TestFill:
     def test_home_shortcut_closes_the_tab_or_loads_the_home_page(self, webui):
         body, _ = webui.static_file('/ui/home.js')
         text = body.decode()
-        assert '{{' not in text and ':8080/' in text
+        assert '{{' not in text and "NrRoute.app('home')" in text
         assert "hasAttribute('data-home')" in text
         dashboard = (webui.WEB_DIR.parent / 'dashboard.html').read_text()
         assert '<body data-home>' in dashboard
@@ -303,7 +306,7 @@ class TestFill:
     def test_footer_script_gets_the_versions_and_home_port(self, webui):
         body, _ = webui.static_file('/ui/footer.js')
         text = body.decode()
-        assert '{{' not in text and ':8080/api/about' in text
+        assert '{{' not in text and "NrRoute.app('home', 'api/about')" in text
         assert f'Driver {webui.driver_version()}' in text
         assert 'NeoRacer OS' in text and 'Copyright' not in text
         assert 'racecar OS' not in text and 'Teensy' not in text
@@ -331,9 +334,9 @@ class TestFill:
     @pytest.mark.parametrize('name', ['battery.js', 'lost.js'])
     def test_shared_scripts_reach_the_home_page(self, webui, name):
         raw = (webui.WEB_DIR / name).read_text()
-        assert ':{{home}}/' in raw and ':8080/' not in raw
+        assert "NrRoute.app('home'" in raw and ':8080/' not in raw
         body, _ = webui.static_file(f'/ui/{name}')
-        assert b'{{' not in body and b':8080/' in body
+        assert b'{{' not in body
 
 
 class TestOwnHost:
@@ -736,7 +739,7 @@ class TestPageKit:
     def test_labs_use_the_shared_kit(self, name):
         text = _lab_page(name)
         for script in ('ui.js', 'api.js', 'tune.js', 'logs.js'):
-            assert f'/ui/{script}?v=' in text, script
+            assert f'ui/{script}?v=' in text, script
         for gone in (
             'function post(',
             'const $ = (id)',
@@ -776,7 +779,7 @@ class TestPageKit:
             'terminal.html',
         ):
             text = (SCRIPTS / page).read_text()
-            assert '/ui/ui.js?v={{asset}}' in text and '/ui/api.js?v={{asset}}' in text, page
+            assert 'ui/ui.js?v={{asset}}' in text and 'ui/api.js?v={{asset}}' in text, page
             for gone in ('const $ = (id)', "'Lost contact with the car.'", 'localStorage'):
                 assert gone not in text, (page, gone)
         # lidar.js reads the theme's colors through the kit, so its pages load ui.js first.
@@ -784,7 +787,7 @@ class TestPageKit:
         assert 'NrUi.token' in lidar and 'getComputedStyle' not in lidar
         for name in ('teleop', 'wallfollow'):
             text = _lab_page(name)
-            assert text.index('/ui/ui.js') < text.index('/ui/lidar.js'), name
+            assert text.index('ui/ui.js') < text.index('ui/lidar.js'), name
 
 
 def test_every_app_refuses_cross_site_posts():
@@ -813,7 +816,108 @@ def test_icon_links_carry_the_asset_version():
     for path in files:
         if path.parent.name in ('eps', 'pursuit', 'smartfollow'):
             continue
-        assert '/ui/icons.svg#' not in path.read_text(), path.name
+        assert 'ui/icons.svg#' not in path.read_text(), path.name
+
+
+TOP_PAGES = sorted(SCRIPTS.glob('*.html'))
+
+
+@pytest.mark.parametrize('page', TOP_PAGES, ids=lambda p: p.name)
+def test_import_map_addresses_resolve(page):
+    # An import map ignores an address that is not ./, ../, / or a full URL.
+    text = page.read_text()
+    for block in re.findall(r'<script type="importmap">(.*?)</script>', text, re.S):
+        for target in re.findall(r':\s*"([^"]+)"', block):
+            assert target.startswith(('./', '../', '/', 'http')), (page.name, target)
+
+
+def _handler(webui, peer='127.0.0.1', **headers):
+    h = object.__new__(webui.AppHandler)
+    h.client_address = (peer, 50000)
+    h.headers = headers
+    h.sent = []
+    h.send = lambda code, body, kind, headers=None: h.sent.append((code, kind, headers or {}))
+    return h
+
+
+class TestNamePaths:
+    def test_base_goes_right_after_head(self, webui):
+        out = webui.with_base('<html><head lang="en"><title>x</title></head></html>', '/mapper/')
+        head = '<html><head lang="en"><base href="/mapper/"><script src="ui/route.js?v='
+        assert out.startswith(head)
+        assert out.index('<base') < out.index('<title>')
+
+    def test_base_without_head(self, webui):
+        assert webui.with_base('<p>x</p>', '/').startswith('<base href="/">')
+
+    @pytest.mark.parametrize(
+        'value, expected',
+        [
+            (None, '/'),
+            ('/mapper/', '/mapper/'),
+            ('/mapper', '/'),
+            ('/a/b/', '/'),
+            ('/"><script>/', '/'),
+            ('//evil.example/', '/'),
+            ('/mapper/\n', '/'),
+        ],
+    )
+    def test_prefix_is_validated(self, webui, value, expected):
+        headers = {} if value is None else {'X-Forwarded-Prefix': value}
+        assert _handler(webui, **headers).prefix() == expected
+
+    @pytest.mark.parametrize(
+        'peer, forwarded, expected',
+        [
+            ('127.0.0.1', '10.42.0.5', '10.42.0.5'),
+            ('::1', '10.42.0.5', '10.42.0.5'),
+            ('10.42.0.5', '127.0.0.1', '10.42.0.5'),
+            ('127.0.0.1', 'not an address', '127.0.0.1'),
+            ('127.0.0.1', '', '127.0.0.1'),
+        ],
+    )
+    def test_client_ip_trusts_only_the_local_proxy(self, webui, peer, forwarded, expected):
+        assert _handler(webui, peer, **{'X-Real-IP': forwarded}).client_ip() == expected
+
+    def test_redirect_stays_under_the_prefix(self, webui):
+        h = _handler(webui, **{'X-Forwarded-Prefix': '/terminal/'})
+        h.redirect('/?e=locked', 303, {'Set-Cookie': 'a=b'})
+        code, _, headers = h.sent[0]
+        assert code == 303
+        assert headers == {'Location': '/terminal/?e=locked', 'Set-Cookie': 'a=b'}
+        h = _handler(webui)
+        h.redirect('login')
+        assert h.sent[0][2]['Location'] == '/login'
+
+    def test_route_script_gets_the_routes(self, webui):
+        body, kind = webui.static_file('/ui/route.js')
+        assert kind.startswith(('text/javascript', 'application/javascript'))
+        assert b'{{routes}}' not in body and b'"mapview": ["mapper"' in body
+        assert b'window.NrRoute = ' in body and b'Rcn' not in body
+
+    def test_page_carries_its_base_and_the_routes(self, webui, tmp_path):
+        # The page handler puts the base and route.js first; the footer and
+        # home scripts come last, as before, all relative.
+        page = tmp_path / 'p.html'
+        page.write_text('<html><head><title>x</title></head><body><main></main></body></html>')
+        h = _handler(webui, **{'X-Forwarded-Prefix': '/files/'})
+        sent = []
+        h.send = lambda code, body, kind, headers=None: sent.append((code, body, kind))
+        h.page(page)
+        code, body, kind = sent[0]
+        text = body.decode()
+        assert code == 200 and kind.startswith('text/html')
+        assert text.index('<base href="/files/">') < text.index('<title>')
+        assert f'<script src="ui/route.js?v={webui.ASSET_VERSION}">' in text
+        assert f'<script src="ui/footer.js?v={webui.ASSET_VERSION}" defer>' in text
+        assert '"/ui/' not in text
+
+
+@pytest.mark.parametrize('host', ['10.42.0.1', '192.168.10.100', 'neoracer.local'])
+def test_port_80_pages_are_same_origin(webui, host):
+    # nginx passes Host without a port; the browser's Origin on port 80 has none either.
+    assert webui.same_origin(f'http://{host}', host)
+    assert not webui.same_origin('http://other.local', host)
 
 
 def test_refuse_cross_site(webui):

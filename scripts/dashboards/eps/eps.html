@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Episodic Policy Search · NeoRacer</title>
-<link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v={{asset}}">
-<script src="/ui/theme.js?v={{asset}}"></script>
-<script src="/ui/battery.js?v={{asset}}" defer></script>
-<script src="/ui/lost.js?v={{asset}}" defer></script>
-<script src="/ui/ui.js?v={{asset}}"></script>
-<script src="/ui/api.js?v={{asset}}"></script>
-<script src="/ui/tune.js?v={{asset}}"></script>
+<link rel="icon" href="ui/brand/n-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/neoracer.css?v={{asset}}">
+<script src="ui/theme.js?v={{asset}}"></script>
+<script src="ui/battery.js?v={{asset}}" defer></script>
+<script src="ui/lost.js?v={{asset}}" defer></script>
+<script src="ui/ui.js?v={{asset}}"></script>
+<script src="ui/api.js?v={{asset}}"></script>
+<script src="ui/tune.js?v={{asset}}"></script>
 <style>
   /* This page only. The shared pieces are in /ui/neoracer.css. */
   .col { display: flex; flex-direction: column; gap: var(--nr-gap); min-width: 0; }
@@ -40,14 +40,14 @@
 <body>
 <header class="nr-header">
   <a class="nr-logo" href="/" aria-label="NeoRacer, back to the apps page">
-    <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
-    <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
+    <img class="for-dark" src="ui/brand/neoracer-logo-reversed.svg" alt="">
+    <img class="for-light" src="ui/brand/neoracer-logo.svg" alt="">
   </a>
   <span class="nr-divider"></span>
   <h1 class="nr-title">Episodic Policy Search</h1>
   <div class="nr-meta">
-    <button type="button" class="nr-btn small" onclick="send('/learner', {action:'revert_best'})">Revert to best</button>
-    <button type="button" class="nr-btn danger small" onclick="if(confirm('Reset everything? Gains to nominal, speed to floor, charts and ledger cleared (old ledger is archived on the car).')) send('/learner', {action:'reset'})">Reset learner</button>
+    <button type="button" class="nr-btn small" onclick="send('learner', {action:'revert_best'})">Revert to best</button>
+    <button type="button" class="nr-btn danger small" onclick="if(confirm('Reset everything? Gains to nominal, speed to floor, charts and ledger cleared (old ledger is archived on the car).')) send('learner', {action:'reset'})">Reset learner</button>
     <div class="nr-seg" role="group" aria-label="Theme">
       <button type="button" data-theme-pick="dark">Dark</button>
       <button type="button" data-theme-pick="light">Light</button>
@@ -91,7 +91,7 @@
     <section class="nr-panel" aria-label="Run">
       <div class="phase" id="phase">IDLE</div>
       <div>
-        <button type="button" id="b_start" class="nr-btn primary big" onclick="send('/episode/start')">Start run</button>
+        <button type="button" id="b_start" class="nr-btn primary big" onclick="send('episode/start')">Start run</button>
         <div class="hint">space</div>
       </div>
       <div class="runs">
@@ -106,7 +106,7 @@
       </div>
       <div class="nr-actions">
         <button type="button" class="nr-btn small" id="b_disc" onclick="label('discard')">Discard</button>
-        <button type="button" class="nr-btn small" id="b_undo" onclick="send('/episode/undo')">Undo</button>
+        <button type="button" class="nr-btn small" id="b_undo" onclick="send('episode/undo')">Undo</button>
       </div>
       <div class="nr-readout" id="gains"></div>
     </section>
@@ -147,7 +147,7 @@
     <section class="nr-panel" aria-labelledby="t-ledger">
       <div class="nr-head">
         <h2 class="nr-panel-title" id="t-ledger">Ledger</h2>
-        <a class="nr-btn small" href="/ledger" download="ledger.jsonl">Download</a>
+        <a class="nr-btn small" href="ledger" download="ledger.jsonl">Download</a>
       </div>
       <div class="nr-scrollx"><table class="nr-table"><thead><tr><th>ep</th><th>time</th><th>speed</th><th>outcome</th><th>sigma</th>
         <th>kp</th><th>kd</th><th>speed_kp</th><th>speed_kd</th><th>dur s</th><th>dist m</th></tr></thead>
@@ -193,9 +193,9 @@ let last = null;
 
 // A press shows at once: the poll asks again as soon as the app has answered.
 function send(path, body) { return NrApi.post(path, body).then(() => state.now()); }
-function label(result) { return send('/episode/label', { result }); }
-function saveTune() { send('/save').then(() => toast('Saved to the car profile.')); }
-function loadTune() { send('/load'); }
+function label(result) { return send('episode/label', { result }); }
+function saveTune() { send('save').then(() => toast('Saved to the car profile.')); }
+function loadTune() { send('load'); }
 
 const INIT_KEYS = ['kp', 'kd', 'speed_kp', 'speed_kd', 'start_speed',
                    'width', 'window', 'side_weight', 'lookahead'];
@@ -204,7 +204,7 @@ let initFilled = false;
 function setInit() {
   const out = {};
   for (const k of INIT_KEYS) out[k] = parseFloat($('init_' + k).value);
-  send('/init', out).then(() => { initFilled = false; });
+  send('init', out).then(() => { initFilled = false; });
 }
 
 function refreshInit(d) {
@@ -383,12 +383,12 @@ document.addEventListener('keydown', e => {
   // The starting point's number fields take the keys; a slider that kept the
   // focus after a drag does not, so space, s and f still reach the run.
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
-  if (e.code === 'Space') { e.preventDefault(); send('/episode/start'); }
+  if (e.code === 'Space') { e.preventDefault(); send('episode/start'); }
   if (e.code === 'KeyS') label('success');
   if (e.code === 'KeyF') label('fail');
 });
 
-const state = NrApi.poll('/state', 500, render);
+const state = NrApi.poll('state', 500, render);
 </script>
 </body>
 </html>

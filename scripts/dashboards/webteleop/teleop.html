@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Web Teleop · NeoRacer</title>
-<link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v={{asset}}">
-<script src="/ui/theme.js?v={{asset}}"></script>
-<script src="/ui/battery.js?v={{asset}}" defer></script>
-<script src="/ui/lost.js?v={{asset}}" defer></script>
-<script src="/ui/charts.js?v={{asset}}"></script>
-<script src="/ui/ui.js?v={{asset}}"></script>
-<script src="/ui/api.js?v={{asset}}"></script>
-<script src="/ui/tune.js?v={{asset}}"></script>
-<script src="/ui/logs.js?v={{asset}}"></script>
-<script src="/ui/lidar.js?v={{asset}}"></script>
-<script src="/ui/joystick.js?v={{asset}}"></script>
+<link rel="icon" href="ui/brand/n-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/neoracer.css?v={{asset}}">
+<script src="ui/theme.js?v={{asset}}"></script>
+<script src="ui/battery.js?v={{asset}}" defer></script>
+<script src="ui/lost.js?v={{asset}}" defer></script>
+<script src="ui/charts.js?v={{asset}}"></script>
+<script src="ui/ui.js?v={{asset}}"></script>
+<script src="ui/api.js?v={{asset}}"></script>
+<script src="ui/tune.js?v={{asset}}"></script>
+<script src="ui/logs.js?v={{asset}}"></script>
+<script src="ui/lidar.js?v={{asset}}"></script>
+<script src="ui/joystick.js?v={{asset}}"></script>
 <style>
   /* This page only. The shared pieces are in /ui/neoracer.css. */
   .col { display: flex; flex-direction: column; gap: var(--nr-gap); min-width: 0; }
@@ -46,8 +46,8 @@
 <body>
 <header class="nr-header">
   <a class="nr-logo" href="/" aria-label="NeoRacer, back to the apps page">
-    <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
-    <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
+    <img class="for-dark" src="ui/brand/neoracer-logo-reversed.svg" alt="">
+    <img class="for-light" src="ui/brand/neoracer-logo.svg" alt="">
   </a>
   <span class="nr-divider"></span>
   <h1 class="nr-title">Web Teleop</h1>
@@ -89,8 +89,8 @@
     <div class="nr-view nr-lidar">
       <canvas id="lidar" width="560" height="560" title="Nose up. Scroll to zoom"></canvas>
       <div class="nr-zoom">
-        <button type="button" class="nr-btn" onclick="lidar.zoom(1 / 1.25)" aria-label="Zoom in"><svg class="nr-icon"><use href="/ui/icons.svg?v={{asset}}#plus"/></svg></button>
-        <button type="button" class="nr-btn" onclick="lidar.zoom(1.25)" aria-label="Zoom out"><svg class="nr-icon"><use href="/ui/icons.svg?v={{asset}}#minus"/></svg></button>
+        <button type="button" class="nr-btn" onclick="lidar.zoom(1 / 1.25)" aria-label="Zoom in"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#plus"/></svg></button>
+        <button type="button" class="nr-btn" onclick="lidar.zoom(1.25)" aria-label="Zoom out"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#minus"/></svg></button>
       </div>
       <span class="cap">Range <span id="lidarRange">4.0</span> m</span>
     </div>
@@ -202,7 +202,7 @@ function command() {
 let lastSent = '';
 function sendCmd(force) {
   const c = command(), s = JSON.stringify(c);
-  if (s !== lastSent || force) { lastSent = s; post('/cmd', c); }
+  if (s !== lastSent || force) { lastSent = s; post('cmd', c); }
   for (const b of document.querySelectorAll('#pad button')) b.classList.toggle('down', held.has(`${b.dataset.axis}:${b.dataset.val}`));
 }
 function press(axis, val) { held.add(`${axis}:${val}`); sendCmd(false); }
@@ -258,16 +258,16 @@ for (const b of document.querySelectorAll('#pad button')) {
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, () => release_(axis, val));
   b.addEventListener('contextmenu', (e) => e.preventDefault());
 }
-function stopCar() { releaseAll(); post('/params', { speed: 0 }); }
-function reset() { post('/load'); }
-function saveTune() { post('/save').then(() => NrUi.toast('Saved to the car profile.')); }
-function loadTune() { post('/load'); }
+function stopCar() { releaseAll(); post('params', { speed: 0 }); }
+function reset() { post('load'); }
+function saveTune() { post('save').then(() => NrUi.toast('Saved to the car profile.')); }
+function loadTune() { post('load'); }
 
 // ---- tune ----
 const form = NrTune.sliders($('tuneform'), SLIDERS);
 
 // ---- camera ----
-NrUi.frames($('color'), '/frame', 120);
+NrUi.frames($('color'), 'frame', 120);
 
 // ---- detections: boxes arrive as fractions of the frame ----
 // Boxes are red with white names in both themes: they sit on the photo.
@@ -318,7 +318,7 @@ function drawCompass(heading) {
 }
 
 // ---- dot matrix: text only on the NeoRacer's 8x8 panel ----
-function sendText() { post('/text', { text: $('matrixText').value }).then(() => NrUi.toast('Sent to the dot matrix.')); }
+function sendText() { post('text', { text: $('matrixText').value }).then(() => NrUi.toast('Sent to the dot matrix.')); }
 
 // ---- charts ----
 // Battery arrives at 1 Hz; keep the last minute in the page.
@@ -381,7 +381,7 @@ function beat(ok) {
 // ---- state ----
 const WORDS = { '1': 'forward', '-1': 'back' }, TURNS = { '1': 'right', '-1': 'left' };
 const fmt = (v) => v.map((n) => (n >= 0 ? ' ' : '') + n.toFixed(3)).join('  ');
-NrApi.poll('/state', 120, (d) => {
+NrApi.poll('state', 120, (d) => {
   beat(true);
   $('thr').textContent = d.speed_cmd;
   $('steer').textContent = d.steer;

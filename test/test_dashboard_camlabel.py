@@ -155,7 +155,7 @@ def test_a_new_class_name_is_appended(cl, dataset):
 def test_the_page_and_the_shared_styles_are_served(cl, server):
     with urllib.request.urlopen(server + '/', timeout=5) as r:
         page = r.read().decode()
-    assert 'data-app="Camera Label"' in page and '/ui/neoracer.css' in page
+    assert 'data-app="Camera Label"' in page and 'ui/neoracer.css' in page
     with urllib.request.urlopen(server + '/ui/neoracer.css', timeout=5) as r:
         assert r.headers['Content-Type'].startswith('text/css')
     # A link from another port carries the theme in the query string.

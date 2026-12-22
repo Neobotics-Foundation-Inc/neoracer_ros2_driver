@@ -151,7 +151,7 @@ def test_the_page_runs_on_the_page_kit(pp):
     # logo home, so it carries no script line of its own for that.
     text = (pp.BASE / 'pursuit.html').read_text()
     for script in ('ui.js', 'api.js', 'tune.js'):
-        assert f'/ui/{script}?v={{{{asset}}}}' in text, script
+        assert f'ui/{script}?v={{{{asset}}}}' in text, script
     assert 'NrApi.poll(' in text and 'NrTune.sliders(' in text and 'NrUi.frames(' in text
     for gone in (
         'function post(',

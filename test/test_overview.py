@@ -418,4 +418,4 @@ def test_the_health_page_names_only_elements_it_has():
     for prefix in ('batt', 'junction', 'ram'):
         used |= {f'{prefix}-chart', f'{prefix}-empty'}
     assert used <= ids, sorted(used - ids)
-    assert '/api/overview' in page and '/api/history' in page
+    assert 'api/overview' in page and 'api/history' in page
