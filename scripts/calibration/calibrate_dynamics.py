@@ -68,6 +68,7 @@ from typing import Any
 
 import numpy as np
 from neoracer_ros2_driver.car_profile import param_path
+from neoracer_ros2_driver.drive_lease import DriveLease
 from neoracer_ros2_driver.geometry import stamp_sec, yaw_of
 import progress
 import yaml
@@ -773,10 +774,12 @@ class Driver:
         self.node = rclpy.create_node('dynamics_calibrator')
         self.log = self.node.get_logger()
         self.pub = self.node.create_publisher(AckermannDriveStamped, '/drive', 10)
+        self.lease = DriveLease('calibration', 'Calibration')
         self.rb = False
         self.joy_time = -math.inf
         self.arming = Arming()
         self.timed_out = False
+        self.refused = False  # the last run: something else was driving
         self.node.create_subscription(Joy, '/joy', self._joy, 10)
 
     def _joy(self, msg: Any) -> None:
@@ -824,6 +827,8 @@ class Driver:
     def _hold(self, seconds: float, speed: float, steer: float, need_rb: bool) -> bool:
         end = time.monotonic() + seconds
         while time.monotonic() < end:
+            if not self.lease.refresh():
+                return False
             self._send(speed, steer)
             self.rclpy.spin_once(self.node, timeout_sec=1.0 / RATE_HZ)
             if need_rb and not self.switch_down():
@@ -832,7 +837,9 @@ class Driver:
 
     def _wait_for_flip(self, lead: float) -> bool:
         """
-        Hold still until the mode switch goes UP then DOWN; False after ARM_TIMEOUT_SEC.
+        Hold still until the mode switch goes UP then DOWN.
+
+        False after ARM_TIMEOUT_SEC, and as soon as the lease is lost.
 
         `lead` is the plan's time at rest before its first move, which follows
         the countdown.
@@ -848,7 +855,8 @@ class Driver:
             while not self.arming.seen_up:
                 if time.monotonic() >= end:
                     return False
-                self._hold(0.1, 0.0, 0.0, need_rb=False)
+                if not self._hold(0.1, 0.0, 0.0, need_rb=False):
+                    return False
         log_block(
             self.log,
             action_lines(
@@ -863,7 +871,8 @@ class Driver:
         while not self.arming.armed:
             if time.monotonic() >= end:
                 return False
-            self._hold(0.1, 0.0, 0.0, need_rb=False)
+            if not self._hold(0.1, 0.0, 0.0, need_rb=False):
+                return False
         return True
 
     def _count_down(self, seconds: float, until_move: float, steer: float = 0.0) -> bool:
@@ -900,8 +909,13 @@ class Driver:
         `segments` are /drive values (speed, steering, seconds); they default
         to RUNS[run] in m/s, converted with this car's limits. The bag is named
         <time>_<prefix>_<run>. After a run that waited ARM_TIMEOUT_SEC for the
-        mode switch, `timed_out` is set and the car has not moved.
+        mode switch, `timed_out` is set and the car has not moved. While
+        something else holds the car, `refused` is set and nothing is driven.
         """
+        self.refused = not self.lease.take()
+        if self.refused:
+            self.log.error(self.lease.refused())
+            return None
         plan = segments or drive_segments(RUNS[run], drive_limits())
         cfg = load_config()
         storage, _ = choose_storage(None, cfg.get('STORAGE'))
@@ -924,7 +938,8 @@ class Driver:
         try:
             self._hold(2.0, 0.0, 0.0, need_rb=False)
             if not self._wait_for_flip(lead):
-                self.timed_out = True
+                # No flip in time; a lease lost while waiting is reported below.
+                self.timed_out = self.lease.held
             else:
                 ok = self._count_down(COUNTDOWN_SEC, COUNTDOWN_SEC + lead)
             for k, (speed, steer, seconds) in enumerate(plan if ok else []):
@@ -946,14 +961,20 @@ class Driver:
                 if not held:
                     ok = False
                     break
-            if not ok:
+            if not ok and self.lease.held:
                 self._send(0.0, 0.0)
         finally:
+            lost = not self.lease.held
+            self.lease.release()
             recorder.send_signal(signal.SIGINT)
             recorder.wait(timeout=15)
         if ok:
             self.log.info(status_line('Done.'))
             return bag_dir
+        if lost:
+            self.refused = True
+            self.log.error(f'Stopped: {self.lease.refused()} This run is not measured.')
+            return None
         if self.timed_out:
             self.log.error(
                 f'The mode switch did not go UP and then DOWN within {ARM_TIMEOUT_SEC:.0f} '

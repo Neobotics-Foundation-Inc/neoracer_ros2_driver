@@ -4,6 +4,7 @@ import math
 import re
 
 from conftest import load_script
+from neoracer_ros2_driver.drive_lease import DriveLease
 import numpy as np
 import pytest
 
@@ -257,6 +258,7 @@ class TestDriveGate:
         d.rb = False
         d.arming = md.Arming()
         d.timed_out = False
+        d.lease = DriveLease('calibration', 'Calibration', tmp_path / 'lease')
         held = []
         sent = []
         script = list(buttons)
@@ -399,6 +401,37 @@ class TestDriveGate:
         d.drive('straight05')
         assert not any('RB' in m for m in d.log.lines)
 
+    def test_refused_while_something_else_drives(self, md, monkeypatch, tmp_path):
+        d, held, _ = self._driver(md, monkeypatch, tmp_path)
+        (tmp_path / 'lease').mkdir()
+        other = DriveLease('webteleop', 'Web Teleop', tmp_path / 'lease')
+        other.take()
+        assert d.drive('straight05') is None and held == []
+        assert d.log.lines == ['Web Teleop is driving.'] and other.refresh()
+        assert d.refused and not d.timed_out
+
+    def test_the_lease_is_given_back_after_a_run(self, md, monkeypatch, tmp_path):
+        d, held, _ = self._driver(md, monkeypatch, tmp_path)
+        (tmp_path / 'lease').mkdir()
+        assert d.drive('straight05') is not None
+        assert not d.refused
+        assert DriveLease('b', 'b', tmp_path / 'lease').take()
+
+    def test_losing_the_lease_stops_the_run_and_does_not_hang(self, md, monkeypatch, tmp_path):
+        d, held, sent = self._driver(md, monkeypatch, tmp_path)
+        (tmp_path / 'lease').mkdir()
+
+        def hold(seconds, speed, steer, need_rb):
+            (tmp_path / 'lease' / 'drive_lease.json').unlink(missing_ok=True)
+            return d.lease.refresh()
+
+        d._hold = hold
+        assert d.drive('straight05') is None
+        # A lost lease is not a timeout, and no zero goes out over the new holder.
+        assert d.refused and not d.timed_out and sent == []
+        assert 'This run is not measured.' in d.log.lines[-1]
+        assert 'mode switch' not in d.log.lines[-1]
+
 
 class FakeDriver:
     timed_out = False
@@ -526,6 +559,7 @@ class TestJoyFreshness:
         monkeypatch.setattr(md.time, 'monotonic', lambda: clock[0])
         d = md.Driver.__new__(md.Driver)
         d.arming = md.Arming()
+        d.lease = DriveLease('calibration', 'Calibration')  # the test folder: not enforced
         d.node = None
         d._send = lambda speed, steer: None
         last = [0.0]

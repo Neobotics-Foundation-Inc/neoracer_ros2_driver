@@ -209,6 +209,7 @@ class TeleopNode(Node):
             cam_topic = _params['camera_topic']
             det_topic = _params.get('detections_topic') or ''
         self._pub = self.create_publisher(AckermannDriveStamped, '/drive', 1)
+        self.drive_gate = labkit.drive_gate('webteleop')
         self.create_subscription(Image, cam_topic, self._image_cb, qos_profile_sensor_data)
         # Detections are a bonus view, not a dependency: a car with no
         # detector, or no vision_msgs, simply never enables the toggle.
@@ -392,7 +393,8 @@ class TeleopNode(Node):
         self._speed_cmd = labkit.clamp_speed(fwd * p['speed'], reverse=True)
         self._steer_cmd = max(-1.0, min(1.0, turn * p['angle']))
 
-        self._pub.publish(labkit.drive_msg(self._speed_cmd, self._steer_cmd, reverse=True))
+        if self.drive_gate.allow(self._speed_cmd != 0.0):
+            self._pub.publish(labkit.drive_msg(self._speed_cmd, self._steer_cmd, reverse=True))
 
         t = labkit.now()
         sensors = self._sample_sensors(t)
