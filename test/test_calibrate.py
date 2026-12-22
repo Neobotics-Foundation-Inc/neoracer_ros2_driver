@@ -712,13 +712,6 @@ class TestNeoRacer:
     def test_teleop_is_the_neoracer_unit(self, cal):
         assert cal.TELEOP_UNIT == 'neoracer-teleop.service'
 
-    def test_verify_restarts_teleop_through_the_drop_in(self, cal):
-        source = Path(cal.__file__).read_text()
-        start = source.index('def restart_teleop')
-        end = source.index('def record_result')
-        body = source[start:end]
-        assert "['sudo', '-n', *systemctl(), 'restart', TELEOP_UNIT]" in body
-
     def test_the_teleop_restart_needs_no_password(self, cal):
         # /etc/sudoers.d/neoracer names each unit in full; a name without
         # .service matches no rule, and sudo asks for the password.

@@ -18,7 +18,7 @@ left in both directions. No encoder distance is used.
 
 The speeds are stated in m/s and go out as /drive values through
 drive_speed.py, with this car's max_speed_mps and throttle caps. They are
-upstream's intended speeds: its legs at /drive 0.25 and its check at 0.5
+upstream's intended speeds: its legs at /drive 0.25 and its speed check at 0.5
 reach about 0.62 and 0.75 m/s on its firmware.
 
 The forward legs give the table written to the car profile's
@@ -122,7 +122,7 @@ NODE = 'controller_node'
 BOARD_PARAM = 'board.steering_trim_deg'
 DRIVER_TRIM_PARAM = 'steering_trim_deg'
 TOOL = 'calibrate_steering.py'
-# Upstream drives its legs at a /drive speed of 0.25 and its check at 0.5,
+# Upstream drives its legs at a /drive speed of 0.25 and its speed check at 0.5,
 # about 0.62 and 0.75 m/s on its indoor firmware, as in calibrate_dynamics.py.
 DRIVE_MPS = 0.62
 # Denser near center and around 0.5, where the curvature bends toward full lock.
