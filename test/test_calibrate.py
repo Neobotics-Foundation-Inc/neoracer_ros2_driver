@@ -597,7 +597,6 @@ class TestSessionBack:
             return type('R', (), {'returncode': 0})()
 
         monkeypatch.setattr(cal.subprocess, 'run', fake_run)
-        monkeypatch.setenv('RACECAR_SUDO', '')
         steps = [s for s in cal.STEPS if s.key in ('odom', 'steering')]
         assert cal.run_steps(steps) == 0
         assert ran == ['calibrate_odom.py', 'calibrate_odom.py', 'calibrate_steering.py']
@@ -691,7 +690,6 @@ class TestNeoRacer:
         answers = ['', 'n']
         monkeypatch.setattr(cal.subprocess, 'run', fake_run)
         monkeypatch.setattr(cal, 'ask', lambda _p='': answers.pop(0))
-        monkeypatch.setenv('RACECAR_SUDO', '')
         odom = [s for s in cal.STEPS if s.key == 'odom']
         assert cal.run_steps(odom) == 0
         out = capsys.readouterr().out

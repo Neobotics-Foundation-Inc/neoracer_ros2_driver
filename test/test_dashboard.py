@@ -1608,7 +1608,7 @@ class TestBatteryPillsFresh:
 class TestSetupNote:
     def test_every_row_stays_open_whatever_car_yaml_holds(self, dashboard, car_profile_dir):
         # D10 (c): upstream's page keeps the apps outside Core closed until
-        # racecar setup car is done. The NeoRacer's page notes the open steps
+        # racecar setup car is done. The NeoRacer's page shows how many are open
         # and opens every row (apps-core, apps-tools, apps-autonomy) regardless.
         car_profile_dir.mkdir(parents=True, exist_ok=True)
         for text in ('', 'name: test\n', 'name: test\nsetup: {identity: {done: now, by: user}}\n'):
@@ -1629,9 +1629,21 @@ class TestSetupNote:
         assert not hasattr(dashboard, 'SETUP_NEEDED')
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert 'id="setup-note"' in html and 'renderSetup(data.setup)' in html
-        assert 'Finish setting up this car: racecar setup car' in html
+        assert 'Finish setup with racecar setup car.' in html
         for gone in ('locked', 'unlock', "a.group !== 'core'", 'SETUP_NEEDED'):
             assert gone not in html, gone
+
+    def test_a_broken_car_yaml_shows_no_note_and_opens_every_row(self, dashboard, car_profile_dir):
+        # A hand edit that does not parse, or a setup: that is not a mapping,
+        # must not stop /api/status, which also carries the apps.
+        car_profile_dir.mkdir(parents=True, exist_ok=True)
+        for text in ('name: [test\n', 'name: test\nsetup: [identity]\n'):
+            (car_profile_dir / 'car.yaml').write_text(text)
+            assert dashboard.setup_view() is None
+            ok, message = dashboard.open_app('wallfollow', FakeRun({}))
+            assert ok, message
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
+        assert 'const setup = view || { complete: true, open: [] };' in html
 
 
 GONE_8080 = (

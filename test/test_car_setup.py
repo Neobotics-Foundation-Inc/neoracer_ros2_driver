@@ -141,8 +141,9 @@ class TestChecks:
         assert cs.check_calibration(cs.Car()).done
 
     def test_record_needs_its_fields(self, cs, car_profile_dir):
-        write_car(car_profile_dir, {'record': {'motor': 'x'}})
-        assert cs.check_record(cs.Car()).detail == f'{len(cs.RECORD_FIELDS) - 1} fields empty'
+        write_car(car_profile_dir, {'record': {'drive_board': 'x'}})
+        required = len(cs.RECORD_FIELDS) - len(cs.OPTIONAL_FIELDS)
+        assert cs.check_record(cs.Car()).detail == f'{required - 1} fields empty'
         full = {key: 'v' for key, _, _ in cs.RECORD_FIELDS}
         write_car(car_profile_dir, {'record': full})
         assert cs.check_record(cs.Car()).done
@@ -235,14 +236,18 @@ class TestRecord:
         record = read_car(car_profile_dir)['record']
         assert set(record) == {key for key, _, _ in cs.RECORD_FIELDS}
         assert record['lidar'] == 'RichBeam LakiBeam1' and record['battery'] == '3S LiPo'
-        # No ESC program or throttle calibration: the drive board does that work.
-        assert not any(key.startswith('esc_') for key in record)
-        # The drivetrain labels have no default yet, so the record stays open.
-        assert record['motor'] == '' and not cs.check_record(cs.Car()).done
+        # No ESC: the drive board does that work.
+        assert 'esc' not in record and not any(key.startswith('esc_') for key in record)
+        # The motor and servo labels are optional, so the record passes with them empty.
+        assert record['motor'] == '' and record['servo'] == '' and cs.check_record(cs.Car()).done
 
-    def test_count_wording(self, cs, car_profile_dir):
+    def test_motor_and_servo_optional_and_count_wording(self, cs, car_profile_dir):
+        assert cs.OPTIONAL_FIELDS == ('motor', 'servo')
         record = {key: 'v' for key, _, _ in cs.RECORD_FIELDS}
-        record['motor'] = ''
+        record['motor'] = record['servo'] = ''
+        write_car(car_profile_dir, {'record': record})
+        assert cs.check_record(cs.Car()).done
+        record['battery'] = ''
         write_car(car_profile_dir, {'record': record})
         assert cs.check_record(cs.Car()).detail == '1 field empty'
 
@@ -293,3 +298,21 @@ class TestUnknown:
         )
         assert not cs.evaluate(cs.Car(), step)[0]
         assert 'firmware' in read_car(car_profile_dir)['setup']
+
+
+class TestRunsWithoutSideEffects:
+    def test_access_point_prints_the_command_and_runs_nothing(self, cs, monkeypatch, capsys):
+        # racecar setup networking switches the WiFi, which ends an SSH session
+        # over WiFi, so the step names it and runs nothing.
+        ran = []
+        monkeypatch.setattr(cs, 'shell', lambda *argv: ran.append(argv) or 0)
+        monkeypatch.setattr(cs.subprocess, 'run', lambda *a, **k: ran.append(a))
+        assert cs.run_access_point(cs.Car()) == 0
+        assert ran == [] and 'racecar setup networking' in capsys.readouterr().out
+
+    def test_firmware_run_prints_the_build_or_the_teleop_start(self, cs, capsys):
+        payload = 'ProjectVer=V1.2-20260714-gab06ac4, Proto=1.1'
+        assert cs.run_firmware(FakeCar(cs, about={'firmware': payload})) == 0
+        assert 'Board firmware: V1.2-20260714-gab06ac4' in capsys.readouterr().out
+        assert cs.run_firmware(FakeCar(cs, about={})) == 0
+        assert 'racecar service start teleop' in capsys.readouterr().out

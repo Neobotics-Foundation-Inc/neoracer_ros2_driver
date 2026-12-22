@@ -215,7 +215,7 @@ function renderSetup(view) {
   const note = $('setup-note');
   note.hidden = setup.complete;
   const n = setup.open.length;
-  note.textContent = setup.complete ? '' : `Finish setting up this car: racecar setup car (${n} remaining step${n === 1 ? '' : 's'})`;
+  note.textContent = setup.complete ? '' : `Finish setup with racecar setup car. ${n} step${n === 1 ? '' : 's'} left.`;
 }
 // systemctl state -> [tile class, problem word, state for a screen reader]
 const APP_STATE = {

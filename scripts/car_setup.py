@@ -12,9 +12,9 @@ passes or the operator marks it done (`racecar setup car done STEP`).
 
 The state lives in the car profile's car.yaml under `setup:` (step: when, and
 whether the check or the operator closed it); the car record under `record:`.
-The 8080 apps page notes the open steps and locks nothing on them. Upstream's
-page keeps every app outside the Core group closed until every step is done;
-the NeoRacer's does not.
+The 8080 apps page shows how many steps are open and locks nothing on them.
+Upstream's page keeps every app outside the Core group closed until every step
+is done; the NeoRacer's does not.
 
 Upstream's checklist also sets a car number and the hostname, sets up an NVMe
 drive, checks the ESC and flashes the board and camera firmware. The NeoRacer
@@ -61,14 +61,11 @@ HOME_PORT = 8080
 # The step prompt, in racecar calibrate's option form.
 STEP_PROMPT = 'Press Enter to run or confirm a step, d to mark done, s to skip, and q to stop'
 
-# The stock build (README, Hardware); defaults for the record prompts. The
-# drivetrain parts have no label in this repository yet, so they are asked
-# without a default.
+# The stock build (README, Hardware); defaults for the record prompts.
 RECORD_FIELDS: tuple[tuple[str, str, str], ...] = (
     ('drive_board', 'Drive board (label)', 'Seeed OSRbot ESP32 (OSCORE_NEO)'),
-    ('motor', 'Motor (label)', ''),
-    ('esc', 'ESC (label)', ''),
-    ('servo', 'Steering servo (label)', ''),
+    ('motor', 'Motor (label, optional)', ''),
+    ('servo', 'Steering servo (label, optional)', ''),
     ('battery', 'Battery (label)', '3S LiPo'),
     ('lidar', 'Lidar (label)', 'RichBeam LakiBeam1'),
     ('camera', 'Camera (label)', 'USB webcam (MJPG)'),
@@ -76,6 +73,8 @@ RECORD_FIELDS: tuple[tuple[str, str, str], ...] = (
     ('handset', 'Handset (label)', 'FlySky RC transmitter'),
     ('compute', 'Compute (label)', 'Jetson Orin Nano (Seeed reComputer J4012)'),
 )
+# Fields the record may leave empty.
+OPTIONAL_FIELDS = ('motor', 'servo')
 
 # frames.yaml keys the operator may change from the stock geometry. Positions
 # are in base_link: the floor point under the rear axle midpoint. The camera
@@ -281,7 +280,9 @@ def check_health(car: Car) -> Result:
 
 def check_record(car: Car) -> Result:
     record = car.info().get('record') or {}
-    missing = [key for key, _, _ in RECORD_FIELDS if not record.get(key)]
+    missing = [
+        key for key, _, _ in RECORD_FIELDS if key not in OPTIONAL_FIELDS and not record.get(key)
+    ]
     if missing:
         return Result(False, f'{len(missing)} field{"" if len(missing) == 1 else "s"} empty')
     return Result(True, '')
@@ -313,7 +314,9 @@ def run_hardware(car: Car) -> int:
 def run_access_point(car: Car) -> int:
     # Not run from here: it changes the WiFi setup, which ends an SSH session
     # that arrived over WiFi.
-    print('From the console or the router link, run: racecar setup networking')
+    print('The access point is optional.')
+    print('To set it up, run racecar setup networking from the console or the router link.')
+    print('To go on without it, run: racecar setup car done access_point')
     print('Then run: racecar setup car')
     return 0
 

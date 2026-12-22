@@ -822,16 +822,20 @@ def _app_units() -> list[str]:
 RELOAD = 'Reload the page.'
 
 
-def setup_view() -> dict[str, Any]:
+def setup_view() -> dict[str, Any] | None:
     """
     Return whether `racecar setup car` is complete and its open steps (car.yaml).
 
-    The page notes the open steps and nothing locks on them. Upstream's page
+    The page shows how many steps are open and nothing locks on them. Upstream's
     keeps every app outside Core closed until setup is complete; the
-    NeoRacer's opens every app whatever car.yaml holds.
+    NeoRacer's opens every app whatever car.yaml holds. A car.yaml that does
+    not parse gives None, and the page shows no note.
     """
-    info = car_profile.car_info()
-    return {'complete': car_setup.setup_complete(info), 'open': car_setup.open_steps(info)}
+    try:
+        info = car_profile.car_info()
+        return {'complete': car_setup.setup_complete(info), 'open': car_setup.open_steps(info)}
+    except Exception:  # noqa: BLE001  a hand-edited car.yaml must not stop /api/status
+        return None
 
 
 def open_app(target: str, run: Callable[..., Any] = subprocess.run) -> tuple[bool, str]:

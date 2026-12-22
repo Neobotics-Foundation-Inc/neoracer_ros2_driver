@@ -275,7 +275,7 @@ echo "  sudo iptables-nft -L FORWARD -nv   # two REJECT rules with $WIFI_IFACE"
 echo
 echo "Join the AP from a client:"
 echo "  SSID: $AP_SSID    Password: $AP_PSK"
-echo "  Car reachable at ${AP_ADDR%%/*} (or http://neoracer.local)"
+echo "  Car reachable at ${AP_ADDR%%/*} (or http://$(hostname).local)"
 if [ "$CHANGES_MADE" = "false" ]; then
     echo
     echo "No changes needed."
