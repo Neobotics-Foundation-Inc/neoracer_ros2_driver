@@ -73,7 +73,7 @@ LIDAR_SETUP = (
     'Use a clear straight path of about 2 meters with walls or furniture nearby.\n' + DEADMAN
 )
 STEERING_SETUP = (
-    'Use a clear area of about 3 by 3 meters surrounded by walls or furniture.\n' + DEADMAN
+    'Use a clear area of about 5 by 5 meters surrounded by walls or furniture.\n' + DEADMAN
 )
 DYNAMICS_SETUP = (
     'Use a clear straight path of about 5 meters with walls or furniture nearby.\n'
@@ -532,8 +532,9 @@ def run_checks(steps: list[Step]) -> int:
 RESTART_TIMEOUT_SEC = 60.0
 RESTART_SETTLE_SEC = 10.0
 CAL_STATE_KEY = 'calibration'
-# Profile files a step writes besides its own (calibrate_steering.py writes the table).
-EXTRA_FILES = {'steering': ('steering_table',)}
+# Profile files a step writes besides its own: calibrate_steering.py writes the
+# table, and params/controller.yaml when it folds a driver trim into the board.
+EXTRA_FILES = {'steering': ('steering_table', 'controller')}
 
 
 def restart_teleop() -> bool:
@@ -541,7 +542,12 @@ def restart_teleop() -> bool:
     print(status_line('Restarting teleop.'))
     # The sudoers drop-in (scripts/sudoers.d-neoracer) lets the racecar user
     # restart teleop with no password; -n fails instead of asking.
-    subprocess.run(['sudo', '-n', *systemctl(), 'restart', TELEOP_UNIT], check=False)
+    restart = ['sudo', '-n', *systemctl(), 'restart', TELEOP_UNIT]
+    if subprocess.run(restart, check=False).returncode != 0:
+        # The nodes still hold the old values, so a check now would not test the new ones.
+        advice = 'Restart it: racecar service restart teleop'
+        print(status_line(f'{TELEOP_UNIT} did not restart. {advice}'))
+        return False
     deadline = time.monotonic() + RESTART_TIMEOUT_SEC
     while time.monotonic() < deadline:
         if teleop_active():
@@ -566,18 +572,29 @@ def record_result(key: str, result: str, detail: str) -> None:
     car_profile.write_text(path, yaml.safe_dump(data, sort_keys=False))
 
 
-def board_trim_note(step: Step, old: bytes | None) -> str:
+def yaml_number(text: bytes | None, key: str) -> float | None:
+    """Return the number under `key` in a YAML file's bytes, or None."""
+    data = yaml.safe_load(text.decode()) if text else None
+    value = data.get(key) if isinstance(data, dict) else None
+    return float(value) if isinstance(value, (int, float)) else None
+
+
+def board_trim_note(step: Step, old: bytes | None, new: bytes | None) -> str:
     """
     Return how to set the board's trim back after a failed steering check; '' otherwise.
 
     The steering step writes its trim to the drive board, not to a file, so
-    putting the profile copy back leaves the board on the new trim.
+    putting the profile copy back leaves the board on the new trim. The step
+    writes the copy each time it writes the board, so an unchanged copy means
+    the board kept its trim.
     """
-    if step.key != 'steering':
+    if step.key != 'steering' or old == new:
         return ''
-    data = yaml.safe_load(old.decode()) if old else None
-    copy = data.get('trim_deg') if isinstance(data, dict) else None
-    if not isinstance(copy, (int, float)):
+    copy = yaml_number(old, 'trim_deg')
+    if copy is None:
+        # No copy before the step: the copy it wrote holds the board's earlier trim.
+        copy = yaml_number(new, 'previous_trim_deg')
+    if copy is None:
         return 'The board keeps the trim the step wrote; the profile had no copy to set back.'
     return (
         'The board keeps the trim the step wrote. Set it back: '
@@ -639,7 +656,7 @@ def verify_step(step: Step) -> int:
             elif after[target] != old:
                 car_profile.write_text(target, old.decode())
         print(status_line('The check failed. The previous values are back.'))
-        note = board_trim_note(step, before[targets[0]])
+        note = board_trim_note(step, before[targets[0]], after[targets[0]])
         if note:
             print(status_line(note))
         restart_teleop()

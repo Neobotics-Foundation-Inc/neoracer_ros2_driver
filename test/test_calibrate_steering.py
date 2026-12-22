@@ -667,6 +667,16 @@ class TestWrite:
         assert cal._write(-1.0, 0.0, -1.75) == 0
         assert self._steering(car_profile_dir)['trim_deg'] == -1.75
 
+    def test_a_trim_outside_its_range_is_not_sent_to_the_board(
+        self, st, car_profile_dir, monkeypatch
+    ):
+        monkeypatch.setattr(st.expected, 'ranges', lambda: {'trim_deg': {'fail': [-1.5, 1.5]}})
+        cal, state = self._calibrator(st)
+        assert cal._write(-1.0, 0.0, -1.75) == 1
+        assert state['writes'] == [] and state['board'] == -1.0
+        assert self._steering(car_profile_dir) is None
+        assert any('trim_deg -1.75' in line for line in cal.log.lines)
+
     def test_the_table_is_written_with_the_trim(self, st, car_profile_dir):
         from neoracer_ros2_driver import steering
 

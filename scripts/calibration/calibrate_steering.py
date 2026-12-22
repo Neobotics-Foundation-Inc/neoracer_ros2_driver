@@ -107,6 +107,7 @@ from calibrate_dynamics import (  # noqa: E402
 )
 from calibrate_odom import best_match, match_criterion, resolve_turns  # noqa: E402
 from drive_speed import drive_limits, drive_segments, DriveLimits, speed_command  # noqa: E402
+import expected  # noqa: E402
 import progress  # noqa: E402
 from scan_match import (  # noqa: E402
     base_motion,
@@ -1134,6 +1135,12 @@ class SteeringCalibrator:
                 f'driver {driver_trim:+.2f} -> {now[1]:+.2f} deg. Nothing written. Run the '
                 'step again.'
             )
+            return 1
+        # The range check comes before the board write, as before a file write.
+        try:
+            expected.require({'trim_deg': new})
+        except expected.NotSaved as exc:
+            log.error(f'The board keeps {board:+.2f} deg: {exc}.')
             return 1
         written = self._keep_copy(board)
         accepted, reason = self.write_board(new)

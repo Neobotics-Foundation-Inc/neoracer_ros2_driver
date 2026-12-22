@@ -109,6 +109,19 @@ def test_the_teleop_restart_needs_no_password(monkeypatch):
     assert cal.restart_teleop() is False
 
 
+def test_a_failed_restart_is_reported(monkeypatch, capsys):
+    # sudo -n ends with an error when the drop-in does not allow the restart.
+    cal = load_script('calibrate')
+
+    def run(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 1)
+
+    monkeypatch.setattr(cal.subprocess, 'run', run)
+    monkeypatch.setattr(cal, 'teleop_active', lambda: pytest.fail('waited after a failed restart'))
+    assert cal.restart_teleop() is False
+    assert 'racecar service restart teleop' in capsys.readouterr().out
+
+
 class TestVerify:
     @pytest.fixture
     def cal(self, car_profile_dir, monkeypatch):
@@ -154,7 +167,7 @@ class TestVerify:
         assert self.state(car_profile_dir)['detail'] == 'nothing was written'
 
     def test_steering_restores_its_table_too(self, cal):
-        assert cal.EXTRA_FILES['steering'] == ('steering_table',)
+        assert cal.EXTRA_FILES['steering'] == ('steering_table', 'controller')
 
     def test_a_failed_steering_check_names_the_board_trim(
         self, cal, car_profile_dir, monkeypatch, capsys
@@ -173,11 +186,16 @@ class TestVerify:
 
     def test_the_board_trim_note(self, cal):
         steering = self.step(cal, 'steering')
-        assert 'no copy to set back' in cal.board_trim_note(steering, None)
-        assert cal.board_trim_note(steering, b'trim_deg: 0.5\n').endswith(
+        new = b'trim_deg: -1.75\nprevious_trim_deg: -1.0\n'
+        assert cal.board_trim_note(steering, b'trim_deg: 0.5\n', new).endswith(
             'board.steering_trim_deg 0.50'
         )
-        assert cal.board_trim_note(self.step(cal), b'laser_yaw_deg: 0.1\n') == ''
+        # No copy before the step: the copy it wrote names the board's earlier trim.
+        assert cal.board_trim_note(steering, None, new).endswith('board.steering_trim_deg -1.00')
+        assert 'no copy to set back' in cal.board_trim_note(steering, None, b'trim_deg: -1.75\n')
+        # An unchanged copy: the step did not write the board.
+        assert cal.board_trim_note(steering, b'trim_deg: 0.5\n', b'trim_deg: 0.5\n') == ''
+        assert cal.board_trim_note(self.step(cal), b'laser_yaw_deg: 0.1\n', b'x: 1\n') == ''
 
     def test_verify_takes_exactly_one_step(self, cal, monkeypatch, capsys):
         monkeypatch.setattr(cal, 'teleop_active', lambda: True)
