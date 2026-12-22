@@ -653,11 +653,15 @@ __RC_SVC_HELP__
             case "$phase" in
                 "")
                     echo "usage: racecar setup <phase>" >&2
-                    echo "  phases: all, dashboards, ml, networking" >&2
+                    echo "  phases: all, dashboards, ml, networking, services" >&2
                     return 2
                     ;;
                 all)
                     bash "$pkg_dir/scripts/setup_all.sh" "$@"
+                    ;;
+                services)
+                    # The core units (phase 8 of setup_all.sh), e.g. after an upgrade.
+                    bash "$pkg_dir/scripts/setup_services.sh" "$@"
                     ;;
                 dashboards)
                     # Installs a unit per lab dashboard in config/apps.yaml,
@@ -822,7 +826,7 @@ __RC_NET_HELP__
                     ;;
                 *)
                     echo "racecar setup: unknown phase '$phase'" >&2
-                    echo "  phases: all, dashboards, ml, networking" >&2
+                    echo "  phases: all, dashboards, ml, networking, services" >&2
                     return 2
                     ;;
             esac
@@ -1253,7 +1257,8 @@ Commands:
     udev                Re-install the udev rules (refreshes /dev/osrbot_* etc.).
     watchdog            Run the node watchdog. Logs to ~/logs/latest/watchdog.log.
     setup <phase>       Run a setup script. Phases:
-                          all          - setup_all.sh
+                          all          - setup_all.sh; --from N resumes at
+                                         phase N, --skip N,M leaves phases out
                           dashboards   - install the lab dashboards' units
                                          (stopped, disabled). Skip with
                                          RACECAR_DASHBOARDS=0.
@@ -1267,6 +1272,8 @@ Commands:
                                            --eth-static=CIDR (default 192.168.10.100/24)
                                            --lidar-host=CIDR (default 192.168.8.1/24)
                                            --show / --reset
+                          services     - setup_services.sh: install and enable
+                                         the core units
     service <action>    systemd service control. Actions:
                           install              setup_services.sh (core enabled
                                                at first install, autonomy and
@@ -1435,7 +1442,7 @@ _racecar_complete() {
             ;;
         setup)
             if [[ $COMP_CWORD -eq 2 ]]; then
-                COMPREPLY=( $(compgen -W "all dashboards ml networking" -- "$cur") )
+                COMPREPLY=( $(compgen -W "all dashboards ml networking services" -- "$cur") )
             elif [[ "${COMP_WORDS[2]}" == "networking" ]]; then
                 COMPREPLY=( $(compgen -W "--ssid= --psk= --channel= --ap-addr= --eth-static= --lidar-host= --wifi-iface= --eth-iface= --show --reset --help" -- "$cur") )
             elif [[ "${COMP_WORDS[2]}" == "dashboards" ]]; then

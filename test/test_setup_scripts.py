@@ -750,6 +750,50 @@ class TestSystemdServices:
         assert 'jazzy' not in text
 
 
+class TestSetupAllPhases:
+    """setup_all.sh --from / --skip and the resume hint on a failed phase."""
+
+    def _run(self, *args, body='for n in 3 4 7; do echo "$n:"; phase $n true; done'):
+        text = read(ORCHESTRATOR)
+        start, end = text.index('PHASES='), text.index('SCRIPT_DIR=')
+        head = text[start:end]
+        script = f'set -eo pipefail\n{head}\n{body}\n'
+        return subprocess.run(
+            ['bash', '-c', script, 'setup_all', *args], capture_output=True, text=True
+        )
+
+    def test_every_phase_runs_through_phase(self):
+        text = read(ORCHESTRATOR)
+        assert f'PHASES={len(PHASE_SCRIPTS)}\n' in text
+        for n in range(1, len(PHASE_SCRIPTS) + 1):
+            assert f'\nphase {n} ' in text, n
+            assert f'[{n}/$PHASES]' in text, n
+
+    def test_from_skips_earlier_phases(self):
+        out = self._run('--from', '4').stdout
+        assert out.split('4:')[0].count('skipped') == 1 and 'skipped' not in out.split('4:')[1]
+
+    def test_skip_list(self):
+        out = self._run('--skip', '4,7').stdout
+        assert out.count('skipped') == 2 and out.index('3:') < out.index('skipped')
+
+    @pytest.mark.parametrize(
+        'args', [('--from',), ('--from', '0'), ('--from', '9'), ('--skip', 'x'), ('--bogus',)]
+    )
+    def test_bad_options_exit_2(self, args):
+        assert self._run(*args).returncode == 2
+
+    def test_help_lists_the_options(self):
+        result = self._run('--help')
+        assert result.returncode == 0
+        assert '--from N' in result.stdout and '--skip N' in result.stdout
+
+    def test_failed_phase_names_the_resume_command(self):
+        result = self._run(body='phase 5 false; echo after')
+        assert result.returncode == 1 and 'after' not in result.stdout
+        assert 'bash scripts/setup_all.sh --from 5' in result.stderr
+
+
 def test_terminal_app_packages_are_installed_by_setup():
     # A fresh car must get what scripts/terminal.py runs: ttyd, PAM for Python, tmux.
     text = read('setup_dev_tools.sh')

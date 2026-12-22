@@ -755,13 +755,18 @@ class TestSetup:
     def test_no_phase_errors(self, car):
         result = car.run('setup')
         assert result.returncode == 2
-        assert 'phases: all, dashboards, ml, networking' in result.stderr
+        assert 'phases: all, dashboards, ml, networking, services' in result.stderr
 
     def test_unknown_phase_errors(self, car):
         result = car.run('setup', 'whatever')
         assert result.returncode == 2
         assert 'unknown phase' in result.stderr
-        assert 'phases: all, dashboards, ml, networking' in result.stderr
+        assert 'phases: all, dashboards, ml, networking, services' in result.stderr
+
+    def test_services_is_a_phase(self, car):
+        assert 'services' in car.run('setup').stderr
+        assert 'bash "$pkg_dir/scripts/setup_services.sh" "$@"' in TEXT
+        assert 'compgen -W "all dashboards ml networking services"' in TEXT
 
     def test_dashboards_runs_setup_dashboards(self, car):
         result = car.run('setup', 'dashboards', '--help')
@@ -1242,7 +1247,7 @@ class TestCompletion:
 
     def test_setup_offers_every_phase(self):
         words = set(self._complete('racecar', 'setup', ''))
-        assert words == {'all', 'dashboards', 'ml', 'networking'}
+        assert words == {'all', 'dashboards', 'ml', 'networking', 'services'}
 
     def test_setup_networking_offers_every_flag(self):
         words = set(self._complete('racecar', 'setup', 'networking', ''))
