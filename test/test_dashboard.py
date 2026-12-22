@@ -375,6 +375,24 @@ class TestDashboardHTML:
         assert 'id="system-health"' in html
         assert 'data.system_health' in html
 
+    def test_three_app_rows_in_order(self, dashboard):
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
+        rows = [html.index(f'id="apps-{g}"') for g in ('core', 'tools', 'autonomy')]
+        assert rows == sorted(rows)
+        for word in ('>Core<', '>Tools<', '>Autonomy<'):
+            assert word in html, word
+        assert "for (const group of ['core', 'tools', 'autonomy'])" in html
+        assert "confirm('Stop the running apps?')" in html
+        for gone in ('Lab dashboards', 'apps-apps', 'Stop all lab dashboards?'):
+            assert gone not in html, gone
+
+    def test_planned_apps_show_as_placeholders(self, dashboard):
+        html = (SCRIPTS / 'dashboard.html').read_text()
+        for name in ('Files',):
+            assert f"name: '{name}'" in html, name
+        assert '.app.planned .glyph { border-style: dashed;' in html
+        assert '!apps.some((a) => a.name === p.name)' in html
+
 
 class TestConfig:
     def test_port_matches_the_service(self, dashboard):
@@ -504,11 +522,19 @@ class TestHome:
         assert dashboard.PORT == apps.home_port()
         assert dashboard.MAPVIEW_PORT == apps.port('mapview')
 
-    def test_apps_are_the_core_and_the_seven_lab_dashboards(self, dashboard):
+    def test_apps_are_the_three_rows(self, dashboard):
+        # Core, Tools and Autonomy, as upstream's 8080 page; the three
+        # NeoRacer-only dashboards (pursuit, eps, smartfollow) sit in Tools
+        # with the four upstream ones.
         by_id = {a['id']: a for a in dashboard.APPS}
-        core = [a['id'] for a in dashboard.APPS if a['group'] == 'core']
-        assert core == ['terminal', 'jupyter', 'mapview']
-        assert [a['id'] for a in dashboard.APPS if a['group'] == 'apps'] == LABS
+        groups = {g: [a['id'] for a in dashboard.APPS if a['group'] == g]
+                  for g in ('core', 'tools', 'autonomy')}  # fmt: skip
+        assert groups == {
+            'core': ['jupyter'],
+            'tools': ['terminal', *LABS],
+            'autonomy': ['mapview'],
+        }
+        assert by_id['mapview']['name'] == 'Mapper'
         ports = {a['id']: a['port'] for a in dashboard.APPS}
         assert ports == {
             'terminal': 8091, 'jupyter': 8888, 'mapview': 8088, 'wallfollow': 8081,
@@ -535,10 +561,10 @@ class TestHome:
         assert run.states['neoracer-terminal'] == 'active'
         assert dashboard.open_app('terminal', run) == (True, 'Terminal is running.')
 
-    def test_clear_apps_leaves_the_terminal_running(self, dashboard):
+    def test_clear_apps_stops_the_terminal_too(self, dashboard):
         run = FakeRun({'neoracer-terminal': 'active', 'neoracer-camlabel': 'active'})
         dashboard.clear_apps(run)
-        assert run.states['neoracer-terminal'] == 'active'
+        assert run.states['neoracer-terminal'] == 'inactive'
         assert run.states['neoracer-camlabel'] == 'inactive'
 
     def test_lab_names_match_racecar_service(self):
@@ -583,10 +609,10 @@ class TestHome:
     def test_open_stopped_core_app_says_it_could_not(self, dashboard):
         run = FakeRun({'neoracer-mapview': 'inactive'})
         ok, message = dashboard.open_app('mapview', run)
-        assert not ok and message == 'Could not start Map Viewer.'
+        assert not ok and message == 'Could not start Mapper.'
         assert not run.sent()
 
-    def test_clear_apps_stops_lab_dashboards_only(self, dashboard):
+    def test_clear_apps_leaves_the_boot_apps(self, dashboard):
         run = FakeRun({'neoracer-mapview': 'active', 'neoracer-jupyter': 'active',
                        'neoracer-webteleop': 'active', 'neoracer-camlabel': 'active',
                        'neoracer-dashboard': 'active', 'neoracer-teleop': 'active'})  # fmt: skip
@@ -603,10 +629,20 @@ class TestHome:
 
     def test_clear_apps_failure_is_one_line(self, dashboard):
         run = FakeRun({'neoracer-linefollow': 'active'}, fail='stop', stderr=NO_SUDOERS)
-        assert dashboard.clear_apps(run) == (False, 'Could not stop the lab dashboards.')
+        assert dashboard.clear_apps(run) == (False, 'Could not stop the apps.')
 
     def test_clear_apps_with_none_running(self, dashboard):
         assert dashboard.clear_apps(FakeRun({})) == (True, '')
+
+    def test_clear_apps_stops_every_unit_outside_units_core(self, dashboard):
+        # The set Clear apps stops is the registry minus units.CORE, not a group.
+        stopped = {a['unit'] for a in dashboard.APPS if a['unit'] not in dashboard.CORE_UNITS}
+        assert stopped == {f'neoracer-{lab}' for lab in ('terminal', *LABS)}
+        assert dashboard.CORE_UNITS >= {
+            'neoracer-jupyter',
+            'neoracer-mapview',
+            'neoracer-dashboard',
+        }
 
     def test_clear_log_hides_earlier_lines_and_keeps_the_file(
         self, dashboard, tmp_path, monkeypatch
@@ -794,6 +830,21 @@ class TestHttp:
         foreign = {'Origin': 'http://evil.example'}
         status, _, body = server('POST', '/api/open', {'app': 'wallfollow'}, foreign)
         assert status == 403 and body == b'Not allowed from this page.'
+        assert opened == []
+
+    def test_a_request_for_another_host_is_refused_first(self, server, dashboard, monkeypatch):
+        # A name pointed at the car (DNS rebinding) is both the Origin and the
+        # Host, so the Origin check would pass; webui.own_host answers 421 before
+        # any route.
+        opened = []
+        monkeypatch.setattr(dashboard, 'open_app', lambda target: (opened.append(target), 'ok'))
+        monkeypatch.setattr(dashboard, '_refresh_apps', lambda: None)
+        names = frozenset({'localhost', 'car', 'car.local'})
+        monkeypatch.setattr(dashboard.webui, 'car_names', lambda: names)
+        other = {'Origin': 'http://other.local:8080', 'Host': 'other.local:8080'}
+        status, _, body = server('POST', '/api/open', {'app': 'wallfollow'}, other)
+        assert status == 421 and body == b'Not allowed from this address.'
+        assert server('GET', '/', headers={'Host': 'car.local:8080'})[0] == 200
         assert opened == []
 
 
@@ -1286,10 +1337,14 @@ class TestBatteryEndpoints:
         assert server('POST', '/api/battery/cancel')[0] == 404
 
     def test_about_for_a_lab_page(self, server, dashboard):
-        # The footer on every other port asks this page for the versions.
+        # The footer on every other port asks this page for the car and the versions.
         status, body = server('GET', '/api/about', {'Origin': 'http://127.0.0.1:8081'})
         assert status == 200 and server.cors == 'http://127.0.0.1:8081'
-        assert body == {'driver': dashboard.webui.driver_version(), 'firmware': FIRMWARE}
+        assert body == {
+            'driver': dashboard.webui.driver_version(),
+            'firmware': FIRMWARE,
+            'car': dashboard.car_label(dashboard.socket.gethostname(), ''),
+        }
 
     def test_about_for_another_site_gets_no_cors_header(self, server):
         status, body = server('GET', '/api/about', {'Origin': 'http://evil.example'})
@@ -1305,7 +1360,8 @@ class TestBatteryEndpoints:
 class TestAbout:
     def test_footer_versions(self, dashboard):
         about = dashboard.about_view(FIRMWARE)
-        assert about == {'driver': dashboard.webui.driver_version(), 'firmware': FIRMWARE}
+        assert about['driver'] == dashboard.webui.driver_version()
+        assert about['firmware'] == FIRMWARE and about['car']
         # The payload passes through whole; the footer derives the short form.
         assert about['firmware'].startswith('ProjectVer=') and ', Proto=' in about['firmware']
         assert dashboard.about_view(None)['firmware'] is None
@@ -1316,20 +1372,40 @@ class TestAbout:
         assert dashboard.about_view(None) == {
             'driver': dashboard.webui.driver_version(),
             'firmware': None,
+            'car': dashboard.car_label(dashboard.socket.gethostname(), ''),
         }
+
+    def test_footer_names_the_car(self, dashboard, monkeypatch):
+        assert dashboard.car_label('neoracer-7', 'Bill') == 'neoracer-7 (Bill)'
+        assert dashboard.car_label('neoracer-7', '') == 'neoracer-7'
+        footer = (SCRIPTS / 'web' / 'footer.js').read_text()
+        assert 'class="nr-car"' in footer and 'about.car' in footer
+        # The nickname comes from car.yaml when it has one; a blank one is no nickname.
+        monkeypatch.setattr(dashboard.socket, 'gethostname', lambda: 'neoracer-7')
+        monkeypatch.setattr(dashboard.car_profile, 'car_info', lambda: {'nickname': ' Bill '})
+        assert dashboard.about_view(None)['car'] == 'neoracer-7 (Bill)'
+        monkeypatch.setattr(dashboard.car_profile, 'car_info', lambda: {'nickname': None})
+        assert dashboard.about_view(None)['car'] == 'neoracer-7'
 
 
 class TestBatteryPage:
-    def test_header_pills_and_banner(self, dashboard):
+    def test_header_pills_and_the_shared_banner(self, dashboard):
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
-        for element in ('batt-time', 'batt-power', 'battery-banner', 'battery-text'):
+        for element in ('batt-time', 'batt-power'):
             assert f'id="{element}"' in html
         # The pills start hidden and show only with minutes and power in the estimate.
         assert 'id="batt-time" role="button" tabindex="0" hidden' in html
         assert 'time.hidden = !(e && e.minutes_left !== null);' in html
         assert 'power.hidden = !(e && e.power_w !== null);' in html
-        assert html.index('id="battery-banner"') < html.index('id="apps-panel"')
         assert 'renderBattery(data.battery);' in html
+        # The shared script draws the banner, fed from this page's poll; the
+        # page keeps no copy, and the script loads before the page's own.
+        assert 'NrBattery.update(e)' in html
+        tag = '<script src="/ui/battery.js?v='
+        assert tag in html and html.index(tag) < html.index("'use strict';")
+        for element in ('battery-banner', 'battery-text'):
+            assert f'id="{element}"' not in html
+        assert 'renderBatteryBanner' not in html and 'CHARGE_NOW_TEXT' not in html
 
     def test_time_pill_switches_views(self, dashboard):
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
@@ -1341,12 +1417,12 @@ class TestBatteryPage:
         html = dashboard.webui.read_page(dashboard._HTML_PATH)
         assert "if (e && e.level === 'floor') [kind, word] = ['err', 'Charge now'];" in html
         assert "[kind === 'err' ? 'err' : 'warn', 'Low battery']" in html
-        assert "'Low battery. Charge or swap the battery.'" in html
+        # The banner's two lines live in the shared script, on this page too.
         charge_now = 'Charge now: the battery is nearly empty. The motor stops below 10.8 V.'
-        assert charge_now in html
-        # The app pages' script says the same two things.
         banner = (SCRIPTS / 'web' / 'battery.js').read_text()
         assert "'Low battery. Charge or swap the battery.'" in banner and charge_now in banner
+        assert "if (e && e.level === 'floor') text = CHARGE_NOW;" in banner
+        assert "banner.classList.toggle('warn', !!(e && e.level === 'warn'));" in banner
 
     def test_no_turn_off_tile_and_no_cancel(self, dashboard):
         # No power-off from the Jetson, and the guard only warns.

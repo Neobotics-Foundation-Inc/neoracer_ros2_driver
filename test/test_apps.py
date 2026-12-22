@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from conftest import load_script
-from neoracer_ros2_driver import apps
+from neoracer_ros2_driver import apps, units
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,7 +31,7 @@ class TestRegistry:
     def test_every_entry_is_complete(self):
         for a in apps.all_apps():
             assert set(REQUIRED) <= set(a), a['id']
-            assert a['group'] in ('core', 'apps'), a['id']
+            assert a['group'] in ('core', 'tools', 'autonomy'), a['id']
             assert isinstance(a['exclusive'], bool) and isinstance(a['startable'], bool)
             assert a['needs'] in (None, 'camera', 'inference'), a['id']
 
@@ -111,24 +111,26 @@ class TestSudoers:
 
 
 class TestBootUnits:
-    def test_core_apps_are_boot_units_except_the_terminal(self):
+    def test_boot_units_are_units_core(self):
         # setup_services.sh and `racecar status` keep their own unit lists:
         # the boot stack is more than the apps, and diagnose.py runs before
-        # the driver is built. The registry's core group must agree with them.
+        # the driver is built. units.CORE must agree with them, and Clear
+        # apps stops every app whose unit is outside it.
         services = (SCRIPTS / 'setup_services.sh').read_text()
-        boot = _bash_array(services, 'SERVICES')
-        on_demand = _bash_array(services, 'INSTALL_ONLY')
+        boot = [u.removesuffix('.service') for u in _bash_array(services, 'SERVICES')]
+        on_demand = [u.removesuffix('.service') for u in _bash_array(services, 'INSTALL_ONLY')]
+        assert set(boot) == {*units.CORE, units.DATA}
+        assert apps.registry()['home']['unit'] in units.CORE
         diag = load_script('diagnose')
-        assert f"{apps.registry()['home']['unit']}.service" in boot
+        at_boot = [a['id'] for a in apps.all_apps() if a['unit'] in units.CORE]
+        assert at_boot == ['jupyter', 'mapview']
         for a in apps.all_apps():
-            if a['group'] != 'core':
-                continue
-            if a['id'] == 'terminal':
-                assert f"{a['unit']}.service" in on_demand
-                assert diag.TERMINAL_UNIT == a['unit']
-            else:
-                assert f"{a['unit']}.service" in boot, a['id']
+            if a['unit'] in units.CORE:
                 assert a['unit'] in diag.SERVICE_UNITS, a['id']
+            else:
+                assert a['unit'] not in boot, a['id']
+        assert apps.app('terminal')['unit'] == units.TERMINAL == diag.TERMINAL_UNIT
+        assert units.TERMINAL in on_demand
 
 
 class TestMatches:
@@ -138,14 +140,14 @@ class TestMatches:
             ([], True),
             (['exclusive=true'], True),
             (['exclusive=false'], False),
-            (['group=apps', 'needs=camera'], True),
+            (['group=tools', 'needs=camera'], True),
             (['dir'], True),
             (['missing'], False),
             (['missing='], True),
         ],
     )
     def test_conditions(self, where, expected):
-        a = {'exclusive': True, 'group': 'apps', 'needs': 'camera', 'dir': 'x'}
+        a = {'exclusive': True, 'group': 'tools', 'needs': 'camera', 'dir': 'x'}
         assert apps.matches(a, where) is expected
 
 
