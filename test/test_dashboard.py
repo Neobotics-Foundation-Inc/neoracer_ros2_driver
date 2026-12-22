@@ -796,6 +796,21 @@ class TestHttp:
         assert status == 403 and body == b'Not allowed from this page.'
         assert opened == []
 
+    def test_a_request_for_another_host_is_refused_first(self, server, dashboard, monkeypatch):
+        # A name pointed at the car (DNS rebinding) is both the Origin and the
+        # Host, so the Origin check would pass; webui.own_host answers 421 before
+        # any route.
+        opened = []
+        monkeypatch.setattr(dashboard, 'open_app', lambda target: (opened.append(target), 'ok'))
+        monkeypatch.setattr(dashboard, '_refresh_apps', lambda: None)
+        names = frozenset({'localhost', 'car', 'car.local'})
+        monkeypatch.setattr(dashboard.webui, 'car_names', lambda: names)
+        other = {'Origin': 'http://other.local:8080', 'Host': 'other.local:8080'}
+        status, _, body = server('POST', '/api/open', {'app': 'wallfollow'}, other)
+        assert status == 421 and body == b'Not allowed from this address.'
+        assert server('GET', '/', headers={'Host': 'car.local:8080'})[0] == 200
+        assert opened == []
+
 
 TELEOP, AUTONOMY = 'neoracer-teleop.service', 'neoracer-autonomy.service'
 
