@@ -370,7 +370,7 @@ class TestReport:
         assert odom.main(['straight', '--tape-m', '3']) == 0
         out = capsys.readouterr().out
         assert '=== straight: ' in out
-        assert 'INFO  odometry source    integrated' in out
-        assert 'PASS  distance, forward' in out
-        assert 'INFO  firmware distance' in out and '(+6.0%)' in out
+        assert '[INFO] odometry source    integrated' in out
+        assert '[ OK ] distance, forward' in out
+        assert '[INFO] firmware distance' in out and '(+6.0%)' in out
         assert 'Result: PASS' in out

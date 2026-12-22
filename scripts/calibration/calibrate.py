@@ -52,6 +52,7 @@ from calibrate_common import (  # noqa: E402, I100
     criteria_lines,
     Criterion,
     DEADMAN,
+    MARK,
     paint,
     read_prompt,
     SESSION_ENV,
@@ -64,6 +65,7 @@ from calibrate_common import (  # noqa: E402, I100
 TELEOP_UNIT = units.service(units.TELEOP)
 RUN_PROMPT = 'Press Enter to run, s to skip, and q to stop: '
 RUN_PROMPT_BACK = 'Press Enter to run, s to skip, b to go back a step, and q to stop: '
+SUMMARY_MARK = {**MARK, 'skipped': '[SKIP]', 'not run': '[SKIP]'}
 LIDAR_SETUP = (
     'Use a clear straight path of about 2 meters with walls or furniture nearby.\n' + DEADMAN
 )
@@ -331,7 +333,7 @@ def status_rows(config_dir: Path) -> list[tuple[str, str, str]]:
         elif not step.installed:
             rows.append((step.key, 'not installed', step.missing_text))
         elif (config_dir / f'{step.local_name}.yaml').exists():
-            rows.append((step.key, 'default', 'committed defaults; not calibrated on this car'))
+            rows.append((step.key, 'default', 'not calibrated on this car'))
         else:
             rows.append((step.key, 'default', 'not measured on this car'))
     return rows
@@ -428,7 +430,7 @@ def run_steps(steps: list[Step]) -> int:
         restart += ['restart', TELEOP_UNIT]
         print()
         print('  Restarting teleop uses sudo, which may ask for your password.')
-        if ask('Restart teleop now so the nodes load the new values? [y/N] ') == 'y':
+        if ask('Restart teleop now? [y/N] ') == 'y':
             subprocess.run(restart, check=False)
         else:
             print(status_line(f'Apply later: {shlex.join(restart)}'))
@@ -452,7 +454,7 @@ def summary_lines(
     """Render the end-of-run table: each step's verdict, then each criterion."""
     lines = ['', step_header('Check summary', color)]
     for step, verdict, criteria in results:
-        mark = paint(f'{verdict:7s}', verdict, color, bold=True)
+        mark = paint(SUMMARY_MARK.get(verdict, verdict), verdict, color, bold=True)
         lines.append(f'  {step.key:10s} {mark} {step.label}')
         lines += criteria_lines(criteria, indent='      ', color=color)
     counts = {
@@ -547,8 +549,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     if not teleop_active():
         print(
-            f'{TELEOP_UNIT} is not running. Start it with racecar service start teleop, '
-            'then run racecar calibrate again.'
+            f'{TELEOP_UNIT} is not running. Start it: racecar service start teleop. '
+            'Then run racecar calibrate again.'
         )
         return 1
     return run_checks(chosen) if checking else run_steps(chosen)

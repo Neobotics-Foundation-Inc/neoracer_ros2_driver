@@ -205,7 +205,7 @@ racecar calibrate           # guided calibration: lidar, odom, steering (dynamic
 racecar calibrate status    # what is calibrated on this car, when, and the values
 racecar calibrate check     # each calibration against the live sensors
 
-racecar setup all           # the 8-phase orchestrator
+racecar setup all           # every setup phase
 racecar setup networking    # WiFi AP + Ethernet + lidar subnet
 racecar update              # repo to latest main + full setup + service restart
 racecar update --labs       # ...and refresh the labs after a backup copy
@@ -315,7 +315,7 @@ The top bar shows the mode (Mapping or Localization), the map's name, and Locali
 - While mapping: keep the speed switch UP (slow) and turn gently.
 - The Jetson is hot: the junction temperature is 85 C or more, the hot band of the System Health page.
 - Over-current throttling during this run: the Jetson's over-current counters rose since the run began. Check the battery and its connector.
-- Lost contact with the car: the page has had no answer from the viewer.
+- No contact: the page has had no answer from the viewer.
 
 | Button | What it does |
 |---|---|
@@ -347,10 +347,10 @@ With `neoracer-dashboard` running, browse to `http://neoracer.local:8080`:
 - **Features**: the camera, detections and autonomy. Turning the camera or detections on or off restarts teleop. Camera Label and Line Follow need the camera, Pure Pursuit and Smart Follow need detections, and the page offers to turn them on.
 - **System status**: the battery, each node's state and topic rate, the junction temperature, throttling, the data root (with the drive's temperature on a kernel that exposes it), the ESP32 link, the autonomy service, and the tail of `~/logs/latest/watchdog.log`. These health chips refresh every 15 s. The rates of `/imu/fused` and `/odom` come from the controller's link report, so the page holds no subscription on the 200 Hz topics.
 - **Battery**: the badge in the bar reads System OK or Check system, and the [battery guard](#battery-guard)'s level replaces that word: Low battery at the first level, Charge now at the stronger one. A banner at the top of the page says the same, yellow at the first level and red at the stronger one, and so does one on every other page the car serves: the launch page, the map viewer, System Health and the seven lab dashboards, which ask this page for the level through `/api/battery`. The battery card under System status keeps the voltage and the 3S percent, and reads Empty below 10.8 V, where the board has stopped the motor. Upstream's time and power pills sit in the bar hidden: they show the time left and the power drawn, which need a current reading the board does not give.
-- **Clock and network**: the bar shows the car's own time and time zone on a window at least 1200 px wide. The network pill names the network the car is on: the name of a Wi-Fi network the car has joined, Ethernet when a wired link is up, Access point when only the hotspot is, or No network. It is green while a link other than the hotspot is up. A click on it lists every Ethernet and Wi-Fi interface with its state and address: the Wi-Fi interface (`wlP1p1s0`, with the hotspot's name), the router link (`nr_eth0`, the board's USB-Ethernet bridge), the lidar link (`usb0`) and the Jetson's RJ45 port, which reads No cable with nothing plugged in. The page reads NetworkManager and `ip` for the pill every 15 s while it is open, and once when a page opens after a quiet spell. On a phone the bar puts the title beside the logo and the badges and buttons on a row under it, on every page the car serves.
+- **Clock and network**: the bar shows the car's own time and time zone on a window at least 1200 px wide. The network pill names the network the car is on: the name of a WiFi network the car has joined, Ethernet when a wired link is up, Access point when only the hotspot is, or No network. It is green while a link other than the hotspot is up. A click on it lists every Ethernet and WiFi interface with its state and address: the WiFi interface (`wlP1p1s0`, with the hotspot's name), the router link (`nr_eth0`, the board's USB-Ethernet bridge), the lidar link (`usb0`) and the Jetson's RJ45 port, which reads No cable with nothing plugged in. The page reads NetworkManager and `ip` for the pill every 15 s while it is open, and once when a page opens after a quiet spell. On a phone the bar puts the title beside the logo and the badges and buttons on a row under it, on every page the car serves.
 - **System Health** (`/health`): the camera, lidar, IMU and encoder panels, the Jetson's load, temperatures and power, and the battery history.
 
-The page starts and stops services with `sudo -n systemctl`, so it needs the sudoers drop-in `/etc/sudoers.d/neoracer`, which lets the `racecar` user start, stop and restart each `neoracer-*` unit with no password. Setup installs it from `scripts/sudoers.d-neoracer` once `visudo -c` passes. Without it, a tile reports that it has no permission.
+The page starts and stops services with `sudo -n systemctl`, so it needs the sudoers drop-in `/etc/sudoers.d/neoracer`, which lets the `racecar` user start, stop and restart each `neoracer-*` unit with no password. Setup installs it from `scripts/sudoers.d-neoracer` once `visudo -c` passes. Without it, the page shows "Could not start" and the app's name, and `racecar service logs dashboard` names the missing permission.
 
 **Footer.** Every page the car serves shows "NeoRacer OS", the driver version and the board's firmware version at the bottom of the screen. The firmware reads as its version, `Firmware V1.2`; hovering over it or clicking it shows the board's whole answer (`ProjectVer=<firmware build>, Proto=<protocol version>`). The span appears once the controller has read the version from the board; before that the footer shows the driver version alone. The pages on the other ports ask this page for both through `/api/about`.
 
@@ -394,7 +394,7 @@ The guard reads `/battery/state` (one reading about every 2 s) and compares the 
 
 | Level | When | What happens |
 |---|---|---|
-| `warn` | the median at or under `warn_cell_volts` per cell (3.7 V, 11.1 V for the 3S pack): the voltage the 8080 page's battery card calls low | A yellow line on every terminal of the racecar user (SSH, local consoles) and in the tmux status bar: "Low battery: Charge or swap the battery." LOW and BATT in turn on the 8x8 display. The 8080 page's badge reads Low battery, and a yellow banner with the same line shows on it and on every other page the car serves. |
+| `warn` | the median at or under `warn_cell_volts` per cell (3.7 V, 11.1 V for the 3S pack): the voltage the 8080 page's battery card calls low | A yellow line on every terminal of the racecar user (SSH, local consoles) and in the tmux status bar: "Low battery. Charge or swap the battery." LOW and BATT in turn on the 8x8 display. The 8080 page's badge reads Low battery, and a yellow banner with the same line shows on it and on every other page the car serves. |
 | `floor` | the median at or under `floor_cell_volts` per cell (3.65 V, 10.95 V), upstream's floor, between the first level and the board's stop | A red line on the same terminals and in the tmux status bar: "Low battery: Charge now." CHARGE and NOW in turn on the display. The 8080 page's badge reads Charge now, and the banner turns red and says the battery is nearly empty and the motor stops below 10.8 V. The level on `/battery/estimate` reads `floor`. |
 
 A level is set as soon as the median reaches it, from at least 12 readings in the 30 s window, and it clears once the median has stayed 0.15 V (0.05 V per cell) above the level for 60 s, so a pack that reads near a level, lower under load and higher at rest, does not cycle in and out of it. Readings older than 5 s or outside 3.0 to 4.3 V per cell never warn and never count in the median, so a car running from USB power alone, where the board reads about 1 V, stays quiet, and the first minute after a pack is connected reads the pack, not the USB readings before it.
@@ -425,7 +425,7 @@ Shells on the car in a browser, at `http://neoracer.local:8091`. Open it from th
 | Ctrl+Shift+X | Maximize or restore |
 | Ctrl+Shift+D | Close |
 
-**Presets.** A preset is a layout with a command for some terminals, typed once when it opens. Built in: One terminal, Teleop logs (`racecar service logs teleop`), Car status (`racecar status` and `htop`), and Four terminals. Save layout as preset keeps your own on the car (`~/.config/racecar/terminal/presets.json`, up to 20). Export presets and Import presets move them between cars as a file.
+**Presets.** A preset is a layout with a command for some terminals, typed once when it opens. Built-in: One terminal, Teleop logs (`racecar service logs teleop`), Car status (`racecar status` and `htop`), and Four terminals. Save layout as preset keeps your own on the car (`~/.config/racecar/terminal/presets.json`, up to 20). Export presets and Import presets move them between cars as a file.
 
 **Export.** Export in a terminal's bar downloads its text. The car keeps a copy in `terminal/` under the data root (`~/neoracer_data/terminal/`).
 
@@ -689,7 +689,7 @@ The car profile's `car.yaml` holds the car's name and one setting of the [termin
 
 **The terminal page says "Not allowed from this network."** The browser is not on the car's access point. Join the access point, or set `terminal: {allow_lan: true}` in `~/.config/racecar/car.yaml` and restart the app, as [Terminal app](#terminal-app) describes. "Too many tries." means five wrong passwords from your address, each within a minute of the one before; the login opens again after a minute. The login page comes back after a while because a login ends after 30 minutes without use, and every login ends when the app restarts.
 
-**The terminals are gone.** Stopping the app (`racecar service stop terminal`, a reboot) ends every terminal. The layout is kept, so the page opens new shells in the same places. "The terminal is starting." means `ttyd` has not opened its socket yet, or started again; reload after a few seconds, and `racecar service logs terminal` shows why it stopped.
+**The terminals are gone.** Stopping the app (`racecar service stop terminal`, a reboot) ends every terminal. The layout is kept, so the page opens new shells in the same places. "Reload in a moment." means `ttyd` has not opened its socket yet, or started again; reload after a few seconds, and `racecar service logs terminal` shows why it stopped.
 
 **`racecar health power` fails the input row.** The Jetson module's input rail dipped under 4.75 V during the 30 s sample. `samples.csv` in the report folder has every sample, for a plot of when the dips happened. Check the battery and the lead that powers the Jetson.
 

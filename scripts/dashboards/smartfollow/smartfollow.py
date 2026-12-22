@@ -194,7 +194,7 @@ class BlockTuning(labkit.Tuning):
                 self.params.update(limits.drop_non_finite(saved))
             self._clean(self.params)
             if before != '{}' and before != json.dumps(self.params, sort_keys=True):
-                self._marks.add('yaml load')
+                self._marks.add('Settings loaded')
 
     def save(self) -> None:
         """

@@ -32,7 +32,7 @@ Walk through this on the actual robot to verify the enP8p1s0 dual-IP + wlP1p1s0 
   ```sh
   racecar setup networking --show
   ```
-  Expected: `No persisted networking config - script defaults will apply.`
+  Expected: `No saved networking overrides. Defaults apply.`
 
 - [X] Tab completion works
   ```sh
@@ -170,7 +170,7 @@ Walk through this on the actual robot to verify the enP8p1s0 dual-IP + wlP1p1s0 
   ```sh
   racecar setup networking
   ```
-  Expected on the second run: `(No configuration changes were necessary - system already matched.)` at the end.
+  Expected on the second run: `No changes needed.` at the end.
 
 ## Reboot persistence (the autostart test)
 

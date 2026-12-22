@@ -72,7 +72,7 @@ racecar service status           # units active/enabled
 - [ ] dashboard at `http://neoracer.local:8080` shows nodes green + Jetson temp
 - [ ] jupyter at `http://<car-ip>:8888`
 
-## 8. Networking (optional; reconfigures Wi-Fi - run wired/console)
+## 8. Networking (optional; reconfigures WiFi - run wired/console)
 ```sh
 racecar setup networking --show
 racecar setup networking

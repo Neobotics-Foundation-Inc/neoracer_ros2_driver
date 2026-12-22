@@ -35,7 +35,7 @@
 <main class="launch">
   <section class="nr-panel">
     <div class="glyph" id="glyph"></div>
-    <h2 id="title">Opening...</h2>
+    <h2 id="title"></h2>
     <div class="bar" role="progressbar" aria-label="Loading"><div id="fill"></div></div>
     <p class="nr-note" id="note"></p>
     <a class="nr-btn quiet small" id="cancel" href="/">Cancel</a>
@@ -55,7 +55,7 @@ function fillTo(pct) {
 }
 let cancelled = false;
 function fail(text) {
-  $('title').textContent = 'Could not open';
+  $('title').textContent = 'App not opened';
   $('note').textContent = text;
   $('glyph').classList.add('err');
 }
@@ -75,10 +75,10 @@ async function launch() {
   try {
     app = ((await (await fetch('/api/status')).json()).apps || []).find((a) => a.id === id);
   } catch (err) { /* reported below */ }
-  if (!app) { fail('Unknown app.'); return; }
+  if (!app) { fail('No such app.'); return; }
   document.title = `${app.name} · NeoRacer`;
   $('glyph').innerHTML = `<svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg#${app.icon}"/></svg>`;
-  $('title').textContent = `Opening ${app.name}...`;
+  $('title').textContent = app.name;
   try {
     const r = await (await NrApi.post('/api/open', { app: id })).json();
     if (!r.ok) { fail(r.message); return; }

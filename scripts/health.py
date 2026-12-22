@@ -227,7 +227,7 @@ def battery_row(samples: Sequence[tuple[float, float]], cfg: BatteryConfig) -> C
     from neoracer_ros2_driver import battery
 
     if not samples:
-        return Check('power', 'battery', SKIP, 'no /battery/state; start teleop')
+        return Check('power', 'battery', SKIP, 'no /battery/state. Start teleop')
     volts = [v for v, _ in samples]
     amps = [a for _, a in samples if math.isfinite(a)]
     cells = cfg.cells or battery.detect_cells(max(volts))
@@ -468,7 +468,7 @@ def speed_row(folder: Path | None, test: Callable[[Path], tuple[float, float]]) 
     except (OSError, ValueError) as exc:
         return Check('nvme', 'speed', FAIL, f'{SPEED_TEST_MB} MB test: {exc}')
     slow = write < SPEED_WARN_WRITE_MBS or read < SPEED_WARN_READ_MBS
-    detail = f'write {write:.0f} MB/s, read {read:.0f} MB/s ({SPEED_TEST_MB} MB, read back)'
+    detail = f'write {write:.0f} MB/s, read {read:.0f} MB/s'
     return Check('nvme', 'speed', WARN if slow else OK, detail)
 
 

@@ -446,7 +446,8 @@ class TestService:
             'service', 'start', 'linefollow', RC_ACTIVE='neoracer-wallfollow neoracer-camlabel'
         )
         assert result.returncode == 0, result.stderr
-        assert 'only one /drive publisher' in result.stdout
+        assert '  stopping neoracer-wallfollow' in result.stdout
+        assert 'only one /drive publisher' not in result.stdout
         assert car.calls() == [
             'sudo systemctl stop neoracer-wallfollow.service',
             'sudo systemctl start neoracer-linefollow.service',
@@ -785,7 +786,7 @@ class TestSetup:
     def test_networking_show_with_no_persisted_file(self, car):
         result = car.run('setup', 'networking', '--show')
         assert result.returncode == 0
-        assert 'No persisted networking config' in result.stdout
+        assert 'No saved networking overrides. Defaults apply.' in result.stdout
 
     def test_networking_reset_removes_the_settings_and_the_access_point(self, car):
         # The access point connection keeps the car's SSID until it is
@@ -797,7 +798,7 @@ class TestSetup:
         assert result.returncode == 0, result.stderr
         assert not cfg.exists()
         assert car.calls() == ['sudo nmcli connection delete neoracer-ap']
-        assert 'WARNING: this reconfigures Wi-Fi' in result.stdout
+        assert 'WARNING: this reconfigures WiFi' in result.stdout
         assert 'and the access point connection neoracer-ap' in result.stdout
         assert 'back with the default SSID' in result.stdout
 
@@ -897,7 +898,7 @@ class TestSetup:
         ['fe80::aa 50122 fe80::1%wlP1p1s0 22', 'fe80::aa 50122 fe80::1 22'],
     )
     def test_a_reset_over_the_wifi_link_local_address_asks(self, car, connection):
-        # neoracer.local can resolve to the Wi-Fi interface's IPv6 link-local
+        # neoracer.local can resolve to the WiFi interface's IPv6 link-local
         # address, so an SSH session over the access point need not use its
         # IPv4 address.
         cfg = self.saved_settings(car, 'RACECAR_AP_SSID="dummy"\n')
@@ -984,9 +985,10 @@ class TestSetup:
         assert result.returncode == 2
         assert 'cannot be combined' in result.stderr
 
-    def test_top_level_help_counts_the_setup_phases(self, car):
-        phases = (ROOT / 'scripts' / 'setup_all.sh').read_text().count('==> [')
-        assert f'the {phases}-phase orchestrator' in car.run('help').stdout
+    def test_top_level_help_names_the_orchestrator(self, car):
+        out = car.run('help').stdout
+        assert 'all          - setup_all.sh' in out
+        assert '-phase orchestrator' not in out
 
 
 class TestLibrary:

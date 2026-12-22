@@ -20,7 +20,6 @@
     el.innerHTML = `<div class="box">
       <img class="nr-mark" src="/ui/brand/n-mark.svg" alt="NeoRacer">
       <h2></h2>
-      <p class="nr-muted">Open it again from the apps page.</p>
       <a class="nr-btn primary" href="${back}">Back to apps</a></div>`;
     el.querySelector('h2').textContent = `${name} closed`;
     document.body.append(el);

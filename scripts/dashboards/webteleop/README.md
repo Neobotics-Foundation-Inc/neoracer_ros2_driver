@@ -58,7 +58,7 @@ car's ROS topics:
 - Lidar: scan points around the car, nose up, rings every meter. Scroll or
   use + and - to zoom. 0 degrees is the nose; see `docs/dashboards.md`,
   "Lidar convention", in the driver.
-- Encoder: a state box (STOPPED, FORWARD LEFT, TIMED OUT, and so on) and the
+- Encoder: a state box (Stopped, Forward left, Timed out, and so on) and the
   last 10 s of measured speed (m/s, left axis) against the commanded throttle
   (-1 to 1, right axis), with dashed lines at slider changes.
 - IMU: linear acceleration and angular velocity over 10 s, x, y and z, from

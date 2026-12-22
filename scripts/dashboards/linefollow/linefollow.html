@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark" data-app="Line follow">
+<html lang="en" data-theme="dark" data-app="Line Follow">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -87,10 +87,10 @@
   </section>
 
   <section class="nr-panel" aria-labelledby="t-tune">
-    <h2 class="nr-panel-title" id="t-tune">Tune</h2>
+    <h2 class="nr-panel-title" id="t-tune">Settings</h2>
     <div class="tunecols">
       <div>
-        <h3 title="Drag both thumbs of each bar">1. HSV threshold</h3>
+        <h3>1. HSV threshold</h3>
         <div id="hsvform"></div>
       </div>
       <div>
@@ -102,7 +102,7 @@
         <div id="cropform"></div>
       </div>
       <div>
-        <h3 title="Proportional speed gain and derivative steering gain">4. Proportional speed and derivative angle</h3>
+        <h3>4. Proportional speed and derivative angle</h3>
         <div id="pdform"></div>
       </div>
     </div>
@@ -123,28 +123,28 @@ const { timeChart, legendHtml, recentTicks } = NrCharts;
 // Single-thumb sliders, in the order each group shows them.
 const FORMS = [
   NrTune.sliders($('driveform'), [
-    { key: 'speed', tip: 'Throttle, 0 to 1', min: 0, max: 1, step: 0.01 },
-    { key: 'angle_kp', tip: 'Proportional steering gain', min: 0, max: 4, step: 0.01 },
+    { key: 'speed', label: 'Speed', tip: 'Throttle, 0 to 1', min: 0, max: 1, step: 0.01 },
+    { key: 'angle_kp', label: 'Angle kp', tip: 'Proportional steering gain', min: 0, max: 4, step: 0.01 },
   ]),
   NrTune.sliders($('cropform'), [
-    { key: 'crop_top', tip: 'Top edge, 0 to 1', min: 0, max: 1, step: 0.01 },
-    { key: 'crop_bottom', tip: 'Bottom edge, 0 to 1', min: 0, max: 1, step: 0.01 },
-    { key: 'min_area', tip: 'Smallest contour that counts, in pixels', min: 1, max: 2000, step: 1, int: true },
+    { key: 'crop_top', label: 'Crop top', tip: 'Top edge, 0 to 1', min: 0, max: 1, step: 0.01 },
+    { key: 'crop_bottom', label: 'Crop bottom', tip: 'Bottom edge, 0 to 1', min: 0, max: 1, step: 0.01 },
+    { key: 'min_area', label: 'Min area', tip: 'Smallest contour that counts, in pixels', min: 1, max: 2000, step: 1, int: true },
   ]),
   NrTune.sliders($('pdform'), [
-    { key: 'speed_kp', tip: 'Proportional speed gain. 0: constant speed', min: 0, max: 1, step: 0.01 },
-    { key: 'angle_kd', tip: 'Derivative steering gain. Raise it if the car weaves', min: 0, max: 2, step: 0.01 },
+    { key: 'speed_kp', label: 'Speed kp', tip: 'Proportional speed gain. 0: constant speed', min: 0, max: 1, step: 0.01 },
+    { key: 'angle_kd', label: 'Angle kd', tip: 'Derivative steering gain. Raise it if the car weaves', min: 0, max: 2, step: 0.01 },
   ]),
 ];
 // Two-thumb bars: one per color channel.
 const DUALS = [
-  { lo: 'h_low', hi: 'h_high', label: 'hue', tip: '0 to 179. Low above high wraps, for red', max: 179, cls: 'hue' },
-  { lo: 's_low', hi: 's_high', label: 'saturation', tip: '0 to 255', max: 255, cls: '' },
-  { lo: 'v_low', hi: 'v_high', label: 'value', tip: '0 to 255', max: 255, cls: '' },
+  { lo: 'h_low', hi: 'h_high', label: 'Hue', tip: '0 to 179. Set low above high for red', max: 179, cls: 'hue' },
+  { lo: 's_low', hi: 's_high', label: 'Saturation', tip: '0 to 255', max: 255, cls: '' },
+  { lo: 'v_low', hi: 'v_high', label: 'Value', tip: '0 to 255', max: 255, cls: '' },
 ];
 
 function saveTune() { post('/save').then(() => NrUi.toast('Saved to the car profile.')); }
-function loadTune() { post('/load').then(() => NrUi.toast('Loaded.')); }
+function loadTune() { post('/load'); }
 function reset() { post('/load'); }
 function stopCar() { post('/params', { speed: 0 }); }
 
@@ -224,14 +224,14 @@ NrApi.poll('/state', 120, (d) => {
   $('enc').textContent = d.enc_speed;
   $('fps').textContent = d.cam_fps;
   $('pfps').textContent = d.proc_fps;
-  $('res').textContent = d.res[0] ? `${d.res[0]}x${d.res[1]} -> ${d.proc_res[0]}x${d.proc_res[1]}` : 'none';
+  $('res').textContent = d.res[0] ? `${d.res[0]}x${d.res[1]} -> ${d.proc_res[0]}x${d.proc_res[1]}` : '-';
 
   const box = $('state');
-  box.textContent = d.found ? 'LINE FOUND' : 'LINE LOST';
+  box.textContent = d.found ? 'Line found' : 'Line lost';
   box.className = 'nr-status ' + (d.found ? 'ok' : 'err');
   box.title = d.found
     ? `Contour center: column ${d.cx}, row ${d.cy}. Area: ${d.area} px`
-    : `No contour for ${d.lost_for === null ? 'the whole run' : d.lost_for + ' s'}. Holding the last command`;
+    : `No contour for ${d.lost_for === null ? 'the whole run' : d.lost_for + ' s'}`;
 
   syncDuals(d.params);
   for (const f of FORMS) f.sync(d.params);

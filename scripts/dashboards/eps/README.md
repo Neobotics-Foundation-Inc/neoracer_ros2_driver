@@ -19,7 +19,7 @@ Stop the other driving dashboards (wallfollow, pursuit, smartfollow, linefollow,
 ## Workflow
 
 1. Students enter starting gains and speed in the Starting point card and press Set. It locks immediately; only Reset unlocks it.
-2. START RUN arms a mutated gain proposal and drives it. SUCCESS or FAIL ends the run and is the entire training signal; Discard voids a spoiled run, Undo takes back exactly one label.
+2. Start run arms a mutated gain proposal and drives it. Success or Fail ends the run and is the entire training signal; Discard voids a spoiled run, Undo takes back exactly one label.
 3. Success accepts the proposal and grows the mutation size sigma; failure keeps the old gains and shrinks it. confirm_runs successes in a row raise the speed; patience fails in a row back it off.
 4. A pass must also keep pace: slower than the best lap at that speed times duration_slack scores as slow and is rejected. Green, gold, red dots on the staircase chart.
 5. Reset archives the ledger, clears the charts, and returns gains and speed to the starting point.

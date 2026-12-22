@@ -18,7 +18,7 @@ if [ "$EUID" -eq 0 ]; then
     exit 1
 fi
 if [ "$(id -un)" != "racecar" ]; then
-    echo "Run as the racecar user (this is $(id -un)). The services expect racecar." >&2
+    echo "Run as the racecar user (this is $(id -un))." >&2
     exit 1
 fi
 if [ "$SCRIPT_DIR" != "$EXPECTED_DIR" ]; then
@@ -83,7 +83,7 @@ bash "$SCRIPT_DIR/setup_services.sh"
 
 echo
 echo "Setup complete."
-echo "Networking (Wi-Fi AP + Lakibeam subnet) is configured separately:"
+echo "Networking (WiFi AP + Lakibeam subnet) is configured separately:"
 echo "  racecar setup networking        # or: bash scripts/setup_networking.sh"
 echo "Log out and back in (or 'newgrp dialout') so group changes apply, then:"
 echo "  racecar teleop                  # or: sudo systemctl start neoracer-teleop.service"

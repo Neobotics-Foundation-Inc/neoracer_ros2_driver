@@ -1,19 +1,19 @@
 #!/bin/bash
-# setup_networking.sh - configure the Wi-Fi AP, Ethernet dual-IP, and verify the
+# setup_networking.sh - configure the WiFi AP, Ethernet dual-IP, and verify the
 # Lakibeam lidar subnet on the Neoracer (Jetson Orin Nano).
 #
 # This script:
-#   1. Installs a NetworkManager dispatcher that blocks FORWARD on the Wi-Fi
+#   1. Installs a NetworkManager dispatcher that blocks FORWARD on the WiFi
 #      interface so AP clients can reach the car's services (dashboard, jupyter,
 #      SSH) but cannot use the car as an internet gateway.
 #   2. Creates the Neoracer AP NetworkManager connection (WPA2 / 2.4 GHz / ch 6).
 #   3. Configures the Ethernet interface (NetworkManager) with both a static
 #      address and a DHCP-assigned address.
-#   4. Removes any prior Wi-Fi client connection so the AP can claim the radio.
+#   4. Removes any prior WiFi client connection so the AP can claim the radio.
 #   5. Verifies the Lakibeam lidar subnet (the USB-C link presents the host at
 #      192.168.8.1 and the sensor at 192.168.8.2).
 #
-# WARNING: this reconfigures the Wi-Fi interface. If you're SSH'd in over Wi-Fi
+# WARNING: this reconfigures the WiFi interface. If you're SSH'd in over WiFi
 # the connection drops when the AP comes up - run from a wired session/console.
 #
 # Interface names differ across boards; override via environment variables:
@@ -76,7 +76,7 @@ cat >"$TMP_DISPATCHER" <<SCRIPT
 #!/bin/sh
 # Neoracer hotspot isolation - NM's ipv4.method=shared enables IP forwarding
 # and NAT, which would let AP clients route out through Ethernet. Block FORWARD
-# in/out of the Wi-Fi interface so clients reach the car's own services
+# in/out of the WiFi interface so clients reach the car's own services
 # (dashboard, jupyter, SSH) but cannot use the car as an internet gateway.
 
 iface="\$1"
@@ -118,7 +118,7 @@ if ! systemctl is-enabled --quiet NetworkManager-dispatcher.service; then
 fi
 
 # --- 2. Create or update the AP connection -----------------------------------
-# Order matters: the AP comes up BEFORE we delete the prior Wi-Fi client below,
+# Order matters: the AP comes up BEFORE we delete the prior WiFi client below,
 # so a failure under `set -e` leaves the existing connection intact for recovery.
 echo "[2/5] Configuring AP connection '$AP_CON_NAME' (SSID: $AP_SSID)..."
 if nmcli -t -f NAME con show | grep -qx "$AP_CON_NAME"; then
@@ -228,9 +228,9 @@ else
     CHANGES_MADE=true
 fi
 
-# --- 4. Delete prior Wi-Fi client connections --------------------------------
+# --- 4. Delete prior WiFi client connections --------------------------------
 # Done after the AP + Ethernet are up so removing the old client can't strand us.
-echo "[4/5] Removing any prior Wi-Fi client connection..."
+echo "[4/5] Removing any prior WiFi client connection..."
 mapfile -t prior_wifi < <(
     nmcli -t -f NAME,TYPE,DEVICE con show |
     awk -F: -v ap="$AP_CON_NAME" '
@@ -238,7 +238,7 @@ mapfile -t prior_wifi < <(
     '
 )
 if [ "${#prior_wifi[@]}" -eq 0 ]; then
-    echo "  No prior Wi-Fi client connections found."
+    echo "  No prior WiFi client connections found."
 else
     for con in "${prior_wifi[@]}"; do
         echo "  Deleting connection '$con'..."
@@ -278,5 +278,5 @@ echo "  SSID: $AP_SSID    Password: $AP_PSK"
 echo "  Car reachable at ${AP_ADDR%%/*} (or http://neoracer.local)"
 if [ "$CHANGES_MADE" = "false" ]; then
     echo
-    echo "(No configuration changes were necessary - system already matched.)"
+    echo "No changes needed."
 fi

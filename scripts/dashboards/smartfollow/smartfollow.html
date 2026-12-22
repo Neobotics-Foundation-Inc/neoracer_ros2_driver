@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark" data-app="Smart follow">
+<html lang="en" data-theme="dark" data-app="Smart Follow">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -80,7 +80,7 @@
 
   <section class="nr-panel nr-span-4" aria-labelledby="t-state">
     <div class="nr-head"><h2 class="nr-panel-title" id="t-state">State</h2></div>
-    <div class="nr-status info" id="state">WALL FOLLOWING</div>
+    <div class="nr-status info" id="state">Wall following</div>
     <div class="nr-readout" id="why"></div>
     <div id="holdform"></div>
     <h2 class="nr-panel-title">Error vs setpoint</h2>
@@ -89,7 +89,7 @@
   </section>
 
   <section class="nr-panel" aria-labelledby="t-tune">
-    <div class="nr-head"><h2 class="nr-panel-title" id="t-tune">Tune</h2></div>
+    <div class="nr-head"><h2 class="nr-panel-title" id="t-tune">Settings</h2></div>
     <div class="tunecols">
       <div>
         <div class="subtitle">Wall following</div>
@@ -118,27 +118,27 @@ const { timeChart, legendHtml, recentTicks } = NrCharts;
 // The yaml keeps each set in its block; a slider's key is the block plus the
 // key (wall_speed), the label the key the wallfollow or pursuit page shows.
 const WALL = [
-  { key: 'wall_speed', label: 'speed (0 to 1, times max_mps)', tip: 'Throttle cap, 0 to 1', min: 0, max: 1, step: 0.01 },
-  { key: 'wall_kp', label: 'kp', tip: 'Steering per meter of error', min: 0, max: 3, step: 0.01 },
-  { key: 'wall_kd', label: 'kd', tip: 'Steering damper. Raise it if the car wobbles', min: 0, max: 10, step: 0.1 },
-  { key: 'wall_speed_kp', label: 'speed_kp', tip: 'Throttle drop per m/s of error. 0: constant speed', min: 0, max: 1, step: 0.01 },
-  { key: 'wall_speed_kd', label: 'speed_kd', tip: 'Damper on the speed correction', min: 0, max: 1, step: 0.01 },
-  { key: 'wall_window', label: 'window', tip: 'Averaging window per ray, degrees', min: 1, max: 30, step: 1 },
-  { key: 'wall_lookahead', label: 'lookahead', tip: 'Distances are capped here, meters', min: 0.5, max: 6, step: 0.1 },
-  { key: 'wall_width', label: 'width', tip: 'Search this many degrees either side of the nose', min: 10, max: 120, step: 1 },
-  { key: 'wall_side_weight', label: 'side_weight', tip: 'Bias toward the right, m per degree. Negative prefers left', min: -0.02, max: 0.02, step: 0.001 },
+  { key: 'wall_speed', label: 'Speed', tip: 'Throttle cap, 0 to 1', min: 0, max: 1, step: 0.01 },
+  { key: 'wall_kp', label: 'Kp', tip: 'Steering per meter of error', min: 0, max: 3, step: 0.01 },
+  { key: 'wall_kd', label: 'Kd', tip: 'Steering damper. Raise it if the car wobbles', min: 0, max: 10, step: 0.1 },
+  { key: 'wall_speed_kp', label: 'Speed kp', tip: 'Throttle drop per m/s of error. 0: constant speed', min: 0, max: 1, step: 0.01 },
+  { key: 'wall_speed_kd', label: 'Speed kd', tip: 'Damper on the speed correction', min: 0, max: 1, step: 0.01 },
+  { key: 'wall_window', label: 'Window', tip: 'Averaging window per ray, degrees', min: 1, max: 30, step: 1 },
+  { key: 'wall_lookahead', label: 'Lookahead', tip: 'Distance cap, meters', min: 0.5, max: 6, step: 0.1 },
+  { key: 'wall_width', label: 'Width', tip: 'Search this many degrees either side of the nose', min: 10, max: 120, step: 1 },
+  { key: 'wall_side_weight', label: 'Side weight', tip: 'Bias toward the right, m per degree. Negative prefers left', min: -0.02, max: 0.02, step: 0.001 },
 ];
 const CAR = [
-  { key: 'car_speed', label: 'speed (0 to 1)', tip: 'Throttle cap, 0 to 1', min: 0, max: 1, step: 0.01 },
-  { key: 'car_speed_kp', label: 'speed_kp', tip: 'Throttle ramp toward the target speed, the stopping gain', min: 0, max: 1, step: 0.01 },
-  { key: 'car_safety_area', label: 'safety_area', tip: 'Box area, as a share of the image, where the car stops', min: 0.01, max: 1, step: 0.01 },
-  { key: 'car_angle_kp', label: 'angle_kp', tip: 'Steering per unit of offset', min: 0, max: 3, step: 0.01 },
-  { key: 'car_angle_kd', label: 'angle_kd', tip: 'Steering damper. Raise it if the car wobbles', min: 0, max: 3, step: 0.01 },
-  { key: 'car_score_threshold', label: 'score_threshold', tip: 'Detections scored below this are ignored', min: 0, max: 1, step: 0.05 },
-  { key: 'car_max_detections', label: 'max_detections', tip: 'Keep this many best scores', min: 1, max: 20, step: 1, int: true },
+  { key: 'car_speed', label: 'Speed', tip: 'Throttle cap, 0 to 1', min: 0, max: 1, step: 0.01 },
+  { key: 'car_speed_kp', label: 'Speed kp', tip: 'Throttle ramp toward the target speed, the stopping gain', min: 0, max: 1, step: 0.01 },
+  { key: 'car_safety_area', label: 'Safety area', tip: 'Box area, as a share of the image, where the car stops', min: 0.01, max: 1, step: 0.01 },
+  { key: 'car_angle_kp', label: 'Angle kp', tip: 'Steering per unit of offset', min: 0, max: 3, step: 0.01 },
+  { key: 'car_angle_kd', label: 'Angle kd', tip: 'Steering damper. Raise it if the car wobbles', min: 0, max: 3, step: 0.01 },
+  { key: 'car_score_threshold', label: 'Score threshold', tip: 'Detections scored below this are ignored', min: 0, max: 1, step: 0.05 },
+  { key: 'car_max_detections', label: 'Max detections', tip: 'Keep this many best scores', min: 1, max: 20, step: 1, int: true },
 ];
 const HOLD = [
-  { key: 'target_hold', label: 'target_hold (s)', tip: 'Keep chasing this long after the last detection', min: 0, max: 3, step: 0.1 },
+  { key: 'target_hold', label: 'Target hold (s)', tip: 'Keep chasing this long after the last detection', min: 0, max: 3, step: 0.1 },
 ];
 const wallForm = NrTune.sliders($('wallform'), WALL);
 const carForm = NrTune.sliders($('carform'), CAR);
@@ -146,7 +146,7 @@ const holdForm = NrTune.sliders($('holdform'), HOLD);
 let last = null;
 
 function saveTune() { post('/save').then(() => NrUi.toast('Saved to the car profile.')); }
-function loadTune() { post('/load').then(() => NrUi.toast('Loaded.')); }
+function loadTune() { post('/load'); }
 function reset() { post('/load'); }
 
 // ---- lidar: the scan, plus the search arc and the heading the gap follower picked ----
@@ -231,7 +231,7 @@ NrApi.poll('/state', 120, (d) => {
   $('tgt').textContent = d.target ? `${d.target.label} (area ${(d.area * 100).toFixed(1)}%)` : 'none';
 
   const box = $('state');
-  box.textContent = car ? 'CAR FOLLOWING' : 'WALL FOLLOWING';
+  box.textContent = car ? 'Car following' : 'Wall following';
   box.className = 'nr-status ' + (car ? 'err' : 'info');
   $('why').textContent = car
     ? `Chasing ${d.target ? d.target.label : 'the last target'}, seen ${d.since} s ago. `
@@ -245,8 +245,8 @@ NrApi.poll('/state', 120, (d) => {
   holdForm.sync(d.params);
   $('detail').textContent = car
     ? `target ${ov.target_deg ?? '?'} deg (standby) | pursuit error ${d.car_error ?? '?'}`
-    : `target ${ov.target_deg ?? '?'} deg | ${d.detections.length} detection(s), none held`;
-  $('camdetail').textContent = `${d.detections.length} detection(s)`;
+    : `target ${ov.target_deg ?? '?'} deg | ${d.detections.length} detection${d.detections.length === 1 ? '' : 's'}, none held`;
+  $('camdetail').textContent = `${d.detections.length} detection${d.detections.length === 1 ? '' : 's'}`;
   drawLidar(d.scan, ov, !car);
   $('lidar').title = car ? 'Red, dimmed: the heading the gap follower would take. Gray: search arc' : 'Red: the heading the gap follower takes. Gray: search arc';
   // Both controllers report a normalized -1..1 error, so one axis serves

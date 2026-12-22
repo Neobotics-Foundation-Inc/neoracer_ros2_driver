@@ -262,7 +262,7 @@
 
   function renderNodes(s) {
     const nodes = Object.values(s.nodes || {}), rates = s.rates || {};
-    const words = { stale: 'No data', dead: 'Not detected', unsupervised: 'Not detected' };
+    const words = { stale: 'No reading', dead: 'Not detected', unsupervised: 'Not detected' };
     const state = { healthy: 'ok', off: 'off' };
     $('nodes').innerHTML = nodes.map((n) => {
       const hz = rates[n.topic] && rates[n.topic].hz;
@@ -304,9 +304,9 @@
   // -- The sensor panels and the history, from scripts/overview.py --
   const OV_POLL_MS = 500;            // scan, IMU and speed at 2 Hz, while the panels are on screen
   const HISTORY_POLL_MS = 10000;     // the history moves in 10 s buckets
-  const FEED_STALE_S = 2;            // a feed older than this is No data
+  const FEED_STALE_S = 2;            // a feed older than this is No reading
   const WARM_S = 3;                  // feeds just opened get this long to arrive
-  const FRAME_MISSES = 4;            // failed frames before the camera is No data
+  const FRAME_MISSES = 4;            // failed frames before the camera is No reading
   const BATTERY_VIEW_S = 30 * 60;    // the battery chart's window; temperature and RAM show 2 h
   const LIDAR_RANGE_M = 4;           // metres from the car to the view's short edge
   const SVGNS = 'http://www.w3.org/2000/svg';
@@ -334,7 +334,7 @@
     $(`${id}-view`).hidden = state !== 'live';
     const empty = $(`${id}-empty`);
     empty.hidden = state !== 'none';
-    if (state === 'none') empty.innerHTML = box('warn', name, null, '', 'No data');
+    if (state === 'none') empty.innerHTML = box('warn', name, null, '', 'No reading');
   }
 
   function drawLidar() {
@@ -404,7 +404,7 @@
     const missing = showCamera && frameMisses >= FRAME_MISSES;
     $('camera-view').hidden = !showCamera || missing || !$('camera-img').getAttribute('src');
     $('camera-empty').hidden = !missing;
-    if (missing) $('camera-empty').innerHTML = box('warn', 'Camera', null, '', 'No data');
+    if (missing) $('camera-empty').innerHTML = box('warn', 'Camera', null, '', 'No reading');
   }
 
   function loadFrame() {

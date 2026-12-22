@@ -54,9 +54,9 @@ APPS: list[dict[str, Any]] = apps.all_apps()
 # restarts teleop. Autonomy is its own unit, started from the map viewer.
 FEATURES: list[dict[str, Any]] = [
     {'id': 'camera', 'name': 'Camera', 'icon': 'camera',
-     'desc': 'Turn the USB camera on or off'},
+     'desc': 'USB camera'},
     {'id': 'detections', 'name': 'Detections', 'icon': 'target',
-     'desc': 'Turn the YOLO detection node on or off'},
+     'desc': 'YOLO object detection'},
     {'id': 'autonomy', 'name': 'Autonomy', 'icon': 'radar',
      'desc': 'Mapping or localization'},
 ]
@@ -88,8 +88,8 @@ MONITOR_PERIOD_SEC = 3.0
 # without reads Off.
 MONITORED: dict[str, dict[str, Any]] = {
     'controller': {'topic': '/imu/fused', 'label': 'ESP32 (IMU/odom/joy)', 'supervised': True},
-    'throttle': {'topic': '/motor', 'label': 'Throttle (clamping)', 'supervised': True},
-    'mux': {'topic': '/mux_out', 'label': 'Mux (arbitrator)', 'supervised': True},
+    'throttle': {'topic': '/motor', 'label': 'Throttle', 'supervised': True},
+    'mux': {'topic': '/mux_out', 'label': 'Mux', 'supervised': True},
     'gamepad': {'topic': '/gamepad_drive', 'label': 'Gamepad', 'supervised': True},
     'odom': {'topic': '/odom', 'label': 'Odometry', 'supervised': False},
     'joy': {'topic': '/joy', 'label': 'FlySky RC (/joy)', 'supervised': False},
@@ -486,7 +486,7 @@ def data_root_health(temp: float | None = None) -> dict[str, str]:
     if data_root.session_problem():
         return health(label, 'dead', f'{detail}, not writable', 'Not writable')
     if temp is not None:
-        detail += f', {temp:.0f} C'
+        detail += f', {temp:.0f} \u00b0C'
         if temp >= sysinfo.NVME_TEMP_FAIL_C:
             return health(label, 'dead', detail, 'Drive too hot')
     if free < DATA_WARN_FREE_GB:
@@ -507,14 +507,14 @@ def link_view(
     """
     label = 'ESP32 link'
     if report is None or age is None or age > LINK_STALE_SEC:
-        return health(label, 'dead', 'No report', 'No report')
+        return health(label, 'dead', 'No reading', 'No reading')
     rate = report.get('rate_hz', 0.0)
     totals = [
-        (int(report.get('parse_failures', 0)), 'parse failures'),
-        (int(report.get('unknown_lines', 0)), 'unknown lines'),
-        (int(report.get('reconnects', 0)), 'reconnects'),
+        (int(report.get('parse_failures', 0)), 'parse failure'),
+        (int(report.get('unknown_lines', 0)), 'unknown line'),
+        (int(report.get('reconnects', 0)), 'reconnect'),
     ]
-    seen = [f'{n} {what}' for n, what in totals if n]
+    seen = [f'{n} {what}{"" if n == 1 else "s"}' for n, what in totals if n]
     detail = f'{rate:.0f} Hz. ' + (
         f'Since teleop started: {", ".join(seen)}' if seen else 'No parse failures'
     )
@@ -625,7 +625,7 @@ def about_view(firmware: str | None) -> dict[str, Any]:
     return {'driver': webui.driver_version(), 'firmware': firmware or None}
 
 
-NETWORK_KINDS = {'ethernet': 'Ethernet', 'wifi': 'Wi-Fi'}
+NETWORK_KINDS = {'ethernet': 'Ethernet', 'wifi': 'WiFi'}
 
 
 def _cmd(argv: list[str], run: Callable[..., Any]) -> str:
@@ -638,9 +638,9 @@ def _cmd(argv: list[str], run: Callable[..., Any]) -> str:
 
 def network_view(run: Callable[..., Any] = subprocess.run) -> list[dict[str, str]]:
     """
-    Return one row per Ethernet and Wi-Fi interface for the 8080 network pill.
+    Return one row per Ethernet and WiFi interface for the 8080 network pill.
 
-    Each row: device, kind (Ethernet, Wi-Fi, Access point), state
+    Each row: device, kind (Ethernet, WiFi, Access point), state
     (connected or NetworkManager's state), network (SSID or connection
     name), and address (IPv4 with prefix, or '').
     """
@@ -726,10 +726,10 @@ def _battery_card() -> dict[str, str] | None:
 # topic-based status alone. A node launched off reads Off, as on the System
 # Health page.
 WATCHDOG_VIEW = {
-    'gave_up': ('dead', 'watchdog gave up; replug the device or restart teleop'),
-    'no_device': ('stale', 'device not connected'),
-    'restarting': ('stale', 'watchdog restarting'),
-    'disabled': ('off', 'turned off'),
+    'gave_up': ('dead', 'Watchdog gave up. Replug the device or restart teleop'),
+    'no_device': ('stale', 'Device not connected'),
+    'restarting': ('stale', 'Watchdog restarting'),
+    'disabled': ('off', 'Turned off'),
 }
 
 
@@ -739,7 +739,7 @@ def watchdog_view(status: str, watched: dict[str, Any] | None) -> tuple[str, str
         return status, ''
     view_status, detail = WATCHDOG_VIEW[watched['state']]
     if watched['state'] == 'restarting':
-        detail += f" ({watched.get('restarts', 0)} so far)"
+        detail += f" ({watched.get('restarts', 0)})"
     return view_status, detail
 
 
@@ -757,15 +757,15 @@ def autonomy_view(values: dict[str, str] | None, age: float | None) -> dict[str,
             'lines': ['Start mapping or load a map in the map viewer.'],
             'port': MAPVIEW_PORT,
         }
-    mode, name = values.get('mode', ''), values.get('map') or '(no map)'
-    headline = f'{mode.capitalize()} on {name}'
+    mode, name = values.get('mode', ''), values.get('map')
+    headline = f'{mode.capitalize()} on {name}' if name else f'{mode.capitalize()}. No map'
     if mode == 'localization' and values.get('localizer'):
         headline += f" ({values['localizer']})"
     if age is not None and age > AUTONOMY_STALE_SEC:
         return {
             'status': 'dead',
             'headline': headline,
-            'lines': [f'No status for {age:.0f} s. The autonomy service may have stopped.'],
+            'lines': [f'No status for {age:.0f} s.'],
             'port': MAPVIEW_PORT,
         }
     localized = values.get('localized') == 'true'
@@ -776,7 +776,8 @@ def autonomy_view(values: dict[str, str] | None, age: float | None) -> dict[str,
         sd = f"{float(values['pose_sd_m']):.2f} m, {float(values.get('pose_sd_deg') or 0):.0f} deg"
         lines.append(f'Spread {sd}')
     if mode == 'mapping':
-        lines.append(f"Saved {values.get('last_save') or 'not yet'}")
+        last = values.get('last_save')
+        lines.append(f'Saved {last}' if last else 'Not saved')
     return {
         'status': 'healthy' if localized else 'stale',
         'headline': headline,
@@ -806,6 +807,10 @@ def _app_units() -> list[str]:
     return [a['unit'] for a in APPS if a['unit']]
 
 
+# A request the page sends only when it is out of date is answered with this.
+RELOAD = 'Reload the page.'
+
+
 def open_app(target: str, run: Callable[..., Any] = subprocess.run) -> tuple[bool, str]:
     """
     Start `target` if it is not running.
@@ -816,7 +821,7 @@ def open_app(target: str, run: Callable[..., Any] = subprocess.run) -> tuple[boo
     """
     app = next((a for a in APPS if a['id'] == target), None)
     if app is None:
-        return False, f'Unknown app: {target}'
+        return False, RELOAD
     if app['unit'] is None:
         return False, f'{app["name"]} is not available.'
     if app['exclusive']:
@@ -826,17 +831,18 @@ def open_app(target: str, run: Callable[..., Any] = subprocess.run) -> tuple[boo
             and unit_states([AUTONOMY_UNIT], run)[AUTONOMY_UNIT] in live
         ):
             mapping = last_run().get('mode') == 'mapping'
-            message = autonomy_action('save-stop' if mapping else 'stop', run)
+            autonomy_action('save-stop' if mapping else 'stop', run)
             if unit_states([AUTONOMY_UNIT], run)[AUTONOMY_UNIT] in live:
-                return False, f'Autonomy is still running. {message}'
+                return False, 'Could not stop autonomy.'
         return activate(target, run)
     if unit_states([app['unit']], run)[app['unit']] in ('active', 'activating'):
         return True, f'{app["name"]} is running.'
     if not app['startable']:
-        return False, f'{app["name"]} is stopped. Run: racecar service start {target}'
+        return False, f'Could not start {app["name"]}.'
     error = _systemctl('start', app['unit'], run)
     if error:
-        return False, error
+        log.warning('Starting %s: %s', app['unit'], error)
+        return False, f'Could not start {app["name"]}.'
     return True, f'{app["name"]} started.'
 
 
@@ -844,17 +850,15 @@ def clear_apps(run: Callable[..., Any] = subprocess.run) -> tuple[bool, str]:
     """Stop every running lab dashboard to free CPU; core apps and the dashboard keep running."""
     units = [a['unit'] for a in APPS if a['group'] == 'apps']
     states = unit_states(units, run)
-    stopped, errors = 0, []
+    failed = False
     for unit in units:
         if states.get(unit) in ('active', 'activating'):
             error = _systemctl('stop', unit, run)
             if error:
-                errors.append(error)
-            else:
-                stopped += 1
-    if errors:
-        return False, ' '.join(errors)
-    return True, 'Lab dashboards stopped.' if stopped else 'No lab dashboards running.'
+                log.warning('Stopping %s: %s', unit, error)
+                failed = True
+    # The tiles show the result; only a failure has words.
+    return (False, 'Could not stop the lab dashboards.') if failed else (True, '')
 
 
 def unit_file(unit: str) -> str:
@@ -908,22 +912,24 @@ def activate(target: str, run: Callable[..., Any] = subprocess.run) -> tuple[boo
     """Make `target` the one running exclusive app, or stop them all for 'none'."""
     labs = {a['id']: a['unit'] for a in APPS if a['exclusive']}
     if target != 'none' and target not in labs:
-        return False, f'Unknown dashboard: {target}'
+        return False, RELOAD
+    names = {a['id']: a['name'] for a in APPS}
     states = unit_states(list(labs.values()), run)
 
     for lab_id, unit in labs.items():
         if lab_id != target and states.get(unit) in ('active', 'activating'):
             error = _systemctl('stop', unit, run)
             if error:
-                return False, error
+                log.warning('Stopping %s: %s', unit, error)
+                return False, f'Could not stop {names[lab_id]}.'
     if target == 'none':
         return True, 'Lab dashboards stopped.'
     if states.get(labs[target]) not in ('active', 'activating'):
         error = _systemctl('start', labs[target], run)
         if error:
-            return False, error
-    name = next(a['name'] for a in APPS if a['id'] == target)
-    return True, f'{name} active.'
+            log.warning('Starting %s: %s', labs[target], error)
+            return False, f'Could not start {names[target]}.'
+    return True, f'{names[target]} active.'
 
 
 def last_run(path: Path | None = None) -> dict[str, str]:
@@ -985,18 +991,24 @@ def map_tool(*argv: str, run: Callable[..., Any] = subprocess.run) -> tuple[int,
     return r.returncode, lines[-1] if lines else ''
 
 
-def describe(values: dict[str, bool]) -> str:
-    names = {f['id']: f['name'] for f in FEATURES}
-    return ' '.join(f'{names[k]} {"on" if v else "off"}.' for k, v in values.items())
+FEATURE_WORDS = {'camera': 'the camera', 'detections': 'detections'}
+
+
+def feature_failure(name: str, on: bool) -> str:
+    """Return the line shown when turning feature `name` on or off fails."""
+    return f'Could not turn {"on" if on else "off"} {FEATURE_WORDS.get(name, name)}.'
 
 
 def apply_features(
     values: dict[str, bool],
     run: Callable[..., Any] = subprocess.run,
     sleep: Callable[[float], None] = time.sleep,
+    failure: str = 'Could not restart teleop.',
 ) -> str:
     """
     Restart teleop with `values`; a running autonomy run is stopped first and resumed after.
+
+    Return '' when it worked (the tiles show it), else the line for the page.
 
     Stopping it first lets a localization run start again from the car's last
     pose rather than from where that run began. The run stays stopped when a
@@ -1008,37 +1020,46 @@ def apply_features(
     if resume:
         code, line = map_tool('stop', run=run)
         if code != 0:
-            return f'Could not stop autonomy: {line}'
+            log.warning('Stopping autonomy: %s', line)
+            return 'Could not stop autonomy.'
     error = _systemctl('restart', TELEOP_UNIT, run)
     if error:
-        return error
-    message = describe(values)
+        log.warning('Restarting teleop: %s', error)
+        return failure
     if resume:
         sleep(TELEOP_SETTLE_SEC)
         driving = [a for a in APPS if a['exclusive']]
         states = unit_states([a['unit'] for a in driving], run)
         opened = [a['name'] for a in driving if states[a['unit']] in ('active', 'activating')]
         if opened:
-            return f'{message} Autonomy stays stopped, because {opened[0]} is open.'
+            return f'Autonomy stays stopped while {opened[0]} is open.'
         code, line = map_tool('resume', run=run)
-        message += f' {line}' if code == 0 else f' Autonomy did not resume: {line}'
-    return message
+        if code != 0:
+            log.warning('Resuming autonomy: %s', line)
+            return 'Could not resume autonomy.'
+    return ''
 
 
 def autonomy_action(action: str, run: Callable[..., Any] = subprocess.run) -> str:
+    """Resume, stop, or save and stop autonomy; return '' when it worked, else the line to show."""
     if action == 'resume':
-        return map_tool('resume', run=run)[1]
-    if action == 'save-stop':
-        code, line = map_tool('save', run=run)
+        code, line = map_tool('resume', run=run)
         if code != 0:
-            return f'Not stopped. {line}'
-    if action in ('stop', 'save-stop'):
-        return map_tool('stop', run=run)[1]
-    raise ValueError(f'unknown autonomy action {action!r}')
+            log.warning('Resuming autonomy: %s', line)
+            return 'Could not resume autonomy.'
+        return ''
+    if action not in ('stop', 'save-stop'):
+        raise ValueError(f'unknown autonomy action {action!r}')
+    for step in ('save', 'stop') if action == 'save-stop' else ('stop',):
+        code, line = map_tool(step, run=run)
+        if code != 0:
+            log.warning('Autonomy %s: %s', step, line)
+            return 'Could not stop autonomy.'
+    return ''
 
 
 class FeatureJob:
-    """One feature change at a time, in a thread; its message is shown on the page."""
+    """One feature change at a time, in a thread; a failure's line is shown on the page."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -1046,22 +1067,26 @@ class FeatureJob:
         self.teleop = False
         self.message = ''
 
-    def start(self, label: str, work: Callable[[], str], teleop: bool = False) -> bool:
-        """Start `work` unless a job runs; `teleop` marks a job that restarts teleop."""
+    def start(self, work: Callable[[], str], failure: str, teleop: bool = False) -> bool:
+        """
+        Run `work` in a thread unless a job runs; `teleop` marks a job that restarts teleop.
+
+        `work` returns '' or the line to show, `failure` if it raises.
+        """
         with self._lock:
             if self.busy:
                 return False
-            self.busy, self.teleop, self.message = True, teleop, label
-        threading.Thread(target=self._run, args=(work,), daemon=True).start()
+            self.busy, self.teleop, self.message = True, teleop, ''
+        threading.Thread(target=self._run, args=(work, failure), daemon=True).start()
         return True
 
-    def _run(self, work: Callable[[], str]) -> None:
+    def _run(self, work: Callable[[], str], failure: str) -> None:
         try:
             message = work()
-        except Exception as exc:  # noqa: BLE001  shown to the user, not raised in a thread
+        except Exception:  # noqa: BLE001  the page shows `failure`, the log the cause
             log.exception('feature change failed')
-            message = f'Failed: {exc}'
-        log.info('features: %s', message)
+            message = failure
+        log.info('features: %s', message or 'done')
         with self._lock:
             self.busy, self.message = False, message
 
@@ -1093,19 +1118,21 @@ def change_feature(name: str, on: bool, action: str = '') -> tuple[bool, str]:
     """Start a feature change in the background; return whether it started."""
     if name == 'autonomy':
         if action not in ('resume', 'stop', 'save-stop'):
-            return False, 'Unknown action.'
-        label = 'Starting autonomy...' if action == 'resume' else 'Stopping autonomy...'
+            return False, RELOAD
+        verb = 'resume' if action == 'resume' else 'stop'
+        failure = f'Could not {verb} autonomy.'
         work: Callable[[], str] = lambda: autonomy_action(action)  # noqa: E731
     else:
         try:
             values = features.change(features.read(), name, on)
-        except ValueError as exc:
-            return False, str(exc)
-        label = 'Restarting teleop...'
-        work = lambda: apply_features(values)  # noqa: E731
-    if not _features_job.start(label, work, teleop=name != 'autonomy'):
+        except ValueError:
+            return False, RELOAD
+        failure = feature_failure(name, on)
+        work = lambda: apply_features(values, failure=failure)  # noqa: E731
+    if not _features_job.start(work, failure, teleop=name != 'autonomy'):
         return False, 'Another change is running.'
-    return True, label
+    # The tiles gray out while it runs; only a failure has words.
+    return True, ''
 
 
 def _refresh_apps() -> None:

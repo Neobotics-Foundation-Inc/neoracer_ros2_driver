@@ -130,7 +130,7 @@ SCAN_READERS = (
     End('autonomy_node', f'{AUTONOMY_NODE}:185 (raw)', BE),
     End('slam_toolbox', 'launch/autonomy.launch.py (sensor data QoS)', BE),
     End('AMCL', 'launch/autonomy.launch.py localizer:=amcl (sensor data QoS)', BE),
-    _viewer(396, 'qos_profile_sensor_data', BE),
+    _viewer(400, 'qos_profile_sensor_data', BE),
 )
 DRIVE_WRITERS = (End(LIB, 'library/real/drive_real.py:27 (depth 1)', REL),) + tuple(
     _dash(name, script, line, 'depth 1', REL)
@@ -411,7 +411,7 @@ TABLE = (
             End(LIB, 'library/real/slam_real.py:50 (latched)', REL, TL),
             End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:73 (latched)', REL, TL),
             End('8080 dashboard', 'scripts/dashboard.py:180 (latched)', REL, TL),
-            _viewer(393, 'latched', REL, TL),
+            _viewer(397, 'latched', REL, TL),
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:176 (latched)', REL, TL),
         ),
         evidence=(
@@ -444,7 +444,7 @@ TABLE = (
         publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:197', REL),),
         subscribers=(
             End(LIB, 'library/real/slam_real.py:53 (depth 10)', REL),
-            _viewer(394, 'depth 10'),
+            _viewer(398, 'depth 10'),
         ),
         evidence=(
             (AUTONOMY_NODE, "create_publisher(PoseWithCovarianceStamped, '/autonomy/pose', 10)"),
@@ -462,7 +462,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/slam_real.py:56 (latched)', REL, TL),
             End('autonomy_node', f'{AUTONOMY_NODE}:194 (latched, localization)', REL, TL),
-            _viewer(395, 'latched', REL, TL),
+            _viewer(399, 'latched', REL, TL),
         ),
         evidence=(SLAM_NODE, SLAM_LOCALIZER, MAP_SERVER, ('config/amcl.yaml', 'topic_name: map')),
         note=f'{SLAM}; slam_toolbox and map_server publish it latched, as upstream',

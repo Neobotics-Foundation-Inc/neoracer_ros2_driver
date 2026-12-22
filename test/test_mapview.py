@@ -394,7 +394,9 @@ class TestHttp:
         res, _ = request(server, 'POST', '/api/action', {'action': 'save'})
         assert res.status == 409
         res, data = request(server, 'POST', '/api/action', {'action': 'rm'})
-        assert res.status == 400 and 'unknown action' in json.loads(data)['message']
+        assert res.status == 400 and json.loads(data)['message'] == 'Reload the page.'
+        res, data = request(server, 'POST', '/api/action', {'action': 'start', 'name': 'a b'})
+        assert json.loads(data)['message'] == 'Map names use letters, digits, - and _.'
 
     def test_pose_and_find(self, mv, server):
         res, _ = request(server, 'POST', '/api/pose', {'x': 1, 'y': 2, 'yaw': 0.5})
@@ -466,7 +468,7 @@ class TestNeoRacerPage:
         # `racecar map start` maps only with the handset's speed switch UP (plan D12).
         assert page.count("Set the handset's speed switch UP (slow)") == 2  # the sheet, its script
         assert 'The speed switch must be UP (slow).' in page  # extend
-        assert 'keep the speed switch UP (slow)' in page  # the mapping banner
+        assert 'Keep the speed switch UP (slow). Turn gently.' in page  # the mapping banner
         assert 'gamepad' not in page and 'Speed limited for mapping' not in page
 
     def test_serves_the_shared_files(self, mv, server):

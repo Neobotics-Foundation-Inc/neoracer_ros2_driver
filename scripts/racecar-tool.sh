@@ -166,7 +166,7 @@ racecar() {
             local -a failed=()
             for tool in ruff black mypy; do
                 if [[ ! -x "$lint_bin/$tool" ]]; then
-                    echo "racecar lint: $lint_bin/$tool not found; run scripts/setup_dev_tools.sh" >&2
+                    echo "racecar lint: $lint_bin/$tool not found. Run scripts/setup_dev_tools.sh" >&2
                     return 3
                 fi
             done
@@ -524,7 +524,7 @@ __RC_COMPILE__
                             for u in "${_RC_DRIVE_UNITS[@]}"; do
                                 [[ "$u" == "$unit" ]] && continue
                                 if _rc_unit_running "$u"; then
-                                    echo "  stopping $u (only one /drive publisher)"
+                                    echo "  stopping $u"
                                     if ! _rc_systemctl stop "$u"; then
                                         echo "racecar service: $u did not stop, so $unit was not ${action}ed." >&2
                                         return 1
@@ -725,14 +725,12 @@ usage: racecar setup networking [--ssid=NAME] [--psk=PASS]
                                 [--wifi-iface=NAME] [--eth-iface=NAME]
                                 [--show] [--reset]
 Persists any --flag values to ~/.config/racecar/networking.env and then runs
-scripts/setup_networking.sh (Wi-Fi AP + Ethernet dual-IP + Lakibeam subnet).
+scripts/setup_networking.sh (WiFi AP + Ethernet dual-IP + Lakibeam subnet).
   --show   print current persisted overrides and exit
   --reset  delete the saved settings and the access point connection
            (asks first over SSH through the access point)
-Persistence runs BEFORE --show or --reset, so
-  racecar setup networking --ssid=foo --show
-saves foo, then prints the new file contents.
-WARNING: this reconfigures Wi-Fi. If you're SSH'd over Wi-Fi, run from a
+--show after other flags prints the new values.
+WARNING: this reconfigures WiFi. If you're SSH'd over WiFi, run from a
 wired session or the console instead.
 __RC_NET_HELP__
                         return 0
@@ -747,9 +745,9 @@ __RC_NET_HELP__
                         # and stays up until it is deleted. Its name is
                         # AP_CON_NAME in setup_networking.sh. The settings
                         # file goes first, because deleting the access point
-                        # can end an SSH session over Wi-Fi.
+                        # can end an SSH session over WiFi.
                         local ap_con="neoracer-ap" con_names
-                        echo "WARNING: this reconfigures Wi-Fi. If you're SSH'd over Wi-Fi, run from a"
+                        echo "WARNING: this reconfigures WiFi. If you're SSH'd over WiFi, run from a"
                         echo "wired session or the console instead."
                         # Deleting the access point ends an SSH session that
                         # runs over it, so the reset asks first. Only y or Y
@@ -757,7 +755,7 @@ __RC_NET_HELP__
                         # car's address for the session. The access point
                         # address is the saved RACECAR_AP_ADDR, or the
                         # AP_ADDR default in setup_networking.sh. A session
-                        # to neoracer.local can also arrive on the Wi-Fi
+                        # to neoracer.local can also arrive on the WiFi
                         # interface's IPv6 link-local address, which can end
                         # in %<interface>, so every address of that interface
                         # counts too.
@@ -815,7 +813,7 @@ __RC_NET_HELP__
                             echo "Persisted networking config ($cfg_file):"
                             cat "$cfg_file"
                         else
-                            echo "No persisted networking config - script defaults will apply."
+                            echo "No saved networking overrides. Defaults apply."
                         fi
                         return 0
                     fi
@@ -874,8 +872,7 @@ __RC_NET_HELP__
             if [[ "$action" == "help" ]]; then
                 cat <<'__RC_LIB_HELP__'
 usage: racecar library <action>
-Manages the racecar_student.pth file in user site-packages so Python scripts
-(e.g. labs/demo.py) can `import racecar_core` without sys.path hacks.
+Selects the student library that Python imports.
 
 Actions:
   --select <folder>  Point the .pth at ~/jupyter_ws/<folder>/library/.
@@ -925,7 +922,7 @@ __RC_LIB_HELP__
                         fi
                     done
                     if [[ $found -eq 0 ]]; then
-                        echo "  (none - no folder contains library/racecar_core.py)"
+                        echo "  none"
                     fi
                     ;;
 
@@ -1023,7 +1020,7 @@ __RC_CLEANUP_HELP__
                         echo "Killing root-owned (sudo): $root_pids"
                         # shellcheck disable=SC2086
                         sudo kill -9 $root_pids 2>/dev/null || \
-                            echo "  (sudo failed; run as your user: sudo kill -9 $root_pids)"
+                            echo "  sudo failed. Run: sudo kill -9 $root_pids"
                     fi
                 else
                     echo "(dry-run; pass --force to kill)"
@@ -1135,8 +1132,7 @@ Commands:
     build               Build neoracer_ros2_driver (--symlink-install) and source overlay.
     test                Run the package test suite with verbose results.
     lint                Run ruff, black --check and mypy on the package.
-    profile [action]    This car's settings, kept in ~/.config/racecar so a
-                        driver update or re-clone keeps the calibration.
+    profile [action]    This car's settings, in ~/.config/racecar.
                           (none)        path, car name, files and dates
                           path          the profile folder
                           migrate       move config/*.local.yaml and dashboard
@@ -1156,7 +1152,7 @@ Commands:
                                                 --storage mcap|sqlite3
                                                 --force         record anyway when
                                                                 the rate outruns the disk
-                          stop                SIGINT, so rosbag2 finalizes the bag
+                          stop                stop recording
                           status [--json]     size, rate, elapsed, time until full
                           list                recorded bags, newest first
                           analyze [bag]       duration, size, per-topic counts and
@@ -1197,8 +1193,7 @@ Commands:
                         shell; new shells default to neoracer. `racecar ws`
                         shows the active workspace.
     cd                  Change directory to the neoracer_ros2_driver package root.
-    teleop              Launch the full teleop stack via launch_teleop.sh wrapper
-                        (timestamped ~/logs/<ts>/ + FastRTPS SHM cleanup).
+    teleop              Launch the full teleop stack.
                         Forwards args, e.g. `racecar teleop camera_enable:=false`.
     map <action>        Build, save, and load maps (SLAM on top of teleop).
                         Teleop must be running; drive with the handset as
@@ -1256,18 +1251,16 @@ Commands:
                         Peaks near 3 GB; stop the stack first. ~8 min at 640.
     clear --led         Clear the 8x8 LED matrix display.
     udev                Re-install the udev rules (refreshes /dev/osrbot_* etc.).
-    watchdog            Run the node watchdog (restart-on-failure supervisor).
-                        Monitors control + sensor nodes; logs to
-                        ~/logs/latest/watchdog.log. Assumes teleop runs separately.
+    watchdog            Run the node watchdog. Logs to ~/logs/latest/watchdog.log.
     setup <phase>       Run a setup script. Phases:
-                          all          - setup_all.sh (the 8-phase orchestrator)
+                          all          - setup_all.sh
                           dashboards   - install the lab dashboards' units
                                          (stopped, disabled). Skip with
                                          RACECAR_DASHBOARDS=0.
                           ml           - GPU stack: PyTorch/torchvision for Tegra,
                                          Ultralytics, ONNX export tooling; verifies
                                          the JetPack TensorRT bindings.
-                          networking   - Wi-Fi AP + Lakibeam lidar subnet.
+                          networking   - WiFi AP + Lakibeam lidar subnet.
                                          Flags persist to ~/.config/racecar/networking.env:
                                            --ssid=NAME   --psk=PASS   --channel=N
                                            --ap-addr=CIDR (default 10.42.0.1/24)
