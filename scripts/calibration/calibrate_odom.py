@@ -48,11 +48,11 @@ from typing import Any
 
 from nav_msgs.msg import Odometry
 import numpy as np
-from neoracer_ros2_driver.frames import load_frames
+from neoracer_ros2_driver.frames import laser_mount, load_frames
+from neoracer_ros2_driver.geometry import stamp_sec, yaw_of
 from neoracer_ros2_driver.odometry import OdomIntegrator
 from rcl_interfaces.msg import ParameterType
 from rcl_interfaces.srv import GetParameters
-import rclpy
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.utilities import remove_ros_args
 from sensor_msgs.msg import Imu, LaserScan
@@ -69,8 +69,8 @@ from calibrate_common import (  # noqa: E402, I100
     node_params,
     read_prompt,
     result_lines,
+    run_calibrator,
     run_sequence,
-    spin_until_done,
     stack_config_dir,
     status_line,
     step_header,
@@ -484,12 +484,7 @@ class OdomCalibrator(CalibratorNode):
         self.yaw_scale = float(params.get('odometry.yaw_rate_scale', 1.0))
         self.speed_scale = float(params.get('odometry.speed_scale', 1.0))
         self.integration = integration_from_params(params)
-        frames = load_frames(stack_config_dir())
-        self.laser: Pose = (
-            frames['laser_x_mm'] * 1e-3,
-            frames['laser_y_mm'] * 1e-3,
-            math.radians(frames['laser_yaw_deg']),
-        )
+        self.laser: Pose = laser_mount(load_frames(stack_config_dir()))
         self._gyro: list[tuple[float, float]] = []
         self._firmware: list[list[float]] = []
         self._gyro_on = False
@@ -507,12 +502,12 @@ class OdomCalibrator(CalibratorNode):
 
     def extract(self, msg: Any) -> list[float]:
         q = msg.pose.pose.orientation
-        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        stamp = stamp_sec(msg.header.stamp)
         return [
             stamp,
             msg.pose.pose.position.x,
             msg.pose.pose.position.y,
-            2 * math.atan2(q.z, q.w),
+            yaw_of(q),
             msg.twist.twist.linear.x,
         ]
 
@@ -524,7 +519,7 @@ class OdomCalibrator(CalibratorNode):
         rate = self.sign * float(getattr(msg.angular_velocity, 'xyz'[self.axis]))
         self._last_rate = rate
         if self._gyro_on:
-            stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            stamp = stamp_sec(msg.header.stamp)
             with self._aux_lock:
                 self._gyro.append((stamp, rate))
 
@@ -869,8 +864,7 @@ def main() -> int:
     parser.add_argument('--check', action='store_true', help='check the scales in use')
     parser.add_argument('--report', help='with --check: write the result as JSON to this file')
     args = parser.parse_args(remove_ros_args(sys.argv)[1:])
-    rclpy.init()
-    return spin_until_done(OdomCalibrator(args.check, args.report))
+    return run_calibrator(lambda: OdomCalibrator(args.check, args.report))
 
 
 if __name__ == '__main__':

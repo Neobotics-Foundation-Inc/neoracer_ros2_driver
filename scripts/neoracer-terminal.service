@@ -8,10 +8,7 @@ After=neoracer-data.service
 Type=exec
 User=racecar
 Group=racecar
-ExecStart=/bin/bash -c '\
-    source /opt/ros/humble/setup.bash && \
-    source /home/racecar/ros2_ws/install/setup.bash && \
-    exec python3 /home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/terminal.py'
+ExecStart=/home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/ros_exec.sh python3 /home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/terminal.py
 # The ttyd socket lives here, mode 0700, removed when the app stops.
 RuntimeDirectory=neoracer-terminal
 RuntimeDirectoryMode=0700

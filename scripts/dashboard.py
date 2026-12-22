@@ -18,10 +18,10 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
-from neoracer_ros2_driver import apps
+from neoracer_ros2_driver import apps, units
+from neoracer_ros2_driver.qos import LATCHED, SENSOR_LATEST
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
 from sensor_msgs.msg import BatteryState
 from std_msgs.msg import String
 
@@ -61,8 +61,8 @@ FEATURES: list[dict[str, Any]] = [
      'desc': 'Mapping or localization'},
 ]
 # fmt: on
-TELEOP_UNIT = 'neoracer-teleop.service'
-AUTONOMY_UNIT = 'neoracer-autonomy.service'
+TELEOP_UNIT = units.service(units.TELEOP)
+AUTONOMY_UNIT = units.service(units.AUTONOMY)
 MAP_TOOL = [sys.executable, str(Path(__file__).resolve().parent / 'neoracer_map.py')]
 MAP_TOOL_TIMEOUT_SEC = 180.0
 # Time for the sensors to come up after a teleop restart before autonomy resumes.
@@ -160,12 +160,7 @@ class _RateSampler(Node):
         self._lock = threading.Lock()
         # Subscriptions need a concrete message type, so attach_subscriptions()
         # creates each one once the topic and its type appear on the graph.
-        self._qos = QoSProfile(
-            depth=1,
-            history=QoSHistoryPolicy.KEEP_LAST,
-            reliability=QoSReliabilityPolicy.BEST_EFFORT,
-            durability=QoSDurabilityPolicy.VOLATILE,
-        )
+        self._qos = SENSOR_LATEST
         self._topics = list(topics)
         self._subs: dict[str, Any] = {}
         self.attached_at: float | None = None
@@ -181,11 +176,7 @@ class _RateSampler(Node):
         )
         # 1 Hz and latched: the autonomy card costs one small message a second.
         self._autonomy: tuple[dict[str, str], float] | None = None
-        latched = QoSProfile(
-            depth=1,
-            reliability=QoSReliabilityPolicy.RELIABLE,
-            durability=QoSDurabilityPolicy.TRANSIENT_LOCAL,
-        )
+        latched = LATCHED
         self._autonomy_sub = self.create_subscription(
             DiagnosticStatus, '/autonomy/status', self._record_autonomy, latched
         )

@@ -108,7 +108,11 @@ def test_idle_text_is_configurable(monkeypatch):
 
 def test_main_routes_sigterm_through_rclpy(monkeypatch):
     # Only rclpy's handler breaks the wait set, so anything else leaves the
-    # shutdown idle write unreached under systemd.
+    # shutdown idle write unreached under systemd. run_node starts rclpy with
+    # its default handlers, which cover SIGINT and SIGTERM on the default
+    # context.
+    from rclpy.signals import get_current_signal_handlers_options, SignalHandlerOptions
+
     FakeSerial.instances.clear()
     monkeypatch.setattr(lm.serial, 'Serial', FakeSerial)
     captured = {}
@@ -116,13 +120,16 @@ def test_main_routes_sigterm_through_rclpy(monkeypatch):
 
     def fake_init(**kwargs):
         captured.update(kwargs)
-        real_init(args=kwargs.get('args'))
+        real_init(**kwargs)
+        captured['installed'] = get_current_signal_handlers_options()
 
     monkeypatch.setattr(lm.rclpy, 'init', fake_init)
     monkeypatch.setattr(lm.rclpy, 'spin', lambda node: None)
     try:
         lm.main()
-        assert captured['signal_handler_options'] is lm.SignalHandlerOptions.ALL
+        assert 'signal_handler_options' not in captured
+        # The getter returns a new enum object on every call, so compare by value.
+        assert captured['installed'] == SignalHandlerOptions.ALL
         assert FakeSerial.instances[-1].text == 'N\nN\n'
     finally:
         if rclpy.ok():

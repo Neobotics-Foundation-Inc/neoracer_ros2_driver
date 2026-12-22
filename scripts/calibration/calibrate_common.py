@@ -29,7 +29,8 @@ import time
 from typing import Any
 
 import numpy as np
-from neoracer_ros2_driver import car_profile
+from neoracer_ros2_driver import car_profile, term
+from neoracer_ros2_driver.term import paint
 import rclpy
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
@@ -173,30 +174,15 @@ def overall(criteria: list[Criterion]) -> str:
     return max(judged, key=STATUS_ORDER.index) if judged else 'PASS'
 
 
-# Same colors and opt-outs as `racecar status` (scripts/diagnose.py).
-ANSI = {'PASS': '32', 'WARN': '33', 'FAIL': '31'}
-
-
 def use_color() -> bool:
     """
     Color only an interactive terminal; NO_COLOR (no-color.org) opts out.
 
     The prompts go to stdout and the ROS log lines, which carry the headers,
-    blocks and verdicts, to stderr, so both must be the terminal.
+    blocks and verdicts, to stderr, so both must be the terminal. term.use_color
+    reads stdout, as `racecar status` does, with the same opt-outs.
     """
-    return (
-        sys.stdout.isatty()
-        and sys.stderr.isatty()
-        and 'NO_COLOR' not in os.environ
-        and os.environ.get('TERM', '') != 'dumb'
-    )
-
-
-def paint(text: str, status: str, color: bool, bold: bool = False) -> str:
-    code = ANSI.get(status)
-    if not color or code is None:
-        return text
-    return f'\033[{"1;" if bold else ""}{code}m{text}\033[0m'
+    return term.use_color() and sys.stderr.isatty()
 
 
 # The guided output: a header per step, numbered action blocks, `>>` prompts,
@@ -462,3 +448,9 @@ def spin_until_done(node: CalibratorNode) -> int:
         node.destroy_node()
         rclpy.try_shutdown()
     return result[0]
+
+
+def run_calibrator(factory: Callable[[], CalibratorNode]) -> int:
+    """Start rclpy, build the tool's node, and run it to the end (spin_until_done)."""
+    rclpy.init()
+    return spin_until_done(factory())

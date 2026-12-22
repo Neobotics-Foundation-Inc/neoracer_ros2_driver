@@ -340,7 +340,7 @@ def test_shipped_yaml_and_code_defaults_match_the_test_config():
         'steering_sign',
     ):
         assert params[key] == DEFAULT_CFG[key], key
-        match = re.search(rf"p\('{key}', ([-0-9.]+)\)", source)
+        match = re.search(rf"'{key}': ([-0-9.]+),", source)
         assert match and float(match.group(1)) == DEFAULT_CFG[key], key
 
 

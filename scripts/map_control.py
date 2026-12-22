@@ -19,8 +19,8 @@ Failures raise MapError carrying the exit code: 1 failed, 2 usage.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 import math
@@ -31,11 +31,12 @@ import subprocess
 import time
 from typing import Any
 
-from neoracer_ros2_driver import apps, autonomy as au, data_root, fileio
+from neoracer_ros2_driver import apps, autonomy as au, data_root, fileio, ros_cli, units
+from neoracer_ros2_driver.geometry import yaw_of
 from neoracer_ros2_driver.maps import map_root, parse_pose, ROOT_ENV, valid_name
 
-UNIT = 'neoracer-autonomy.service'
-TELEOP_UNIT = 'neoracer-teleop.service'
+UNIT = units.service(units.AUTONOMY)
+TELEOP_UNIT = units.service(units.TELEOP)
 MODE_FILE = Path.home() / '.config' / 'racecar' / 'autonomy.conf'
 MODE_FILE_ENV = 'RACECAR_AUTONOMY_CONF'
 KEYS = (
@@ -337,7 +338,7 @@ def systemctl(*args: str) -> subprocess.CompletedProcess[str]:
     of waiting for a password. RACECAR_SYSTEMCTL replaces the systemctl
     command and RACECAR_SUDO the sudo prefix (tests).
     """
-    argv = shlex.split(os.environ.get('RACECAR_SYSTEMCTL') or 'systemctl')
+    argv = units.systemctl_argv()
     if args and args[0] in SUDO_VERBS:
         argv = [*shlex.split(os.environ.get('RACECAR_SUDO', 'sudo -n')), *argv]
     return subprocess.run([*argv, *args], capture_output=True, text=True, check=False)
@@ -462,17 +463,8 @@ def require_speed_switch_up() -> None:
 # -- ROS --
 
 
-@contextmanager
-def ros_node() -> Iterator[Any]:
-    import rclpy
-
-    rclpy.init()
-    node = rclpy.create_node('racecar_map')
-    try:
-        yield node
-    finally:
-        node.destroy_node()
-        rclpy.try_shutdown()
+def ros_node() -> AbstractContextManager[Any]:
+    return ros_cli.ros_node('racecar_map')
 
 
 def status_dict(msg: Any) -> dict[str, str]:
@@ -496,7 +488,7 @@ def wait_status(
     """
     import rclpy
     from diagnostic_msgs.msg import DiagnosticStatus
-    from rclpy.qos import QoSDurabilityPolicy, QoSProfile, QoSReliabilityPolicy
+    from neoracer_ros2_driver.qos import LATCHED
 
     seen: dict[str, Any] = {'last': None, 'hit': None}
 
@@ -506,11 +498,7 @@ def wait_status(
         if seen['hit'] is None and accept(values):
             seen['hit'] = values
 
-    latched = QoSProfile(
-        depth=1,
-        reliability=QoSReliabilityPolicy.RELIABLE,
-        durability=QoSDurabilityPolicy.TRANSIENT_LOCAL,
-    )
+    latched = LATCHED
     sub = node.create_subscription(DiagnosticStatus, '/autonomy/status', on_status, latched)
     end = time.monotonic() + timeout
     next_check = time.monotonic() + 1.0
@@ -534,7 +522,7 @@ def latest_pose(node: Any, timeout: float = 1.0) -> tuple[float, float, float] |
 
     def on_pose(msg: Any) -> None:
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
-        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        yaw = yaw_of(q)
         got.append((p.x, p.y, yaw))
 
     sub = node.create_subscription(PoseWithCovarianceStamped, '/autonomy/pose', on_pose, 10)
@@ -792,20 +780,21 @@ def save(out: Out = print, timeout: float = SAVE_TIMEOUT_SEC) -> int:
         raise MapError(
             f'not mapping (localizing on {values.get("AUTONOMY_MAP", "?")}); nothing to save.'
         )
-    import rclpy
     from std_srvs.srv import Trigger
 
+    out(f'Saving {values.get("AUTONOMY_MAP", "")}...')
     with ros_node() as node:
-        client = node.create_client(Trigger, '/autonomy/save_map')
-        if not client.wait_for_service(timeout_sec=10.0):
-            raise MapError(f'/autonomy/save_map is not available; see {LOG_HINT}')
-        out(f'Saving {values.get("AUTONOMY_MAP", "")}...')
-        future = client.call_async(Trigger.Request())
-        end = time.monotonic() + timeout
-        while not future.done() and time.monotonic() < end:
-            rclpy.spin_once(node, timeout_sec=0.1)
-        result = future.result() if future.done() else None
-    if result is None:
+        status, result = ros_cli.call_service(
+            node,
+            Trigger,
+            '/autonomy/save_map',
+            Trigger.Request(),
+            wait_sec=10.0,
+            timeout_sec=timeout,
+        )
+    if status == 'unavailable':
+        raise MapError(f'/autonomy/save_map is not available; see {LOG_HINT}')
+    if status == 'timeout':
         raise MapError(f'no answer from /autonomy/save_map within {timeout:.0f} s')
     if not result.success:
         raise MapError(f'save failed: {result.message}')

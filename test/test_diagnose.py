@@ -1234,3 +1234,12 @@ class TestUnitState:
 
     def test_empty_output(self, diag):
         assert diag.sysinfo.parse_unit_state('') is None
+
+
+def test_service_rows_are_the_core_units_and_the_data_oneshot(diag):
+    # The boot units come from units.py; the data oneshot keeps its row, which
+    # upstream's status does not have.
+    from neoracer_ros2_driver import units
+
+    assert diag.SERVICE_UNITS == (*units.CORE, units.DATA)
+    assert diag.TERMINAL_UNIT == units.TERMINAL and diag.AUTONOMY_UNIT == units.AUTONOMY

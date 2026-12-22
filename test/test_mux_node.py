@@ -437,13 +437,8 @@ class TestPassthrough:
 
 
 def _declared_defaults():
-    """Return {name: default} for every declare_parameter call in mux_node.py."""
-    import ast
-    import re
-
-    text = (ROOT / 'neoracer_ros2_driver' / 'mux_node.py').read_text()
-    pairs = re.findall(r"declare_parameter\('(\w+)', ([^)]+?)\)", text)
-    return {name: ast.literal_eval(value) for name, value in pairs}
+    """Return {name: default} for every parameter mux_node.py declares."""
+    return dict(mux_node.DEFAULTS)
 
 
 def _shipped():

@@ -10,10 +10,7 @@ User=racecar
 Group=racecar
 # RACECAR_DATA_DIR, from neoracer-data.service.
 EnvironmentFile=-/run/racecar/environment
-ExecStart=/bin/bash -c '\
-    source /opt/ros/humble/setup.bash && \
-    source /home/racecar/ros2_ws/install/setup.bash && \
-    exec python3 /home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/dashboard.py'
+ExecStart=/home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/ros_exec.sh python3 /home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/dashboard.py
 Restart=on-failure
 RestartSec=5
 Environment=HOME=/home/racecar

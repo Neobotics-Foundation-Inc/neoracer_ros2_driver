@@ -485,8 +485,8 @@ class TestUnit:
 
     def test_runs_the_viewer_on_humble_as_racecar(self, unit):
         script = '/home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/mapview.py'
-        assert 'source /opt/ros/humble/setup.bash' in unit and 'jazzy' not in unit
-        assert f'exec python3 {script}' in unit
+        assert 'scripts/ros_exec.sh python3 ' in unit and 'jazzy' not in unit
+        assert f'ros_exec.sh python3 {script}' in unit
         assert 'User=racecar' in unit and 'Environment=HOME=/home/racecar' in unit
         assert 'EnvironmentFile=-/run/racecar/environment' in unit
 

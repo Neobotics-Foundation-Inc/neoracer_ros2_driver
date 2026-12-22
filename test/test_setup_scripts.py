@@ -260,10 +260,9 @@ class TestOneShotSetup:
         assert 'set LIB_PIN' in text.split(clone, 1)[1].split('\nfi\n', 1)[0]
 
     def test_every_boot_unit_is_a_status_row(self):
-        text = read('diagnose.py')
-        rows = text.split('SERVICE_UNITS = (', 1)[1].split(')', 1)[0]
+        diag = load_script('diagnose')
         for unit in BOOT_UNITS:
-            assert f"'neoracer-{unit}'" in rows, unit
+            assert f'neoracer-{unit}' in diag.SERVICE_UNITS, unit
 
     def test_tool_completion_names_every_unit(self):
         text = read('racecar-tool.sh')
@@ -294,7 +293,7 @@ class TestRerunOnASetUpCar:
         assert 'if [[ -L "$link" ]]; then' in text
         remove = text.index('sudo rm -f "$link"')
         assert text.index('sudo systemctl stop "$svc"') < remove
-        assert remove < text.index('sudo install -m 0644 "$src" "$dst"')
+        assert remove < text.index('install_if_changed "$src" "$dst" 0644')
 
     def test_local_yaml_is_not_installed(self):
         # Per-car files from before the car profile; profile migrate moves them.
@@ -312,9 +311,10 @@ class TestRerunOnASetUpCar:
 
 
 SERVICES_SUDO = r"""#!/bin/bash
-# Stub: an install or a removal in RACECAR_SYSTEMD_DIR runs; every other call
-# is logged. Enabling the unit named in RC_ENABLE_FAILS fails.
-if [[ ("$1" == install || "$1" == rm) && "${!#}" == "$RACECAR_SYSTEMD_DIR"/* ]]; then
+# Stub: an install, a removal or a comparison in RACECAR_SYSTEMD_DIR runs;
+# every other call is logged. Enabling the unit named in RC_ENABLE_FAILS fails.
+case "$1" in install|rm|cmp) in_units=1 ;; *) in_units=0 ;; esac
+if [[ $in_units == 1 && "${!#}" == "$RACECAR_SYSTEMD_DIR"/* ]]; then
     exec "$@"
 fi
 echo "sudo $*" >> "$RC_LOG"
@@ -740,10 +740,10 @@ class TestSystemdServices:
         assert 'neoracer-battery-guard.service' not in bash_array(services, 'INSTALL_ONLY')
 
     def test_battery_guard_unit_fits_the_car(self):
-        # Humble's setup file, the data root first for the CSV log, and no
-        # discovery range: the car's other units set none either.
+        # ros_exec.sh (Humble's setup file), the data root first for the CSV
+        # log, and no discovery range: the car's other units set none either.
         text = read('neoracer-battery-guard.service')
-        assert 'source /opt/ros/humble/setup.bash' in text
+        assert 'scripts/ros_exec.sh python3 ' in text and 'source /opt/ros' not in text
         assert 'Wants=neoracer-data.service' in text and 'After=neoracer-data.service' in text
         assert 'EnvironmentFile=-/run/racecar/environment' in text
         assert 'ROS_AUTOMATIC_DISCOVERY_RANGE' not in text
@@ -790,11 +790,12 @@ class TestTerminalUnit:
         assert setup.index('SCRIPT_DIR="$(cd') < setup.index('PAM_SRC=')
 
     def test_unit_fits_the_car(self):
-        # Humble's setup file, the data root first for the scrollback exports,
-        # the NeoRacer package path, and no discovery range, as the other units.
+        # ros_exec.sh (Humble's setup file), the data root first for the
+        # scrollback exports, the NeoRacer package path, and no discovery
+        # range, as the other units.
         text = self.UNIT.read_text()
         assert 'Description=Neoracer Terminal (port 8091)' in text
-        assert 'source /opt/ros/humble/setup.bash' in text
+        assert 'scripts/ros_exec.sh python3 ' in text and 'source /opt/ros' not in text
         assert 'src/neoracer_ros2_driver/scripts/terminal.py' in text
         assert 'Wants=neoracer-data.service' in text and 'After=neoracer-data.service' in text
         assert 'EnvironmentFile=-/run/racecar/environment' in text
@@ -885,10 +886,14 @@ class TestSudoers:
         # The 8080 page and `racecar map` run `sudo -n systemctl` with these
         # names; one missing from the file would fail with no password prompt.
         named = {unit for _, unit in self.rules()}
-        for script in ('dashboard.py', 'map_control.py'):
-            units = set(re.findall(r"'(neoracer-[a-z]+)(?:\.service)?'", read(script)))
-            assert units, script
-            assert {f'{u}.service' for u in units} <= named, (script, units)
+        dashboard = load_script('dashboard')
+        map_control = load_script('map_control')
+        for script, units in (
+            ('dashboard.py', {dashboard.TELEOP_UNIT, dashboard.AUTONOMY_UNIT}),
+            ('map_control.py', {map_control.UNIT, map_control.TELEOP_UNIT}),
+        ):
+            assert all(u.endswith('.service') for u in units), (script, units)
+            assert units <= named, (script, units)
 
     def test_tool_calls_systemctl_one_full_unit_at_a_time(self):
         # A call naming several units, or a unit without .service, would not
@@ -989,10 +994,10 @@ class TestSetupScript:
 
     def test_one_template_for_every_dashboard(self):
         body = (DASH / 'neoracer-app.service.in').read_text()
-        assert '/opt/ros/humble' in body and 'jazzy' not in body
+        assert 'scripts/ros_exec.sh python3 @DIR@/@SCRIPT@' in body
+        assert 'source /opt/ros' not in body and 'jazzy' not in body
         assert '(port @PORT@)' in body
         assert body.count('@DIR@') == 2
-        assert 'exec python3 @DIR@/@SCRIPT@' in body
         assert 'After=neoracer-teleop.service' in body
         # Like the 8080, 8088 and 8091 units: the data root is known at start.
         assert 'Wants=neoracer-data.service' in body
@@ -1015,7 +1020,7 @@ class TestSetupScript:
         for name, port in TABLE.items():
             body = (units / f'neoracer-{name}.service').read_text()
             assert f'WorkingDirectory={tree / name}' in body
-            assert f'exec python3 {tree / name}/{STEMS[name]}.py' in body
+            assert f'scripts/ros_exec.sh python3 {tree / name}/{STEMS[name]}.py' in body
             assert f'(port {port})' in body
             assert 'Description=NeoRacer ' in body and '@' not in body
             assert 'ROS_AUTOMATIC_DISCOVERY_RANGE' not in body
@@ -1160,8 +1165,9 @@ class TestSetupScript:
     def test_a_failed_install_is_not_reported_as_success(self, text):
         # install_unit runs under `|| true`, which suppresses errexit for its
         # whole body, so the install has to be tested explicitly.
-        assert 'elif $SUDO install -m 0644' in text
-        assert 'install failed' in text
+        assert 'if ! install_if_changed "$rendered" "$SYSTEMD_DIR/$unit" 0644; then' in text
+        lib = (SCRIPTS / 'setup_lib.sh').read_text()
+        assert 'install failed' in lib
 
     def test_setup_services_installs_the_tree_instead_of_cloning(self):
         text = (SCRIPTS / 'setup_services.sh').read_text()
@@ -1490,3 +1496,95 @@ class TestMigrate:
         old_checkout(dash, 'eps_dashboard', 'eps', (dash / 'eps' / 'eps.yaml').read_text())
         co.migrate(dash, NOW, home=dash.parent)
         assert (dash / '.migrated' / 'eps_dashboard-20261117-120000' / 'eps.py').is_file()
+
+
+class TestSetupLib:
+    """setup_lib.sh: install a file only when it changed; the target user."""
+
+    def _run(self, body, **env):
+        lib = SCRIPTS / 'setup_lib.sh'
+        script = f'set -eo pipefail\nSUDO=\nsource "{lib}"\n{body}\n'
+        return subprocess.run(
+            ['bash', '-c', script], capture_output=True, text=True, env=env or None
+        )
+
+    def test_installs_then_reports_up_to_date(self, tmp_path):
+        src, dst = tmp_path / 'src', tmp_path / 'dst'
+        src.write_text('a\n')
+        body = f'install_if_changed {src} {dst} 0640; echo "INSTALLED=$INSTALLED"'
+        first = self._run(body)
+        assert first.returncode == 0 and 'INSTALLED=1' in first.stdout
+        assert dst.read_text() == 'a\n' and oct(dst.stat().st_mode & 0o777) == '0o640'
+        again = self._run(body)
+        assert 'already up to date' in again.stdout and 'INSTALLED=0' in again.stdout
+
+    def test_failed_install_returns_1(self, tmp_path):
+        src = tmp_path / 'src'
+        src.write_text('a\n')
+        r = self._run(
+            f'if install_if_changed {src} {tmp_path}/no/such/dir/dst 0644; then echo ok;'
+            ' else echo failed; fi'
+        )
+        assert 'failed' in r.stdout and 'install failed' in r.stderr
+
+    def test_target_user_is_the_sudo_caller(self):
+        import getpass
+
+        # HOME is the fallback on a machine without getent (a laptop).
+        r = self._run(
+            'echo "$TARGET_USER $TARGET_HOME"',
+            SUDO_USER=getpass.getuser(),
+            PATH='/usr/bin:/bin',
+            HOME=str(Path.home()),
+        )
+        user, home = r.stdout.split()
+        assert user == getpass.getuser() and home.startswith('/')
+
+    def test_setup_scripts_source_it(self):
+        for name in ('setup_services.sh', 'setup_dashboards.sh', 'setup_user_env.sh'):
+            assert 'source "$SCRIPT_DIR/setup_lib.sh"' in read(name), name
+        # MIT's eth0 address helper belongs to its eth0 scheme, which the car does not use.
+        assert 'eth_static_default' not in read('setup_lib.sh')
+
+
+class TestRosExec:
+    """ros_exec.sh: the units' ROS launcher."""
+
+    SCRIPT = SCRIPTS / 'ros_exec.sh'
+
+    def test_units_start_through_it(self):
+        for unit in (
+            'neoracer-battery-guard.service',
+            'neoracer-dashboard.service',
+            'neoracer-mapview.service',
+            'neoracer-watchdog.service',
+            'neoracer-terminal.service',
+        ):
+            text = (SCRIPTS / unit).read_text()
+            assert 'scripts/ros_exec.sh python3 ' in text and 'source /opt/ros' not in text, unit
+        autonomy = (SCRIPTS / 'neoracer-autonomy.service').read_text()
+        assert 'ros_exec.sh python3 ' in autonomy and 'autonomy_stop.py $MAINPID' in autonomy
+
+    def test_teleop_jupyter_and_data_keep_their_own_start_lines(self):
+        for name in ('teleop', 'jupyter', 'data'):
+            assert 'ros_exec.sh' not in read(f'neoracer-{name}.service'), name
+
+    def test_sources_humble_and_sets_no_discovery_range(self):
+        # Humble has no ROS_AUTOMATIC_DISCOVERY_RANGE, and the units set no
+        # ROS_LOCALHOST_ONLY: the tools on a laptop reach the car's nodes.
+        text = self.SCRIPT.read_text()
+        code = '\n'.join(ln for ln in text.splitlines() if not ln.startswith('#'))
+        assert 'source /opt/ros/humble/setup.bash' in code
+        assert 'source "${RACECAR_WS:-/home/racecar/ros2_ws}/install/setup.bash"' in code
+        assert 'ROS_AUTOMATIC_DISCOVERY_RANGE' not in code and 'ROS_LOCALHOST_ONLY' not in code
+        assert code.rstrip().endswith('exec "$@"')
+        assert os.access(self.SCRIPT, os.X_OK)
+
+    @pytest.mark.skipif(not Path('/opt/ros/humble/setup.bash').exists(), reason='no ROS install')
+    def test_runs_the_command_under_humble(self):
+        env = {'HOME': str(Path.home()), 'PATH': '/usr/bin:/bin'}
+        r = subprocess.run(
+            [str(self.SCRIPT), 'printenv', 'ROS_DISTRO'], capture_output=True, text=True, env=env
+        )
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.split() == ['humble']

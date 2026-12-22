@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, urlparse
 
 import map_control as mc
 from neoracer_ros2_driver import apps, autonomy as au, frames
+from neoracer_ros2_driver.geometry import yaw_of
 from neoracer_ros2_driver.maps import map_root, valid_name
 import numpy as np
 import sysinfo
@@ -381,20 +382,12 @@ class Viewer:
         from diagnostic_msgs.msg import DiagnosticStatus
         from geometry_msgs.msg import PoseWithCovarianceStamped
         from nav_msgs.msg import OccupancyGrid
-        from rclpy.qos import (
-            qos_profile_sensor_data,
-            QoSDurabilityPolicy,
-            QoSProfile,
-            QoSReliabilityPolicy,
-        )
+        from neoracer_ros2_driver.qos import LATCHED
+        from rclpy.qos import qos_profile_sensor_data
         from sensor_msgs.msg import LaserScan
         from std_srvs.srv import Trigger
 
-        latched = QoSProfile(
-            depth=1,
-            reliability=QoSReliabilityPolicy.RELIABLE,
-            durability=QoSDurabilityPolicy.TRANSIENT_LOCAL,
-        )
+        latched = LATCHED
         n = self.node
         self._handles = [
             n.create_subscription(DiagnosticStatus, '/autonomy/status', self._on_status, latched),
@@ -440,7 +433,7 @@ class Viewer:
 
     def _on_pose(self, msg: Any) -> None:
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
-        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        yaw = yaw_of(q)
         with self._lock:
             self.pose = (p.x, p.y, yaw)
             self.trail.add(p.x, p.y)

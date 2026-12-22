@@ -173,6 +173,10 @@ class TestCli:
         rows = _cli('list', '--where', 'startable=true', '--where', 'dir=', '--fields', 'unit')
         assert rows == ['neoracer-terminal']
 
+    def test_home_gives_the_unit_and_port(self):
+        # racecar-tool.sh reads the 8080 page's address from it.
+        assert _cli('home') == [f"{apps.registry()['home']['unit']}\t{apps.home_port()}"]
+
     def test_runs_without_the_package_on_the_path(self, tmp_path):
         # The shell scripts call it by path, before the workspace is built.
         r = subprocess.run(

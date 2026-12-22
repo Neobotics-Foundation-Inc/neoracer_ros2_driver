@@ -171,7 +171,9 @@ laser transform on `/tf_static`.
 port, folder and script for `@NAME@`, `@PORT@`, `@DIR@` and `@SCRIPT@`, and
 installs it to `/etc/systemd/system/`. The renderer checks for every token
 and `Environment=HOME=` first and does not install a template that has
-changed shape. Like the 8080, 8088 and 8091 units, a rendered unit names
+changed shape. A rendered unit starts through `scripts/ros_exec.sh`, which
+sources ROS 2 Humble and the workspace. Like the 8080, 8088 and 8091 units, a
+rendered unit names
 `neoracer-data.service` in `Wants` and `After` and reads
 `/run/racecar/environment`, so the data root is known when the dashboard
 starts. A first install is stopped and disabled; an installed unit keeps its
