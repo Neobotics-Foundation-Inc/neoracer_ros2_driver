@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark" data-app="Camera label">
+<html lang="en" data-theme="dark" data-app="Camera Label">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -49,43 +49,43 @@
     <div class="nr-stats">
       <div class="nr-stat" style="--len:4"><b id="ucount">0</b><span>Unlabeled</span></div>
       <div class="nr-stat" style="--len:4"><b id="lcount">0</b><span>Labeled</span></div>
-      <div class="nr-stat" style="--len:8"><b id="res">-</b><span><abbr title="Snaps save at this resolution.">Camera</abbr></span></div>
-      <div class="nr-stat" style="--len:8"><b id="pres">-</b><span><abbr title="Live preview only.">Preview</abbr></span></div>
+      <div class="nr-stat" style="--len:8"><b id="res">-</b><span><abbr title="Snaps save at this resolution">Camera</abbr></span></div>
+      <div class="nr-stat" style="--len:8"><b id="pres">-</b><span><abbr title="Live preview only">Preview</abbr></span></div>
     </div>
   </section>
 
   <section class="nr-panel nr-span-6" aria-labelledby="t-collect">
     <h2 class="nr-panel-title stepped" id="t-collect"><span class="step">1</span>Collect</h2>
-    <p class="nr-note">Point the car at what you want to label, then press Snap.</p>
+    <p class="nr-note">Point the car at the object. Press Snap.</p>
     <div class="nr-view"><canvas id="cam" class="nr-frame" width="640" height="480"></canvas></div>
-    <div class="nr-actions"><button type="button" class="nr-btn primary small" onclick="snap()">Snap</button></div>
-    <p class="nr-note" id="snapinfo">Spacebar also snaps.</p>
+    <div class="nr-actions"><button type="button" class="nr-btn primary small" onclick="snap()" title="Snap (Space)">Snap</button></div>
+    <p class="nr-note" id="snapinfo"></p>
   </section>
 
   <section class="nr-panel nr-span-6" aria-labelledby="t-label">
     <h2 class="nr-panel-title stepped" id="t-label"><span class="step">2</span>Label</h2>
-    <p class="nr-note">Type the class name first. Then click one corner, move, and click again to place the box.</p>
+    <p class="nr-note">Type the class name. Click one corner of the box. Click the opposite corner.</p>
     <div class="nr-view"><canvas id="lab" class="nr-frame" width="640" height="480"></canvas></div>
     <label class="field" for="cls">Class name for new boxes
       <input id="cls" class="nr-input" type="text" placeholder="cone" value=""></label>
     <div class="nr-actions">
-      <button type="button" class="nr-btn small" onclick="nav(-1)">Prev</button>
-      <button type="button" class="nr-btn small" onclick="nav(1)">Next</button>
-      <button type="button" class="nr-btn primary small" onclick="saveLabels()">Save labels</button>
+      <button type="button" class="nr-btn small" onclick="nav(-1)" title="Previous (Left arrow)">Previous</button>
+      <button type="button" class="nr-btn small" onclick="nav(1)" title="Next (Right arrow)">Next</button>
+      <button type="button" class="nr-btn primary small" onclick="saveLabels()" title="Save labels (Enter)">Save labels</button>
       <button type="button" class="nr-btn small" onclick="undo()">Undo box</button>
       <button type="button" class="nr-btn danger small" onclick="delImg()">Delete image</button>
     </div>
-    <p class="nr-note" id="boxlist">Pick an unlabeled image below. Arrow keys move between images. Enter saves.</p>
+    <p class="nr-note" id="boxlist"></p>
   </section>
 
   <section class="nr-panel" aria-labelledby="t-unlabeled">
     <h2 class="nr-panel-title" id="t-unlabeled">Unlabeled images (<span id="ucount2">0</span>)</h2>
-    <div class="thumbs" id="uthumbs">None yet. Snap some frames above.</div>
+    <div class="thumbs" id="uthumbs"></div>
   </section>
 
   <section class="nr-panel" aria-labelledby="t-labeled">
     <h2 class="nr-panel-title" id="t-labeled">Labeled images (<span id="lcount2">0</span>)</h2>
-    <div class="thumbs" id="lthumbs">None yet.</div>
+    <div class="thumbs" id="lthumbs"></div>
     <div class="nr-view" id="revview" hidden><canvas id="revcam" class="nr-frame" width="640" height="480"></canvas></div>
     <p class="nr-note" id="revinfo"></p>
     <div class="nr-actions"><button type="button" class="nr-btn danger small" id="delbtn" hidden onclick="delLabeled()">Delete image</button></div>
@@ -109,12 +109,12 @@ function snap() {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
   }).then(d => {
-    $('snapinfo').textContent = `Saved u${d.n}.jpg`;
+    $('snapinfo').textContent = '';
     refresh();
   }).catch(err => {
     $('snapinfo').textContent = err.message === 'HTTP 503'
-      ? 'Snap failed. No camera frame yet.'
-      : err.message === 'HTTP 404' ? 'Snap failed. Restart Camera label.' : 'Snap failed.';
+      ? 'Could not snap. No camera frame.'
+      : err.message === 'HTTP 404' ? 'Could not snap. Restart Camera Label.' : 'Could not snap.';
   });
 }
 
@@ -228,10 +228,10 @@ document.addEventListener('keydown', e => {
 
 function list() {
   $('boxlist').textContent = current === null
-    ? 'Pick an unlabeled image below. Enter saves.'
+    ? ''
     : boxes.length
       ? `u${current}: ` + boxes.map(b => b.cls).join(', ')
-      : `u${current}: click a corner, move, and click again. Save with no boxes for a negative.`;
+      : `u${current}: no boxes. Save with no boxes for a negative.`;
 }
 
 function nav(d) {
@@ -284,15 +284,15 @@ function refresh() {
     labeled = d.labeled.map(([n, v]) => (lv[n] = v, n));
     for (const id of ['ucount', 'ucount2']) $(id).textContent = unlabeled.length;
     for (const id of ['lcount', 'lcount2']) $(id).textContent = labeled.length;
-    $('res').textContent = d.cam[0] ? `${d.cam[0]}x${d.cam[1]}` : '?';
+    $('res').textContent = d.cam[0] ? `${d.cam[0]}x${d.cam[1]}` : '-';
     $('pres').textContent =
       d.cam[0] ? `${d.preview_width}x${Math.round(d.preview_width * d.cam[1] / d.cam[0])}` : `${d.preview_width}px`;
     $('uthumbs').innerHTML = unlabeled.length
       ? unlabeled.map(n => `<img src="/thumb?src=u&n=${n}&v=${uv[n]}" data-n="${n}" onclick="pick(${n})" title="u${n}.jpg" alt="u${n}.jpg">`).join('')
-      : 'None yet. Snap some frames above.';
+      : '';
     $('lthumbs').innerHTML = labeled.length
       ? labeled.map(n => `<img src="/thumb?src=l&n=${n}&v=${lv[n]}" onclick="showLabeled(${n})" title="img${n}.jpg" alt="img${n}.jpg">`).join('')
-      : 'None yet.';
+      : '';
     for (const el of document.querySelectorAll('#uthumbs img')) {
       el.classList.toggle('sel', el.dataset.n == current);
     }

@@ -58,7 +58,7 @@
       });
     }
 
-    $(id('save')).onclick = () => NrApi.post('/logs/save').then(() => { refresh(true); NrUi.toast('Log saved.'); });
+    $(id('save')).onclick = () => NrApi.post('/logs/save').then(() => refresh(true));
     $(id('load')).onclick = load;
     refresh(false);
     return { load, refresh };
