@@ -178,8 +178,8 @@ page links its own files and calls relative to its address (`ui/neoracer.css`,
 ### Files app
 
 `scripts/files_app.py` (`neoracer-files.service`, port 8089, core group),
-page `scripts/files.html`. Read-only, GET only. `resolve` answers `..` with
-None; a path leaves `~/jupyter_ws` only through a link the workspace holds,
+page `scripts/files.html`. Read-only, GET only. `resolve` returns None for
+`..`; a path leaves `~/jupyter_ws` only through a link the workspace holds,
 and only into `allowed_roots()`: the workspace, `paths.STUDENT_LIBRARY_ROOT`
 (`/opt/neoracer-os`) and the data root. `/api/pages` lists home and every app
 with `systemctl is-active`; `/api/list` a folder; `/api/view` a file as text,

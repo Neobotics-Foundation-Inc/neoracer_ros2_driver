@@ -361,9 +361,8 @@ through each of these addresses.
 **Name addresses.** Every app has a name address on port 80 as well as its port:
 `/home/`, `/jupyter/`, `/files/`, `/terminal/`, `/wallfollow/`, `/camlabel/`,
 `/pursuit/`, `/eps/`, `/smartfollow/`, `/linefollow/`, `/webteleop/`, `/mapper/`.
-The names come from the `path` field of `config/apps.yaml`; `racecar setup web`
-writes the nginx site after an app is added.
-
+The names come from the `path` field of `config/apps.yaml`. Run
+`racecar setup web` after an app is added, so the nginx site names it.
 
 - **Apps**: one tile per app, in three rows. Core: JupyterLab and [Files](#files-app), which run from boot. Tools: Terminal and the seven lab dashboards, which start when opened; Clear apps stops them. Autonomy: Mapper (the map viewer), which runs from boot. A tile opens its app in a new tab and starts its service when it is stopped. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). See [Terminal app](#terminal-app).
 - **Features**: the camera, detections and autonomy. Turning the camera or detections on or off restarts teleop. Camera Label and Line Follow need the camera, Pure Pursuit and Smart Follow need detections, and the page offers to turn them on.
@@ -471,7 +470,7 @@ tmux -L neoracer-terminal attach -t rcn-main   # Ctrl+B, then D, to detach
 `neoracer-files.service` serves port 8089 (`/files/`) from boot. The Pages
 list shows every app, its address, and a green dot when it runs. The file
 browser opens `~/jupyter_ws` and the folders it links to (the data root with
-its maps and logs, the student library under `/opt/neoracer-os`): code with
+its maps, bags and dashboard logs, the student library under `/opt/neoracer-os`): code with
 line numbers, Markdown and notebooks rendered, images, and a download button
 for any file. It changes nothing. A link in the workspace that leads anywhere
 else (`/etc`, `~/.ssh`) is answered with 404.
