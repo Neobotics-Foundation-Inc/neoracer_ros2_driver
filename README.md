@@ -542,8 +542,8 @@ racecar handbook build          # static HTML in handbook/ under the data root
 racecar handbook build DIR      # static HTML in DIR
 ```
 
-The build refuses a page with Markdown outside the subset (raw HTML, block
-quotes, headings past `####`). A heading ending in `{#id}` keeps that anchor
+The build stops with an error and writes nothing when a page has Markdown
+outside the subset (raw HTML, block quotes, headings past `####`). A heading ending in `{#id}` keeps that anchor
 when its text changes; the installation page's anchors are the
 `racecar setup car` step names.
 

@@ -17,7 +17,8 @@ order on a new car. Each step says what to run and what a pass looks like.
    works.
 3. [Calibration](calibration.md): the lidar, the odometry, the steering and
    the vehicle dynamics.
-4. [Upgrade](upgrade.md): a car that is set up, onto a new driver release.
+4. [Upgrade](upgrade.md): moving a car that is set up onto a new driver
+   release.
 
 ## Setup order
 

@@ -181,6 +181,20 @@ def model_file() -> ModelFile | None:
     return ModelFile(path, f'"{tag}"', st.st_size)
 
 
+# The power mode comes from `nvpmodel -q`, a process start; the mode changes
+# only with `sudo nvpmodel -m`, so one reading serves POWER_MODE_SEC.
+POWER_MODE_SEC = 30.0
+_power_mode: dict[str, Any] = {}
+
+
+def power_mode(now: Callable[[], float] = time.monotonic) -> str | None:
+    """Return the Jetson power mode name, read at most once per POWER_MODE_SEC."""
+    t = now()
+    if 'at' not in _power_mode or t - _power_mode['at'] >= POWER_MODE_SEC:
+        _power_mode.update(at=t, name=sysinfo.read_power_mode()[0])
+    return _power_mode['name']
+
+
 # Parts that read the 8080 battery summary (/api/battery).
 POWER_PARTS = ('battery',)
 # Handbook pages left out of the menu; their routes still work.
@@ -248,7 +262,8 @@ def parse_firmware(text: str) -> dict[str, str]:
     """Return the key=value fields of /controller/firmware, labelled for the page."""
     out = {}
     for field in text.split(','):
-        key, sep, value = field.strip().partition('=')
+        key, sep, value = field.partition('=')
+        key = key.strip()
         if sep and key:
             out[FIRMWARE_LABELS.get(key, key)] = value.strip()
     return out
@@ -318,7 +333,7 @@ def system_view() -> dict[str, Any]:
         'gpu': sysinfo.read_gpu(),
         'fan': sysinfo.read_fan(),
         'power': sysinfo.read_power_rails().get(sysinfo.INPUT_RAIL),
-        'power_mode': sysinfo.read_power_mode()[0],
+        'power_mode': power_mode(),
         'memory': memory,
     }
 
@@ -565,8 +580,8 @@ class Handler(webui.AppHandler):
             self.send(404, b'not found', 'text/plain')
 
     def do_POST(self) -> None:  # noqa: N802
-        # Only a page this app sent may post: a request with no Origin is
-        # refused too, since nothing here is for a script.
+        # Only a page this app sent may post: a request with no Origin gets
+        # 403 too, since nothing here is for a script.
         if not webui.same_origin(self.headers.get('Origin'), self.headers.get('Host')):
             self.send_json({'ok': False, 'message': 'Not allowed from this page.'}, 403)
             return

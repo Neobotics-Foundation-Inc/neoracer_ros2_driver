@@ -163,6 +163,11 @@ class TestParts:
             'Protocol': '1.1',
         }
         assert pa.parse_firmware('Extra=x, =y, bare') == {'Extra': 'x'}
+        # Spaces around the equals sign are dropped, as the controller reads the reply.
+        assert pa.parse_firmware('ProjectVer = V1.2 ,Proto= 1.1') == {
+            'Firmware build': 'V1.2',
+            'Protocol': '1.1',
+        }
         assert pa.parse_firmware('') == {}
 
     def test_access_point_reads_ssid_and_address(self, pa):
@@ -282,6 +287,7 @@ def test_system_view_reads_the_jetson(pa, monkeypatch):
         si, 'read_power_rails', lambda: {'VDD_IN': {'mv': 5000, 'ma': 1500, 'mw': 7500}}
     )
     monkeypatch.setattr(si, 'read_power_mode', lambda: ('15W', 0))
+    monkeypatch.setattr(pa, '_power_mode', {})
     monkeypatch.setattr(
         si, 'read_memory', lambda: {'total': 7620, 'available': 5000, 'used': 2620}
     )
@@ -290,6 +296,25 @@ def test_system_view_reads_the_jetson(pa, monkeypatch):
     assert view['gpu']['cur_mhz'] == 306.0 and view['fan']['rpm'] == 2100
     assert view['power']['mw'] == 7500 and view['power_mode'] == '15W'
     assert view['memory']['used'] == 2620
+
+
+def test_power_mode_is_read_once_per_window(pa, monkeypatch):
+    # nvpmodel -q starts a process; a page polling the Jetson once a second
+    # runs it once per POWER_MODE_SEC.
+    calls = []
+
+    def read_power_mode():
+        calls.append(1)
+        return ('15W', 0)
+
+    monkeypatch.setattr(pa.sysinfo, 'read_power_mode', read_power_mode)
+    monkeypatch.setattr(pa, '_power_mode', {})
+    now = [100.0]
+    assert pa.power_mode(lambda: now[0]) == '15W'
+    now[0] += pa.POWER_MODE_SEC - 1
+    assert pa.power_mode(lambda: now[0]) == '15W' and len(calls) == 1
+    now[0] += 1
+    assert pa.power_mode(lambda: now[0]) == '15W' and len(calls) == 2
 
 
 class TestHttp:
@@ -370,9 +395,18 @@ class TestHttp:
             assert res.status == 200, path
 
     def test_post_needs_the_page_origin(self, server):
-        # Stricter than the other apps: a POST with no Origin header is refused too.
+        # Stricter than the other apps: a POST with no Origin header gets 403 too.
         res, data = post(server, '/api/anything', {}, origin=False)
         assert res.status == 403 and json.loads(data)['ok'] is False
+        conn = http.client.HTTPConnection('127.0.0.1', server.server_address[1], timeout=5)
+        conn.request(
+            'POST',
+            '/api/anything',
+            body='{}',
+            headers={'Content-Type': 'application/json', 'Origin': 'http://example.com'},
+        )
+        assert conn.getresponse().status == 403
+        conn.close()
         assert post(server, '/api/anything', {})[0].status == 404
 
 

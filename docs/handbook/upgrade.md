@@ -12,8 +12,8 @@ are.
 
 ## Upgrade steps {#upgrade-steps}
 
-`racecar update` resets the driver folder to the latest release, runs the
-setup phases and restarts every enabled service, then every on-demand unit
+`racecar update` resets the driver folder to the latest release on `main`,
+which discards local edits there, runs the setup phases and restarts every enabled service, then every on-demand unit
 that is running. Run it from SSH or the car's console, not from a terminal
 the update restarts.
 
@@ -32,7 +32,8 @@ it checks. Run `racecar setup car` to finish it.
 
 ## Rollback {#upgrade-back}
 
-1. In `~/ros2_ws/src/neoracer_ros2_driver`, check out the previous release:
+1. In `~/ros2_ws/src/neoracer_ros2_driver`, fetch the release tags with
+   `git fetch --tags`, then check out the previous release:
    `git checkout vX.Y.Z`.
 2. Run `racecar build`.
 3. Reboot the car: `sudo reboot`.

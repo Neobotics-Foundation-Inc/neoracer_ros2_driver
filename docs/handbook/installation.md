@@ -17,7 +17,9 @@ The car runs JetPack 6.x (Ubuntu 22.04, ROS 2 Humble) on a Jetson Orin
 Nano. The `racecar` user is fixed: the shell tool, the device groups and
 the services name it.
 
-1. Flash JetPack as the reComputer J4012 guide shows.
+1. Flash JetPack 6.2 as Seeed's
+   [reComputer J4012 flashing guide](https://wiki.seeedstudio.com/reComputer_J4012_Flash_Jetpack/)
+   shows.
 2. In the first-boot wizard, set the username to `racecar`.
 3. Set the hostname to `neoracer`.
 4. Set a password.
@@ -39,7 +41,8 @@ bash neoracer-installer/scripts/install.sh
 ```
 
 1. Enter the password once when asked.
-2. Choose 1 to keep `~/jupyter_ws`, or 2 to install the newest labs.
+2. Choose 1 to keep `~/jupyter_ws`, or 2 to move it to a dated backup
+   folder and install the newest labs.
 3. Type `yes` to confirm the erase.
 4. Reboot when the script says so: `sudo reboot`.
 
@@ -85,12 +88,13 @@ racecar setup car done STEP   # mark a step done by hand
 
 Every step checks the car first, so a step already done shows `[DONE]`.
 Stop at any point and run `racecar setup car` again later to continue.
-The 8080 home page shows how many steps are open; every app stays open.
+The 8080 home page shows how many steps are open. Every app works while
+steps are open.
 
 ### Car identity {#identity}
 
 The step asks the car name and an optional nickname. The pages show the
-nickname beside the hostname. The hostname stays `neoracer`.
+nickname beside the hostname. The step does not change the hostname.
 
 Pass: the checklist shows the name.
 
@@ -171,7 +175,7 @@ Pass: every other field is filled.
 ### Profile backup {#finish}
 
 The step saves the car profile to the data root and prints
-`racecar status`. Keep this backup. `racecar profile import FILE` restores
+`racecar status --quick`. Keep this backup. `racecar profile import FILE` restores
 it on a new install.
 
 Pass: the backup file exists.

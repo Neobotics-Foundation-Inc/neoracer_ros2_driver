@@ -16,7 +16,7 @@ after the installation, and whenever the car behaves oddly.
 
 ```sh
 racecar status            # every section, with a sampling window for the topics
-racecar status --quick    # the host checks only
+racecar status --quick    # every section but the topic sampling
 ```
 
 Each row starts with a mark:
@@ -67,8 +67,8 @@ Shake:
 
 1. Hold the car in your hands with the wheels off the ground.
 2. Run `racecar health shake`.
-3. Shake the car along each axis when the step asks: forward and back, side
-   to side, up and down.
+3. Shake the car along each axis when the step asks: left and right,
+   forward and back, up and down.
 4. Tap the top tray when the step asks.
 
 Poke:

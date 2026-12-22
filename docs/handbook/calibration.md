@@ -26,7 +26,7 @@ racecar calibrate lidar     # one step by name
 
 | Step | Measures | Place |
 | ---- | -------- | ----- |
-| `lidar` | the lidar yaw against the direction of travel; the car drives forward for 2.5 seconds at 0.5 m/s and back | a clear straight path ahead of the car |
+| `lidar` | the lidar yaw against the direction of travel; the car drives forward for 2.5 seconds at 0.5 m/s and back | a clear straight path of about 2 meters with walls or furniture nearby |
 | `odom` | the gyro yaw scale from three circles and the speed scale from a straight run, both against the lidar | a clear area for the circles, then at least 2 m of straight run toward a wall 3 to 5 m away |
 | `steering` | the drift at steering 0 against the lidar, written to the drive board as its trim | a clear area of about 3 by 3 meters |
 
@@ -41,7 +41,9 @@ date.
 ## Calibration check {#calibration-check}
 
 `racecar calibrate check` runs each step's check against the live sensors
-and reports without writing.
+and reports without writing. The lidar and steering checks drive the car
+as their steps do. Start with the mode switch up, flip it down when the
+check asks, and flip it up to stop.
 
 ```sh
 racecar calibrate check          # every step with a check
@@ -66,4 +68,6 @@ board swap.
 straight, in reverse and in full-lock circles, and writes the values the
 simulator reads to `params/dynamics.yaml`. It needs a clear straight path of
 about 5 meters and a clear area of about 3 by 3 meters, with 5 meters clear
-behind the car for the reverse runs.
+behind the car for the reverse runs. The car drives itself on every run.
+Each run starts about 5 seconds after the mode switch goes from up to down.
+Flip it up to stop.
