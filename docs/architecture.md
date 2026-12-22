@@ -157,9 +157,9 @@ Every app's server is built on `scripts/webui.py`:
 A new app is one entry, its unit, and for 8080 start and stop its lines in
 `scripts/sudoers.d-neoracer`; `test/test_apps.py` checks that the drop-in
 grants start, stop and restart of every startable app. The boot stack is not
-an app list: `setup_services.sh`, `diagnose.py` and the core units in
-`racecar-tool.sh` keep their own, and `test_apps.py` checks that the
-registry's core group agrees with them.
+an app list: `units.CORE` names it, `setup_services.sh` and `diagnose.py`
+keep their own, and `test_units.py` and `test_apps.py` check that the three
+agree. Clear apps stops every app whose unit is outside `units.CORE`.
 
 ## Lab dashboards
 
@@ -271,7 +271,7 @@ does not report, so `/battery/estimate` carries them as empty strings, never
 0 or NaN, and the capacity learner stays at `capacity_mah`. Upstream's
 countdown, `safe_shutdown.py`, polkit power rule, LED strip flash and
 `battery_curve.py` are not ported in this release. Neither are the 8080 page's
-Turn Off tile and `POST /api/shutdown`, which need that privilege, nor its
+Shut Down tile and `POST /api/shutdown`, which need that privilege, nor its
 Cancel shutdown button and `POST /api/battery/cancel`, which need a countdown.
 The dot matrix words go as text in place of upstream's pixel frames.
 
