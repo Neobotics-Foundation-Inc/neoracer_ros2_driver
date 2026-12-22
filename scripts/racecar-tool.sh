@@ -166,7 +166,7 @@ racecar() {
             local -a failed=()
             for tool in ruff black mypy; do
                 if [[ ! -x "$lint_bin/$tool" ]]; then
-                    echo "racecar lint: $lint_bin/$tool not found; run scripts/setup_dev_tools.sh" >&2
+                    echo "racecar lint: $lint_bin/$tool not found. Run scripts/setup_dev_tools.sh" >&2
                     return 3
                 fi
             done
@@ -524,7 +524,7 @@ __RC_COMPILE__
                             for u in "${_RC_DRIVE_UNITS[@]}"; do
                                 [[ "$u" == "$unit" ]] && continue
                                 if _rc_unit_running "$u"; then
-                                    echo "  stopping $u (only one /drive publisher)"
+                                    echo "  stopping $u"
                                     if ! _rc_systemctl stop "$u"; then
                                         echo "racecar service: $u did not stop, so $unit was not ${action}ed." >&2
                                         return 1
@@ -815,7 +815,7 @@ __RC_NET_HELP__
                             echo "Persisted networking config ($cfg_file):"
                             cat "$cfg_file"
                         else
-                            echo "No persisted networking config - script defaults will apply."
+                            echo "No saved networking overrides. Defaults apply."
                         fi
                         return 0
                     fi
@@ -874,8 +874,7 @@ __RC_NET_HELP__
             if [[ "$action" == "help" ]]; then
                 cat <<'__RC_LIB_HELP__'
 usage: racecar library <action>
-Manages the racecar_student.pth file in user site-packages so Python scripts
-(e.g. labs/demo.py) can `import racecar_core` without sys.path hacks.
+Selects the student library that Python imports.
 
 Actions:
   --select <folder>  Point the .pth at ~/jupyter_ws/<folder>/library/.
@@ -925,7 +924,7 @@ __RC_LIB_HELP__
                         fi
                     done
                     if [[ $found -eq 0 ]]; then
-                        echo "  (none - no folder contains library/racecar_core.py)"
+                        echo "  none"
                     fi
                     ;;
 
@@ -1023,7 +1022,7 @@ __RC_CLEANUP_HELP__
                         echo "Killing root-owned (sudo): $root_pids"
                         # shellcheck disable=SC2086
                         sudo kill -9 $root_pids 2>/dev/null || \
-                            echo "  (sudo failed; run as your user: sudo kill -9 $root_pids)"
+                            echo "  sudo failed. Run: sudo kill -9 $root_pids"
                     fi
                 else
                     echo "(dry-run; pass --force to kill)"
@@ -1135,8 +1134,7 @@ Commands:
     build               Build neoracer_ros2_driver (--symlink-install) and source overlay.
     test                Run the package test suite with verbose results.
     lint                Run ruff, black --check and mypy on the package.
-    profile [action]    This car's settings, kept in ~/.config/racecar so a
-                        driver update or re-clone keeps the calibration.
+    profile [action]    This car's settings, in ~/.config/racecar.
                           (none)        path, car name, files and dates
                           path          the profile folder
                           migrate       move config/*.local.yaml and dashboard
@@ -1156,7 +1154,7 @@ Commands:
                                                 --storage mcap|sqlite3
                                                 --force         record anyway when
                                                                 the rate outruns the disk
-                          stop                SIGINT, so rosbag2 finalizes the bag
+                          stop                stop recording
                           status [--json]     size, rate, elapsed, time until full
                           list                recorded bags, newest first
                           analyze [bag]       duration, size, per-topic counts and
@@ -1197,8 +1195,7 @@ Commands:
                         shell; new shells default to neoracer. `racecar ws`
                         shows the active workspace.
     cd                  Change directory to the neoracer_ros2_driver package root.
-    teleop              Launch the full teleop stack via launch_teleop.sh wrapper
-                        (timestamped ~/logs/<ts>/ + FastRTPS SHM cleanup).
+    teleop              Launch the full teleop stack.
                         Forwards args, e.g. `racecar teleop camera_enable:=false`.
     map <action>        Build, save, and load maps (SLAM on top of teleop).
                         Teleop must be running; drive with the handset as
@@ -1256,11 +1253,9 @@ Commands:
                         Peaks near 3 GB; stop the stack first. ~8 min at 640.
     clear --led         Clear the 8x8 LED matrix display.
     udev                Re-install the udev rules (refreshes /dev/osrbot_* etc.).
-    watchdog            Run the node watchdog (restart-on-failure supervisor).
-                        Monitors control + sensor nodes; logs to
-                        ~/logs/latest/watchdog.log. Assumes teleop runs separately.
+    watchdog            Run the node watchdog. Logs to ~/logs/latest/watchdog.log.
     setup <phase>       Run a setup script. Phases:
-                          all          - setup_all.sh (the 8-phase orchestrator)
+                          all          - setup_all.sh
                           dashboards   - install the lab dashboards' units
                                          (stopped, disabled). Skip with
                                          RACECAR_DASHBOARDS=0.

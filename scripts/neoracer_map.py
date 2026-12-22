@@ -57,7 +57,7 @@ def parser() -> argparse.ArgumentParser:
         '--force', action='store_true', help='replace an existing NAME (the old one is kept)'
     )
 
-    sub.add_parser('save', help='save the map being built; returns when the files are written')
+    sub.add_parser('save', help='save the map being built')
     sub.add_parser('stop', help='stop mapping or localization (a mapping run is autosaved)')
     sub.add_parser(
         'resume',

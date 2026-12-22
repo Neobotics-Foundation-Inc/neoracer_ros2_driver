@@ -446,7 +446,8 @@ class TestService:
             'service', 'start', 'linefollow', RC_ACTIVE='neoracer-wallfollow neoracer-camlabel'
         )
         assert result.returncode == 0, result.stderr
-        assert 'only one /drive publisher' in result.stdout
+        assert '  stopping neoracer-wallfollow' in result.stdout
+        assert 'only one /drive publisher' not in result.stdout
         assert car.calls() == [
             'sudo systemctl stop neoracer-wallfollow.service',
             'sudo systemctl start neoracer-linefollow.service',
@@ -785,7 +786,7 @@ class TestSetup:
     def test_networking_show_with_no_persisted_file(self, car):
         result = car.run('setup', 'networking', '--show')
         assert result.returncode == 0
-        assert 'No persisted networking config' in result.stdout
+        assert 'No saved networking overrides. Defaults apply.' in result.stdout
 
     def test_networking_reset_removes_the_settings_and_the_access_point(self, car):
         # The access point connection keeps the car's SSID until it is
@@ -984,9 +985,10 @@ class TestSetup:
         assert result.returncode == 2
         assert 'cannot be combined' in result.stderr
 
-    def test_top_level_help_counts_the_setup_phases(self, car):
-        phases = (ROOT / 'scripts' / 'setup_all.sh').read_text().count('==> [')
-        assert f'the {phases}-phase orchestrator' in car.run('help').stdout
+    def test_top_level_help_names_the_orchestrator(self, car):
+        out = car.run('help').stdout
+        assert 'all          - setup_all.sh' in out
+        assert '-phase orchestrator' not in out
 
 
 class TestLibrary:

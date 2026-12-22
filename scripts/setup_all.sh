@@ -18,7 +18,7 @@ if [ "$EUID" -eq 0 ]; then
     exit 1
 fi
 if [ "$(id -un)" != "racecar" ]; then
-    echo "Run as the racecar user (this is $(id -un)). The services expect racecar." >&2
+    echo "Run as the racecar user (this is $(id -un))." >&2
     exit 1
 fi
 if [ "$SCRIPT_DIR" != "$EXPECTED_DIR" ]; then

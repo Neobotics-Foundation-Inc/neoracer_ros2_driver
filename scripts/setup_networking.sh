@@ -278,5 +278,5 @@ echo "  SSID: $AP_SSID    Password: $AP_PSK"
 echo "  Car reachable at ${AP_ADDR%%/*} (or http://neoracer.local)"
 if [ "$CHANGES_MADE" = "false" ]; then
     echo
-    echo "(No configuration changes were necessary - system already matched.)"
+    echo "No changes needed."
 fi

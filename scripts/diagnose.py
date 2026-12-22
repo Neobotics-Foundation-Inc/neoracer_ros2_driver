@@ -1108,7 +1108,7 @@ def autonomy_checks(unit_state: str, ros: RosResult, sampled: bool) -> list[Chec
     """
     g = 'autonomy'
     if unit_state == 'failed':
-        return [Check(g, 'unit', WARN, f'{AUTONOMY_UNIT} failed; journalctl -u {AUTONOMY_UNIT}')]
+        return [Check(g, 'unit', WARN, f'failed. See journalctl -u {AUTONOMY_UNIT}')]
     outside = sampled and unit_state != 'active' and AUTONOMY_STATUS in ros.published
     if unit_state != 'active' and not outside:
         return [Check(g, 'unit', OK, 'stopped')]

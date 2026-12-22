@@ -118,7 +118,6 @@ TRIM_TOL_DEG = 0.01
 # the reference car (servo and linkage play). Drift past DRIFT_PASS still
 # warns, naming that play; past DRIFT_WARN it is beyond play.
 DRIFT_PASS, DRIFT_WARN = 1.0, 5.0  # deg/m
-HARDWARE_PLAY_DEG_PER_M = 3.0
 PARAM_TIMEOUT = PARAM_TIMEOUT_SEC
 
 PLACE = 'Place the car at the middle of one edge of the clear area, pointing across it.'
@@ -344,8 +343,7 @@ def drift_criterion(drift: float) -> Criterion:
         f'within {DRIFT_PASS} deg/m (warn to {DRIFT_WARN})',
         status,
         (
-            f'servo and linkage play alone moves the drift by up to {HARDWARE_PLAY_DEG_PER_M:g} '
-            'deg/m between runs; recalibrate only if it stays: racecar calibrate steering'
+            'Run the check again. If the drift stays, run racecar calibrate steering'
             if status == 'WARN'
             else 'beyond servo and linkage play: check the servo horn and the steering '
             'linkage, then racecar calibrate steering'
