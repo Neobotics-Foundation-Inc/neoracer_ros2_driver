@@ -39,7 +39,7 @@ from .spin import run_node
 POLL_SEC = 0.5
 
 # Parameters and their defaults; values come from the launch YAML.
-# alert_timeout_sec is declared through its guard in __init__.
+# alert_timeout_sec and idle_text are declared in __init__.
 DEFAULTS: dict[str, Any] = {
     # /dev/osrbot_led_matrix is the stable udev symlink to the display's
     # USB-UART adapter. baud matters here (real UART, unlike the ESP32 CDC).
@@ -49,9 +49,6 @@ DEFAULTS: dict[str, Any] = {
     # The battery guard's words win over input_topic while they are fresh.
     'alert_topic': '/dotmatrix/alert',
     'append_newline': True,
-    # The panel's power-on frame, restated here because nothing else in the
-    # stack writes it. " " for a blank idle panel.
-    'idle_text': 'N',
 }
 
 
@@ -72,7 +69,11 @@ class LedMatrixNode(Node):
         # as a number.
         self.alert_timeout_sec = declare_positive_param(self, 'alert_timeout_sec', 2.0)
         self.append_newline = self.get_parameter('append_newline').value
-        self.idle_text = self.get_parameter('idle_text').value
+        # The panel's power-on frame, restated here because nothing else in the
+        # stack writes it. " " for a blank idle panel. Declared on its own: a
+        # valueless override reaches declare_parameter() as None and leaves the
+        # panel alone, where get_parameter() would raise.
+        self.idle_text = self.declare_parameter('idle_text', 'N').value
 
         # The last user text, the last alert and its time, and the last line
         # written to the panel.

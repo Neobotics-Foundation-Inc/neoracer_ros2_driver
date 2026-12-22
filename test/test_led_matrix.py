@@ -128,7 +128,8 @@ def test_main_routes_sigterm_through_rclpy(monkeypatch):
     try:
         lm.main()
         assert 'signal_handler_options' not in captured
-        assert captured['installed'] is SignalHandlerOptions.ALL
+        # The getter returns a new enum object on every call, so compare by value.
+        assert captured['installed'] == SignalHandlerOptions.ALL
         assert FakeSerial.instances[-1].text == 'N\nN\n'
     finally:
         if rclpy.ok():
