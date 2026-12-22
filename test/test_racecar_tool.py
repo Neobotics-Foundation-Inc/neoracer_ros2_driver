@@ -50,6 +50,7 @@ COMMANDS = (
     'selftest',
     'status',
     'health',
+    'check',
     'handbook',
 )
 CORE = (
