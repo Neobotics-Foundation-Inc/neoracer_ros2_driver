@@ -1,10 +1,12 @@
 """
 scripts/profile_app.py: the Car Profile app on port 8092.
 
-Ported from upstream's test_profile_app.py at v0.9.3 (the .20 and .32 cases)
-with the NeoRacer's parts: no model node list, and no Raspberry Pi, RealSense
-or Teensy cases; the drive board, the camera and the Jetson have their own.
-The Setup page cases come with that page.
+Ported from upstream's test_profile_app.py at v0.9.3 (the .20, .21 and .32
+cases) with the NeoRacer's parts: no model node list, and no Raspberry Pi,
+RealSense or Teensy cases; the drive board, the camera and the Jetson have
+their own. The Setup page cases use the NeoRacer's steps and fields; the
+Calibration page routes have their own cases. The Checks page cases come
+with that page.
 """
 
 import http.client
@@ -441,7 +443,13 @@ def test_unit_runs_the_app_through_ros_exec():
 
 
 @pytest.mark.parametrize(
-    'name, title', [('profile.html', 'Car Profile'), ('profile_handbook.html', 'Handbook')]
+    'name, title',
+    [
+        ('profile.html', 'Car Profile'),
+        ('profile_handbook.html', 'Handbook'),
+        ('profile_setup.html', 'Setup'),
+        ('profile_calibration.html', 'Calibration'),
+    ],
 )
 def test_pages_run_on_the_neoracer_kit(name, title):
     text = (SCRIPTS / name).read_text()
@@ -467,6 +475,9 @@ def test_pages_run_on_the_neoracer_kit(name, title):
         'racecar neo',
         '"/ui/',
         'brand/mark.png',
+        'teensy',
+        'gamepad',
+        ' pi.',
     ):
         assert gone not in lower, gone
 
@@ -475,6 +486,9 @@ def test_nav_script_carries_the_tree_names():
     text = (SCRIPTS / 'web' / 'profile_nav.js').read_text()
     assert 'window.NrProfileNav = ' in text and 'Rcn' not in text and 'rcn-' not in text
     assert "href: 'handbook/index'" in text and 'localStorage.getItem(KEY)' in text
+    # The Setup and Calibration pages have their addresses; Checks is not here yet.
+    assert "href: 'setup'" in text and "href: 'calibration'" in text
+    assert "{ id: 'checks', label: 'Checks', icon: 'pulse' }" in text
 
 
 GONE_PROFILE = (
@@ -487,3 +501,126 @@ def test_removed_wordings_stay_out():
     text = (SCRIPTS / 'profile.html').read_text()
     for gone in GONE_PROFILE:
         assert gone not in text, gone
+
+
+class FakeJob:
+    def __init__(self):
+        self.started, self.sent, self.busy = [], [], False
+
+    def start(self, argv, label, extra=None):
+        if self.busy:
+            return False
+        self.started.append((argv, label, extra))
+        return True
+
+    @property
+    def running(self):
+        return self.busy
+
+    def send(self, text):
+        self.sent.append(text)
+        return True
+
+    def stop(self):
+        self.busy = False
+
+    def state(self, since=0):
+        return {
+            'label': '',
+            'running': False,
+            'code': None,
+            'next': 0,
+            'lines': [],
+            'prompt': None,
+        }
+
+
+class TestSetup:
+    def test_argv_checks_step_and_fields(self, pa, car_profile_dir):
+        argv = pa.setup_argv('identity', {'name': 'bill', 'nickname': 'Bill'})
+        assert argv[-5:] == ['identity', '--set', 'name=bill', '--set', 'nickname=Bill']
+        with pytest.raises(ValueError):
+            pa.setup_argv('calibration', {})
+        with pytest.raises(ValueError):
+            pa.setup_argv('identity', {'shell': 'x'})
+        with pytest.raises(ValueError):
+            pa.setup_argv('record', {'motor': 'a\nb'})
+
+    def test_view_groups(self, pa, car_profile_dir, monkeypatch):
+        cs = pa.load_car_setup()
+        monkeypatch.setattr(cs, 'evaluate', lambda car, step: (False, '', 'open'))
+        view = pa.setup_view()
+        assert [g['title'] for g in view['groups']] == [t for t, _ in cs.STEP_GROUPS]
+        first = view['groups'][0]['steps'][0]
+        assert first['key'] == 'identity' and first['time'] and first['fields']
+        record = next(s for g in view['groups'] for s in g['steps'] if s['key'] == 'record')
+        assert [f['label'] for f in record['fields']][:2] == ['Drive board', 'Motor (optional)']
+
+    def test_field_label_drops_the_prompt_notes(self, pa):
+        # The command line says "(label)" so the operator reads the part's
+        # label off the part; the page's field has room for the value alone.
+        assert pa.field_label('Drive board (label)') == 'Drive board'
+        assert pa.field_label('Motor (label, optional)') == 'Motor (optional)'
+        assert pa.field_label('Nickname (optional)') == 'Nickname (optional)'
+        assert pa.field_label('IMU above the floor (mm)') == 'IMU above the floor (mm)'
+
+    def test_routes(self, pa, server, monkeypatch):
+        job = FakeJob()
+        monkeypatch.setattr(pa.Handler, 'job', job)
+        assert request(server, '/setup')[0].status == 200
+        res, data = post(server, '/api/setup/run', {'step': 'hardware', 'values': {}})
+        assert res.status == 200 and job.started[-1][1] == 'hardware'
+        job.busy = True
+        assert post(server, '/api/setup/run', {'step': 'hardware'})[0].status == 409
+        assert post(server, '/api/setup/input', {'text': 'y'})[0].status == 200
+        assert job.sent == ['y']
+        assert post(server, '/api/setup/run', {'step': 'nope'})[0].status == 400
+        assert post(server, '/api/setup/stop', {}, origin=False)[0].status == 403
+
+    def test_api_setup_carries_the_tiles_and_the_job(self, pa, server, monkeypatch):
+        cs = pa.load_car_setup()
+        monkeypatch.setattr(cs, 'evaluate', lambda car, step: (step.key == 'reboot', '', ''))
+        monkeypatch.setattr(pa.Handler, 'job', FakeJob())
+        res, data = request(server, '/api/setup')
+        view = json.loads(data)
+        assert res.status == 200 and set(view) == {'groups', 'complete', 'job'}
+        steps = {s['key']: s for g in view['groups'] for s in g['steps']}
+        assert steps['reboot']['done'] and not steps['extras']['done']
+        assert view['complete'] is False and view['job']['running'] is False
+        assert json.loads(request(server, '/api/setup/job?since=0')[1])['lines'] == []
+
+    def test_mark_done(self, pa, server, car_profile_dir):
+        assert post(server, '/api/setup/done', {'step': 'measurements'})[0].status == 200
+        setup = yaml.safe_load((car_profile_dir / 'car.yaml').read_text())['setup']
+        assert setup['measurements']['by'] == 'user'
+
+
+class TestCalibrationPage:
+    def test_routes(self, pa, server, monkeypatch, tmp_path):
+        # calibrate.py imports the ROS client; off the car the stand-ins provide it.
+        pytest.importorskip('rclpy')
+        job = FakeJob()
+        monkeypatch.setattr(pa.Handler, 'job', job)
+        progress = tmp_path / 'progress.jsonl'
+        monkeypatch.setattr(pa, 'progress_path', lambda: progress)
+        assert request(server, '/calibration')[0].status == 200
+        res, data = request(server, '/api/calibration')
+        view = json.loads(data)
+        assert res.status == 200 and set(view) == {'steps', 'job'}
+        assert [s['key'] for s in view['steps']] == ['lidar', 'odom', 'steering', 'dynamics']
+        assert [s['check'] for s in view['steps']] == [True, True, True, False]
+        assert all(s['state'] == 'open' for s in view['steps'])
+        res, _ = post(server, '/api/calibration/run', {'step': 'lidar', 'mode': 'calibrate'})
+        assert res.status == 200
+        argv, label, extra = job.started[-1]
+        assert argv[-3:] == [str(pa.CALIBRATE), 'lidar', '--verify'] and label == 'calibrate:lidar'
+        assert extra == {'RACECAR_CAL_PROGRESS': str(progress)} and progress.read_text() == ''
+        progress.write_text('{"kind": "stage", "index": 0, "total": 3}\n')
+        got = json.loads(request(server, '/api/calibration/progress?since=0')[1])
+        assert got == {'events': [{'kind': 'stage', 'index': 0, 'total': 3}], 'next': 1}
+        res, _ = post(server, '/api/calibration/run', {'step': 'steering', 'mode': 'check'})
+        assert res.status == 200 and job.started[-1][0][-2:] == ['check', 'steering']
+        job.busy = True
+        assert post(server, '/api/calibration/run', {'step': 'lidar'})[0].status == 409
+        res, body = post(server, '/api/calibration/run', {'step': 'dynamics', 'mode': 'check'})
+        assert res.status == 400 and json.loads(body)['message'] == 'dynamics has no check'

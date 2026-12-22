@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Setup · NeoRacer</title>
+<link rel="icon" href="ui/brand/n-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/neoracer.css?v={{asset}}">
+<script src="ui/theme.js?v={{asset}}"></script>
+<script src="ui/ui.js?v={{asset}}"></script>
+<script src="ui/profile_nav.js?v={{asset}}"></script>
+<script src="ui/battery.js?v={{asset}}" defer></script>
+<style>
+main { max-width: 1100px; margin: 0 auto; padding: var(--nr-space-4); }
+main > .nr-banner { margin: 0 0 var(--nr-space-4); }
+.summary { margin-bottom: var(--nr-space-4); }
+.group h2 { font-size: 18px; line-height: 26px; margin: var(--nr-space-6) 0 var(--nr-space-2); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--nr-space-3); }
+.tile { text-align: left; background: var(--nr-surface); border: 2px solid var(--nr-edge); border-radius: var(--nr-radius-md);
+        padding: var(--nr-space-3); color: var(--nr-ink); cursor: pointer; font: inherit; display: flex; flex-direction: column; gap: var(--nr-space-1); }
+.tile:hover { border-color: var(--nr-red); }
+.tile .top { display: flex; justify-content: space-between; align-items: center; gap: var(--nr-space-2); }
+.tile .name { font-weight: 700; }
+.tile .detail { color: var(--nr-ink-2); font-size: 14px; overflow-wrap: anywhere; }
+.mark { font: 700 13px/18px var(--nr-font-mono); white-space: nowrap; }
+.mark.done { color: var(--nr-ok); } .mark.open { color: var(--nr-red); } .mark.run { color: var(--nr-warn); }
+.sheet { position: fixed; inset: 0; background: var(--nr-veil); display: none; align-items: center; justify-content: center; z-index: 30; padding: var(--nr-space-3); }
+.sheet.show { display: flex; }
+body.waiting main, body.waiting .sheet > div { opacity: 0.5; pointer-events: none; }
+.sheet > div { width: 100%; max-width: 640px; max-height: 90vh; overflow: auto; background: var(--nr-page); border: 1px solid var(--nr-edge);
+               border-radius: var(--nr-radius-panel); padding: var(--nr-space-4); }
+.sheet h2 { font-size: 20px; line-height: 28px; margin: 0 0 var(--nr-space-1); }
+.sheet .note { margin: var(--nr-space-2) 0; }
+.sheet label { display: block; margin: var(--nr-space-2) 0 var(--nr-space-1); font-weight: 600; }
+.sheet .nr-input { width: 100%; }
+.row { display: flex; gap: var(--nr-space-2); flex-wrap: wrap; margin-top: var(--nr-space-3); align-items: center; }
+#out { display: none; margin-top: var(--nr-space-3); max-height: 40vh; overflow: auto; white-space: pre-wrap; background: var(--nr-well); color: var(--nr-ink);
+       padding: var(--nr-space-3); border-radius: var(--nr-radius-md); font: 13px/18px var(--nr-font-mono); }
+#out.show { display: block; }
+#promptrow { display: none; }
+#promptrow.show { display: flex; }
+#promptrow .nr-input { flex: 1; min-width: 160px; }
+#status { margin-top: var(--nr-space-2); font-weight: 600; }
+</style>
+</head>
+<body>
+<header class="nr-header">
+  <a class="nr-logo" href="/" aria-label="NeoRacer, the apps page">
+    <img class="for-dark" src="ui/brand/neoracer-logo-reversed.svg" alt="">
+    <img class="for-light" src="ui/brand/neoracer-logo.svg" alt="">
+  </a>
+  <span class="nr-divider"></span>
+  <h1 class="nr-title">Setup</h1>
+  <div class="nr-meta">
+    <div class="nr-seg" role="group" aria-label="Theme">
+      <button type="button" data-theme-pick="dark">Dark</button>
+      <button type="button" data-theme-pick="light">Light</button>
+    </div>
+  </div>
+</header>
+<main>
+  <div class="summary nr-muted" id="summary"></div>
+  <div id="groups"></div>
+  <p class="nr-small nr-muted">Sensor calibration is on the <a href="calibration">Calibration</a> page.</p>
+</main>
+<div class="sheet" id="sheet"><div>
+  <h2 id="stitle"></h2>
+  <div class="nr-small nr-muted" id="stime"></div>
+  <div class="note" id="snote"></div>
+  <form id="sform" autocomplete="off"></form>
+  <div class="row" id="actions">
+    <button class="nr-btn primary" id="run">Run</button>
+    <button class="nr-btn quiet" id="markdone">Mark done</button>
+    <a class="nr-btn quiet" id="guide" target="_blank">Handbook</a>
+    <button class="nr-btn quiet" id="close">Close</button>
+  </div>
+  <pre id="out"></pre>
+  <div class="row" id="promptrow">
+    <span id="ptext"></span>
+    <input class="nr-input" id="pinput" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button class="nr-btn primary small" id="psend">Send</button>
+  </div>
+  <div class="row"><button class="nr-btn danger small" id="stop" hidden>Stop</button></div>
+  <div id="status"></div>
+</div></div>
+<script>
+'use strict';
+NrProfileNav.mount('setup');
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// Steps whose popup only saves answers.
+const FORMS = new Set(['identity', 'measurements', 'record']);
+const NOTES = {
+  hardware: "Turn the car off before you fit a part. Do not unplug the drive board's USB lead under power.",
+  firmware: "Reads the drive board's firmware version from the controller. Teleop must be running.",
+  extras: 'Installs the student library and the labs. It needs the internet. When it asks for the password, type it in the box that opens.',
+  measurements: 'Keep the stock geometry for a car built to the stock design. Otherwise enter your measurements in millimeters.',
+  record: 'The stock parts are filled in. Change any that differ on this car.',
+};
+
+let view = null, current = null, since = 0, timer = null, lost = false;
+
+function post(path, body) {
+  return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
+    .then((r) => r.json().then((d) => ({ ok: r.ok, ...d })));
+}
+
+function render() {
+  const steps = view.groups.flatMap((g) => g.steps);
+  const open = steps.filter((s) => !s.done).length;
+  $('summary').textContent = open ? `${open} of ${steps.length} steps remaining.` : 'Every step is done.';
+  const running = view.job.running ? view.job.label : '';
+  $('groups').innerHTML = view.groups.map((g) => `<section class="group"><h2>${esc(g.title)}</h2><div class="tiles">`
+    + g.steps.map((s) => {
+      const [cls, word] = s.key === running ? ['run', '[RUN ]'] : s.done ? ['done', '[DONE]'] : ['open', '[OPEN]'];
+      return `<button class="tile" data-key="${s.key}"><span class="top"><span class="name">${esc(s.title)}</span>`
+        + `<span class="mark ${cls}">${word}</span></span><span class="detail">${esc(s.detail || '')}</span></button>`;
+    }).join('') + '</div></section>').join('');
+  for (const t of document.querySelectorAll('.tile')) t.addEventListener('click', () => openStep(t.dataset.key));
+}
+
+async function load() {
+  view = await fetch('api/setup').then((r) => r.json());
+  render();
+  if (view.job.running && !current) openStep(view.job.label);
+}
+
+function step(key) { return view.groups.flatMap((g) => g.steps).find((s) => s.key === key); }
+
+function openStep(key) {
+  const s = step(key);
+  if (!s) return;
+  current = s;
+  $('stitle').textContent = s.title;
+  $('stime').textContent = s.time ? `Takes ${s.time}.` : '';
+  $('snote').textContent = NOTES[key] || '';
+  $('guide').href = `handbook/installation#${key}`;
+  $('sform').innerHTML = s.fields.filter((f) => f.kind !== 'hidden').map((f) => {
+    const id = `f-${f.key}`;
+    if (f.kind === 'yes-no') {
+      return `<label><input type="checkbox" id="${id}" data-key="${f.key}" ${f.value === 'y' ? 'checked' : ''}> ${esc(f.label)}</label>`;
+    }
+    return `<label for="${id}">${esc(f.label)}</label><input class="nr-input" id="${id}" data-key="${f.key}"
+      ${f.kind === 'number' ? 'inputmode="decimal"' : ''} value="${esc(f.value)}">`;
+  }).join('');
+  $('run').textContent = FORMS.has(key) ? 'Save' : 'Run';
+  $('out').textContent = '';
+  $('out').classList.remove('show');
+  $('status').textContent = '';
+  since = 0;
+  $('sheet').classList.add('show');
+  if (view.job.running && view.job.label === key) watch();
+}
+
+function values() {
+  const out = {};
+  for (const f of current.fields) {
+    if (f.kind === 'hidden') { out[f.key] = f.value; continue; }
+    const el = document.querySelector(`[data-key="${f.key}"]`);
+    out[f.key] = f.kind === 'yes-no' ? (el.checked ? 'y' : 'n') : el.value.trim();
+  }
+  return out;
+}
+
+async function run() {
+  const r = await post('api/setup/run', { step: current.key, values: values() });
+  if (!r.ok) { $('status').textContent = r.message || 'Could not start the step.'; return; }
+  since = 0;
+  $('out').textContent = '';
+  watch();
+}
+
+function watch() {
+  $('out').classList.add('show');
+  $('stop').hidden = false;
+  $('run').disabled = true;
+  clearTimeout(timer);
+  poll();
+}
+
+async function poll() {
+  let job;
+  try {
+    job = await fetch(`api/setup/job?since=${since}`).then((r) => r.json());
+  } catch (e) {
+    // Grayed until the car answers again.
+    lost = true;
+    document.body.classList.add('waiting');
+    timer = setTimeout(poll, 3000);
+    return;
+  }
+  if (lost) { location.reload(); return; }
+  if (job.lines.length) {
+    $('out').textContent += job.lines.join('\n') + '\n';
+    $('out').scrollTop = $('out').scrollHeight;
+  }
+  since = job.next;
+  const p = job.prompt;
+  $('promptrow').classList.toggle('show', !!p);
+  if (p) {
+    $('ptext').textContent = p.text.trim();
+    $('pinput').type = p.secret ? 'password' : 'text';
+    if (document.activeElement !== $('pinput')) $('pinput').focus();
+  }
+  if (job.running) {
+    timer = setTimeout(poll, 500);
+    return;
+  }
+  $('stop').hidden = true;
+  $('run').disabled = false;
+  $('promptrow').classList.remove('show');
+  await load();
+  const s = step(current.key);
+  // The tile shows a finished step; only a step left open has words.
+  $('status').textContent = job.code !== 0 ? 'Could not finish the step.'
+    : (s.done ? '' : `Still open${s.detail ? `: ${s.detail}` : ''}.`);
+}
+
+function send() {
+  const text = $('pinput').value;
+  $('pinput').value = '';
+  $('promptrow').classList.remove('show');
+  post('api/setup/input', { text });
+}
+
+$('run').addEventListener('click', (e) => { e.preventDefault(); run(); });
+$('markdone').addEventListener('click', async () => {
+  await post('api/setup/done', { step: current.key });
+  await load();
+});
+$('close').addEventListener('click', () => { $('sheet').classList.remove('show'); clearTimeout(timer); current = null; load(); });
+$('stop').addEventListener('click', () => post('api/setup/stop'));
+$('psend').addEventListener('click', send);
+$('pinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+$('sform').addEventListener('submit', (e) => { e.preventDefault(); run(); });
+load();
+</script>
+</body>
+</html>
