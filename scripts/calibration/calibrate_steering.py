@@ -171,9 +171,14 @@ ON_MARK = 'Set the car on its mark.'
 
 
 def drive_seconds(command: float) -> float:
-    # Long enough to measure, short enough that the turn stays under about
-    # 100 deg so the two rest scans still overlap.
-    return 3.0 if command == 0.0 else 2.0 if abs(command) <= 0.25 else 1.3
+    # Long enough to measure, short enough that the two rest scans still
+    # overlap: a turn stays under about 100 deg, and a straight leg under
+    # about 1.3 m. Upstream drives its straight leg for 3.0 s on a 360 degree
+    # lidar; on the NeoRacer's 270 degree lidar the 2.2 m reverse leg that
+    # followed matched only 28 % of its points, under the 30 % the scan match
+    # needs (the test car, 2026-12-22), so the straight leg runs 2.0 s like
+    # the legs at +/-0.25.
+    return 2.0 if abs(command) <= 0.25 else 1.3
 
 
 def segments(command: float) -> list[tuple[float, float, float]]:
