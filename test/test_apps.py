@@ -123,7 +123,7 @@ class TestBootUnits:
         assert apps.registry()['home']['unit'] in units.CORE
         diag = load_script('diagnose')
         at_boot = [a['id'] for a in apps.all_apps() if a['unit'] in units.CORE]
-        assert at_boot == ['jupyter', 'files', 'mapview']
+        assert at_boot == ['profile', 'jupyter', 'files', 'mapview']
         for a in apps.all_apps():
             if a['unit'] in units.CORE:
                 assert a['unit'] in diag.SERVICE_UNITS, a['id']
@@ -210,6 +210,7 @@ class TestRoutes:
         routes = apps.routes()
         assert routes['terminal'] == ['terminal', 8091, False]
         assert routes['files'] == ['files', 8089, False]
+        assert routes['profile'] == ['profile', 8092, False]
         for lab in (
             'wallfollow',
             'camlabel',
@@ -251,6 +252,19 @@ class TestNginx:
         site = apps.nginx_site()
         assert site.count('server {') == 1 and 'server_name _;' in site
         assert 'listen [::]:80 default_server;' in site
+
+
+class TestProfileEntry:
+    def test_profile_is_the_first_core_app(self):
+        # Port 8092 (upstream's 8088 is the NeoRacer's map viewer), first in
+        # Core as upstream's registry; enabled at boot, not started from a tile.
+        ids = [a['id'] for a in apps.all_apps()]
+        assert ids[0] == 'profile' and ids[1] == 'jupyter'
+        profile = apps.app('profile')
+        assert profile['port'] == 8092 and profile['group'] == 'core'
+        assert profile['unit'] == 'neoracer-profile' and profile['unit'] in units.CORE
+        assert profile['startable'] is False and profile['exclusive'] is False
+        assert (SCRIPTS / 'neoracer-profile.service').is_file()
 
 
 class TestFilesEntry:

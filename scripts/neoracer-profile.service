@@ -1,0 +1,22 @@
+[Unit]
+Description=Neoracer Car Profile app (port 8092)
+# The data root first, as for every neoracer unit: the car model is read from it.
+Wants=neoracer-data.service
+After=neoracer-data.service
+After=network.target
+
+[Service]
+Type=exec
+User=racecar
+Group=racecar
+ExecStart=/home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/ros_exec.sh python3 /home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/profile_app.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+Environment=HOME=/home/racecar
+# RACECAR_DATA_DIR, from neoracer-data.service.
+EnvironmentFile=-/run/racecar/environment
+WorkingDirectory=/home/racecar/ros2_ws
+
+[Install]
+WantedBy=multi-user.target

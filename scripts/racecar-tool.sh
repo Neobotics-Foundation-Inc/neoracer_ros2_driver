@@ -614,7 +614,8 @@ actions:
   logs [name]    journalctl -u neoracer-<name> -f; default = teleop
   status         active/enabled snapshot for every unit (default)
 core units:      teleop, watchdog, dashboard (8080), jupyter (8888),
-                 files (8089), mapview (8088), battery-guard (the low-battery warning)
+                 profile (8092), files (8089), mapview (8088),
+                 battery-guard (the low-battery warning)
 terminal app:    terminal (8091), installed but not enabled; the Terminal tile
                  on the 8080 page starts it, and it runs alongside every unit
 lab dashboards:  camlabel (8082), wallfollow (8081), pursuit (8083),
@@ -1323,8 +1324,9 @@ Commands:
                           logs [name]          journalctl -f for neoracer-<name>
                           status               active/enabled summary (default)
                         Core units: teleop, watchdog, dashboard (8080),
-                          jupyter (8888), files (8089), mapview (8088), battery-guard (the
-                          low-battery warning on the terminals; it warns only)
+                          jupyter (8888), profile (8092), files (8089), mapview (8088),
+                          battery-guard (the low-battery warning on the
+                          terminals; it warns only)
                         Terminal app: terminal (8091), installed but not
                           enabled; the Terminal tile on the 8080 page starts it
                         Lab dashboards, off until started. One that drives
@@ -1558,7 +1560,7 @@ _racecar_complete() {
                 local action="${COMP_WORDS[2]}"
                 case "$action" in
                     start|stop|restart|logs|enable|disable)
-                        COMPREPLY=( $(compgen -W "teleop watchdog dashboard jupyter mapview files battery-guard autonomy terminal camlabel wallfollow pursuit eps smartfollow linefollow webteleop" -- "$cur") )
+                        COMPREPLY=( $(compgen -W "teleop watchdog dashboard jupyter mapview profile files battery-guard autonomy terminal camlabel wallfollow pursuit eps smartfollow linefollow webteleop" -- "$cur") )
                         ;;
                 esac
             fi

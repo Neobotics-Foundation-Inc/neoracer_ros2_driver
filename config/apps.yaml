@@ -33,6 +33,17 @@ home:
   unit: neoracer-dashboard
 
 apps:
+  - id: profile
+    name: Car Profile
+    icon: car
+    port: 8092
+    path: profile
+    group: core
+    unit: neoracer-profile
+    exclusive: false
+    startable: false
+    desc: View details about the car
+
   - id: jupyter
     name: JupyterLab
     icon: notebook

@@ -29,6 +29,9 @@ Cmnd_Alias NEORACER_CORE = \
     /usr/bin/systemctl start neoracer-mapview.service, \
     /usr/bin/systemctl stop neoracer-mapview.service, \
     /usr/bin/systemctl restart neoracer-mapview.service, \
+    /usr/bin/systemctl start neoracer-profile.service, \
+    /usr/bin/systemctl stop neoracer-profile.service, \
+    /usr/bin/systemctl restart neoracer-profile.service, \
     /usr/bin/systemctl start neoracer-files.service, \
     /usr/bin/systemctl stop neoracer-files.service, \
     /usr/bin/systemctl restart neoracer-files.service, \

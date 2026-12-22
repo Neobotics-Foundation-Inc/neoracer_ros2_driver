@@ -216,6 +216,13 @@ function renderSetup(view) {
   note.hidden = setup.complete;
   const n = setup.open.length;
   note.textContent = setup.complete ? '' : `Finish setup with racecar setup car. ${n} step${n === 1 ? '' : 's'} left.`;
+  const profile = apps.find((a) => a.id === 'profile');
+  if (!setup.complete && profile) {
+    const link = document.createElement('a');
+    link.href = NrRoute.app('profile');
+    link.textContent = 'Open Car Profile';
+    note.append(' ', link);
+  }
 }
 // systemctl state -> [tile class, problem word, state for a screen reader]
 const APP_STATE = {
