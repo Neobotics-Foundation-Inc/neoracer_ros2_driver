@@ -265,8 +265,9 @@ what you need, you can delete it.
 
 ## webteleop
 
-Drive from buttons or the keyboard, with the camera, the lidar, the encoder,
-the IMU, the battery and the compass in view, and a text box for the dot
+Drive from buttons, the keyboard, or a joystick (phones and tablets, or
+Joystick mode on a laptop), with the camera, the lidar, the encoder, the
+IMU, the battery and the compass in view, and a text box for the dot
 matrix.
 
 ```

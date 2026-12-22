@@ -149,16 +149,17 @@ Every app's server is built on `scripts/webui.py`:
 | `Server`, `serve()` | Threaded server that logs a dropped connection as one line, an optional spin thread, SIGINT and SIGTERM taken back from rclpy, then `cleanup` and the join |
 | `ros_spinner`, `spin_until_stopped` | Executor loop that logs an error and spins on; ends quietly at shutdown. The EventsExecutor where `rclpy.experimental` exists; on Humble the default executor |
 | `IdleGate` | Something kept open while a page asks for it: the 8080 monitoring, its sensor panels and the map viewer's subscriptions |
-| `fill`, `read_page`, `static_file` | `{{asset}}` (`ASSET_VERSION`), `{{home}}` (the 8080 port) and `{{driver}}` (the `package.xml` version) filled in pages and shared scripts; `read_page` adds `web/footer.js` (NeoRacer OS, the driver version, the board's firmware version from 8080 `/api/about` once the controller has read it) and `web/home.js` (the header's `.nr-logo` link goes home: closes the tab, else loads 8080; skipped on a page whose `<body>` has `data-home`) before `</body>` |
+| `fill`, `read_page`, `static_file` | `{{asset}}` (`ASSET_VERSION`), `{{home}}` (the 8080 port) and `{{driver}}` (the `package.xml` version) filled in pages and shared scripts; `read_page` adds `web/footer.js` (the car as `hostname (nickname)`, NeoRacer OS, the driver version, the board's firmware version; the car and the firmware from 8080 `/api/about`, the firmware once the controller has read it) and `web/home.js` (the header's `.nr-logo` link goes home: closes the tab, else loads 8080; skipped on a page whose `<body>` has `data-home`) before `</body>` |
+| `own_host`, `car_names` | `AppHandler.parse_request` answers 421 to any request whose Host is not the car's own: an IP address, `localhost`, the hostname, `hostname.local`, or `car.yaml` `web_hosts`; a name pointed at the car (DNS rebinding) would otherwise pass the Origin checks |
 | `same_origin`, `sibling_origin`, `AppHandler.refuse_cross_site` | Origin checks for page-only calls and for CORS from the other app ports; every app's `do_POST` calls `refuse_cross_site` first, so a POST from another site's page gets 403 (the terminal keeps its own check on `same_origin`) |
 | `scripts/web/` `ui.js`, `api.js`, `tune.js`, `logs.js` | The page side: helpers, POST and `/state` polling, tuning sliders, the Logs section (`docs/dashboards.md`) |
 
 A new app is one entry, its unit, and for 8080 start and stop its lines in
 `scripts/sudoers.d-neoracer`; `test/test_apps.py` checks that the drop-in
 grants start, stop and restart of every startable app. The boot stack is not
-an app list: `setup_services.sh`, `diagnose.py` and the core units in
-`racecar-tool.sh` keep their own, and `test_apps.py` checks that the
-registry's core group agrees with them.
+an app list: `units.CORE` names it, `setup_services.sh` and `diagnose.py`
+keep their own, and `test_units.py` and `test_apps.py` check that the three
+agree. Clear apps stops every app whose unit is outside `units.CORE`.
 
 ## Lab dashboards
 
@@ -270,7 +271,7 @@ does not report, so `/battery/estimate` carries them as empty strings, never
 0 or NaN, and the capacity learner stays at `capacity_mah`. Upstream's
 countdown, `safe_shutdown.py`, polkit power rule, LED strip flash and
 `battery_curve.py` are not ported in this release. Neither are the 8080 page's
-Turn Off tile and `POST /api/shutdown`, which need that privilege, nor its
+Shut Down tile and `POST /api/shutdown`, which need that privilege, nor its
 Cancel shutdown button and `POST /api/battery/cancel`, which need a countdown.
 The dot matrix words go as text in place of upstream's pixel frames.
 
