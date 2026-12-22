@@ -412,6 +412,27 @@ class TestOwnHost:
         want = {'localhost', 'neoracer-7', 'neoracer-7.local', 'lab-car-7.school.edu'}
         assert names == want
 
+    @pytest.mark.parametrize('kind', ['unparsed', 'string'])
+    def test_a_broken_car_yaml_leaves_the_default_names(self, webui, monkeypatch, kind):
+        # A typo in car.yaml must not take every page down by name.
+        from neoracer_ros2_driver import car_profile
+        import yaml
+
+        def unparsed():
+            raise yaml.YAMLError('expected a closing bracket')
+
+        monkeypatch.undo()
+        webui.car_names.cache_clear()
+        monkeypatch.setattr(webui.socket, 'gethostname', lambda: 'neoracer-7')
+        info = unparsed if kind == 'unparsed' else (lambda: {'web_hosts': 'lab.example'})
+        monkeypatch.setattr(car_profile, 'car_info', info)
+        try:
+            names = webui.car_names()
+            ok = webui.own_host('neoracer-7.local:8080')
+        finally:
+            webui.car_names.cache_clear()
+        assert names == {'localhost', 'neoracer-7', 'neoracer-7.local'} and ok
+
 
 class TestOrigins:
     @pytest.mark.parametrize(

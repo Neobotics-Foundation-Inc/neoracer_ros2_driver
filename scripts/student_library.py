@@ -179,7 +179,9 @@ def install_labs(
     git = ['git', '--git-dir', str(cache)]
     tag = pin['labs_tag']
     if (cache / 'HEAD').is_file():
-        _git(run, [*git, 'fetch', '--quiet', '--tags', 'origin', '+refs/heads/*:refs/heads/*'])
+        # A pinned tag moved upstream replaces the cached one.
+        refs = ['+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*']
+        _git(run, [*git, 'fetch', '--quiet', '--tags', 'origin', *refs])
     else:
         cache.parent.mkdir(parents=True, exist_ok=True)
         _git(run, ['git', 'clone', '--quiet', '--bare', pin['labs_repo'], str(cache)])

@@ -204,7 +204,7 @@ Networking is not one of the phases: it reconfigures WiFi and would drop an SSH-
 
 The lidar driver (package `lakibeam1`) is third-party and is not vendored in this repo. Phase 5 clones it from the [Neobotics fork](https://github.com/Neobotics-Foundation-Inc/Lakibeam_ROS2_Driver) at tag `v1.0-neobotics`, which carries the scan-health fixes described in [docs/lidar_scan_health.md](docs/lidar_scan_health.md). Override with `LAKI_REPO=` / `LAKI_PIN=` to test an unreleased revision.
 
-Phase 7 installs the student library and the labs named in `config/student_library.yaml`: the [library fork](https://github.com/Neobotics-Foundation-Inc/racecar-neo-library) at tag `v0.9.2-neobotics`, the library this driver release was tested with, read-only in `/opt/neoracer-os/library-<tag>/`, and the [labs](https://github.com/Neobotics-Foundation-Inc/neoracer-labs) at tag `v0.9.2-neobotics`, only on a car that has no labs folder yet. `racecar library install --tag <tag>` installs another library tag beside it. Without network, phase 7 goes on and names the command to run later: `racecar library install`. See [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library).
+Phase 7 installs the student library and the labs named in `config/student_library.yaml`: the [library fork](https://github.com/Neobotics-Foundation-Inc/racecar-neo-library) at tag `v0.9.2-neobotics`, the library this driver release was tested with, read-only in `/opt/neoracer-os/library-<tag>/`, and the [labs](https://github.com/Neobotics-Foundation-Inc/neoracer-labs) at tag `v0.9.2-neobotics`, only on a car that has no labs folder yet. `racecar library install --tag <tag> --no-labs` installs another library tag beside it and links that tag. Without `--no-labs`, the command also installs the labs again. The next setup run links the pinned tag again. Without network, phase 7 goes on and names the command to run later: `racecar library install`. See [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library).
 
 ## The `racecar` shell tool
 
@@ -243,7 +243,7 @@ racecar calibrate check     # each calibration against the live sensors
 
 racecar setup all           # every setup phase (--from N resumes, --skip N,M leaves out)
 racecar setup car           # guided first setup: the checklist, then the next open step
-racecar setup services      # install and enable the core units
+racecar setup services      # install the core units (enabled at first install)
 racecar setup networking    # WiFi AP + Ethernet + lidar subnet
 racecar update              # repo to latest main + full setup + service restart
 racecar update --labs       # ...and install the labs again; the old folder moves to ~/backups
@@ -382,7 +382,7 @@ Or run `python3 ~/ros2_ws/src/neoracer_ros2_driver/scripts/mapview.py` in a term
 
 With `neoracer-dashboard` running, browse to `http://neoracer.local:8080`:
 
-- **Apps**: one tile per app, in three rows. Core: JupyterLab, which runs from boot. Tools: Terminal and the seven lab dashboards, which start when opened; Clear apps stops them. Autonomy: Mapper (the map viewer), which runs from boot. A tile opens its app in a new tab and starts its service when it is stopped. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). A dashed, grayed tile stands where an app is not built yet. See [Terminal app](#terminal-app).
+- **Apps**: one tile per app, in three rows. Core: JupyterLab, which runs from boot. Tools: Terminal and the seven lab dashboards, which start when opened; Clear apps stops them. Autonomy: Mapper (the map viewer), which runs from boot. A tile opens its app in a new tab; a Tools tile first starts its app's service when it is stopped. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). See [Terminal app](#terminal-app).
 - **Features**: the camera, detections and autonomy. Turning the camera or detections on or off restarts teleop. Camera Label and Line Follow need the camera, Pure Pursuit and Smart Follow need detections, and the page offers to turn them on.
 - **System status**: the battery, each node's state and topic rate, the junction temperature, throttling, the data root (with the drive's temperature on a kernel that exposes it), the ESP32 link, the autonomy service, and the tail of `~/logs/latest/watchdog.log`. These health chips refresh every 15 s. The rates of `/imu/fused` and `/odom` come from the controller's link report, so the page holds no subscription on the 200 Hz topics.
 - **Battery**: the badge in the bar reads System OK or Check system, and the [battery guard](#battery-guard)'s level replaces that word: Low battery at the first level, Charge now at the stronger one. A banner at the top of the page says the same, yellow at the first level and red at the stronger one; the same banner (`scripts/web/battery.js`) sits on every other page the car serves: the launch page, the Mapper, System Health and the seven lab dashboards, which ask this page for the level through `/api/battery`, while the 8080 page feeds it from its own status poll. The battery card under System status keeps the voltage and the 3S percent, and reads Empty below 10.8 V, where the board has stopped the motor. Upstream's time and power pills sit in the bar hidden: they show the time left and the power drawn, which need a current reading the board does not give.
@@ -397,7 +397,7 @@ The page starts and stops services with `sudo -n systemctl`, so it needs the sud
 web_hosts: [lab-car-7.school.edu]
 ```
 
-**Footer.** Every page the car serves shows the car (its hostname, with the nickname from the car profile's `car.yaml` in parentheses when it has one), "NeoRacer OS", the driver version and the board's firmware version at the bottom of the screen. The firmware reads as its version, `Firmware V1.2`; hovering over it or clicking it shows the board's whole answer (`ProjectVer=<firmware build>, Proto=<protocol version>`). The span appears once the controller has read the version from the board; before that the footer shows the driver version alone. The pages on the other ports ask this page for the car and both versions through `/api/about`.
+**Footer.** Every page the car serves shows the car (its hostname, with the nickname from the car profile's `car.yaml` in parentheses when it has one), "NeoRacer OS", the driver version and the board's firmware version at the bottom of the screen. The firmware reads as its version, `Firmware V1.2`; hovering over it or clicking it shows the board's whole answer (`ProjectVer=<firmware build>, Proto=<protocol version>`). The span appears once the controller has read the version from the board; before that the footer shows the driver version alone. The pages on the other ports ask this page for the car and the firmware version through `/api/about`.
 
 **Home shortcut.** On every app page, the NeoRacer logo in the header goes home. It closes the tab and leaves the 8080 page in front. A tab opened from a bookmark loads the 8080 page instead.
 
@@ -540,7 +540,7 @@ racecar library --list              # valid folders in ~/jupyter_ws
 racecar library --select <folder>   # choose which library is on the Python path
 ```
 
-`racecar library install` moves an existing labs folder to `~/backups/YYYYMMDD_HHMMSS_neoracer-os-labs-<version>` before it installs the new one, so a student's work is kept; `racecar update --labs` runs that install. A library folder that is not the link moves to `~/backups` the same way, which is what the first install does on a car set up by an earlier release. Older library tags stay in `/opt/neoracer-os` for rollback. Both need internet. Setup does not delete old backup folders. Delete one when it is no longer needed.
+`racecar library install` moves an existing labs folder to `~/backups/YYYYMMDD_HHMMSS_neoracer-os-labs-<version>` before it installs the new one, so a student's work is kept; `racecar update --labs` runs that install. A library folder that is not the link moves to `~/backups` the same way. On a car set up by an earlier release, the first install moves the library folder there. Older library tags stay in `/opt/neoracer-os` for rollback. Both need internet. Setup does not delete old backup folders. Delete one when it is no longer needed.
 
 `racecar library --select <folder>` chooses which library Python imports: `neoracer-os`, or another `~/jupyter_ws` folder with a `library/` and `labs/` pair copied from a computer. The first install selects `neoracer-os` when nothing is selected.
 

@@ -1297,8 +1297,8 @@ Commands:
                                            --eth-static=CIDR (default 192.168.10.100/24)
                                            --lidar-host=CIDR (default 192.168.8.1/24)
                                            --show / --reset
-                          services     - setup_services.sh: install and enable
-                                         the core units
+                          services     - setup_services.sh: install the core
+                                         units (enabled at first install)
     service <action>    systemd service control. Actions:
                           install              setup_services.sh (core enabled
                                                at first install, autonomy and
