@@ -947,6 +947,14 @@ class TestWatchdogCheck:
     def test_no_state_file(self, diag):
         assert diag.watchdog_check(None).status == diag.SKIP
 
+    def test_driving_row(self, diag):
+        from neoracer_ros2_driver.drive_lease import Holder
+
+        assert diag.driver_check(None).detail == 'nothing'
+        row = diag.driver_check(Holder('webteleop', 'Web Teleop', 1, 0.0))
+        assert (row.group, row.name, row.detail) == ('services', 'driving', 'Web Teleop')
+        assert row.status == diag.OK
+
     def test_stale_state_warns(self, diag):
         assert diag.watchdog_check(_wd_state(stale=True, controller='healthy')).status == diag.WARN
 

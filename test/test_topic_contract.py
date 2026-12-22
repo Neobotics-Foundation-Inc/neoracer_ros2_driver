@@ -266,7 +266,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
             _dash('webteleop', 'teleop', 228, 'depth 10', REL),
-            End('8080 dashboard', 'scripts/dashboard.py:193 (depth 10)', REL),
+            End('8080 dashboard', 'scripts/dashboard.py:197 (depth 10)', REL),
             End('battery guard', 'scripts/battery_guard.py:385 (depth 10)', REL),
             End('racecar health', 'scripts/health.py:281 (depth 10)', REL),
         ),
@@ -344,8 +344,8 @@ TABLE = (
         ),
         subscribers=(
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
-            End('racecar status', 'scripts/diagnose.py:914 (best effort)', BE),
-            End('8080 dashboard', 'scripts/dashboard.py:175 (depth 10)', REL),
+            End('racecar status', 'scripts/diagnose.py:920 (best effort)', BE),
+            End('8080 dashboard', 'scripts/dashboard.py:179 (depth 10)', REL),
             End('racecar health', 'scripts/health.py:336 (depth 10)', REL),
             End('racecar health shake and poke', 'scripts/health_watch.py:256 (depth 10)', REL),
         ),
@@ -373,7 +373,7 @@ TABLE = (
         '/controller/firmware',
         'std_msgs/msg/String',
         publishers=(End('controller_node', f'{CONTROLLER}:1119 (latched)', REL, TL),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:200 (latched)', REL, TL),),
+        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:204 (latched)', REL, TL),),
         evidence=(
             (CONTROLLER, "create_publisher(String, '/controller/firmware', latched)"),
             (
@@ -410,7 +410,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/slam_real.py:50 (latched)', REL, TL),
             End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:73 (latched)', REL, TL),
-            End('8080 dashboard', 'scripts/dashboard.py:181 (latched)', REL, TL),
+            End('8080 dashboard', 'scripts/dashboard.py:185 (latched)', REL, TL),
             _viewer(397, 'latched', REL, TL),
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:176 (latched)', REL, TL),
         ),
@@ -636,7 +636,7 @@ TABLE = (
         '/battery/estimate',
         'diagnostic_msgs/msg/DiagnosticStatus',
         publishers=(End('battery guard', 'scripts/battery_guard.py:384 (latched)', REL, TL),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:186 (latched)', REL, TL),),
+        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:190 (latched)', REL, TL),),
         evidence=(
             (
                 'scripts/battery_guard.py',

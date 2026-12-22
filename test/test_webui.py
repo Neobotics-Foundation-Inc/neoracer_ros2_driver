@@ -135,6 +135,7 @@ SHARED = (
     'tune.js',
     'logs.js',
     'joystick.js',
+    'driving.js',
 )
 
 
@@ -173,6 +174,7 @@ def test_pages_link_shared_files_with_the_asset_version(webui):
         ('logs.js', 'NrLogs'),
         ('joystick.js', 'NrJoystick'),
         ('route.js', 'NrRoute'),
+        ('driving.js', 'NrDriving'),
         ('profile_nav.js', 'NrProfileNav'),
     ],
 )
@@ -223,6 +225,29 @@ def test_app_pages_show_the_low_battery_banner(webui):
     # Nothing counts down and nothing powers off on the NeoRacer.
     for gone in (b'countdown', b'shutdown', b'Turning the car off'):
         assert gone not in body
+
+
+def test_driving_pages_show_who_drives(webui):
+    # The pages that drive the car load /ui/driving.js, which asks 8080 who
+    # holds the drive lease and says "X is driving." while another source
+    # does; the 8080 page shows the holder in its header pill instead.
+    driving = {
+        'dashboard.html': '',
+        'dashboards/webteleop/teleop.html': 'Web Teleop',
+        'dashboards/linefollow/linefollow.html': 'Line Follow',
+        'dashboards/wallfollow/wallfollow.html': 'Wall Follow',
+    }
+    pages = sorted(str(p.relative_to(SCRIPTS)) for p in SCRIPTS.rglob('*.html'))
+    assert set(driving) <= set(pages)
+    for page in pages:
+        text = (SCRIPTS / page).read_text()
+        assert ('ui/driving.js?v=' in text) == (page in driving), page
+        if driving.get(page):
+            assert f'data-app="{driving[page]}"' in text, page
+    body, _ = webui.static_file('/ui/driving.js')
+    text = body.decode()
+    assert "NrRoute.app('home', 'api/driver')" in text and 'nr-banner' in text
+    assert 'is driving.' in text and 'Driving: ' in text and 'data-home' not in text
 
 
 def test_the_health_page_shows_the_logo_for_each_theme():
@@ -338,7 +363,7 @@ class TestFill:
         assert 'firmware.title = full' in text and "addEventListener('click'" in text
         assert 'NEORACER_V1.2-20260714-gab06ac4' in text and 'reads "V1.2"' in text
 
-    @pytest.mark.parametrize('name', ['battery.js', 'lost.js'])
+    @pytest.mark.parametrize('name', ['battery.js', 'lost.js', 'driving.js'])
     def test_shared_scripts_reach_the_home_page(self, webui, name):
         raw = (webui.WEB_DIR / name).read_text()
         assert "NrRoute.app('home'" in raw and ':8080/' not in raw
