@@ -43,11 +43,7 @@ sys.path.insert(0, str(HERE))
 import handbook  # noqa: E402, I100  sibling scripts, after the path insert
 import pty_job  # noqa: E402
 from neoracer_ros2_driver import apps, car_profile, frames  # noqa: E402
-from neoracer_ros2_driver.check_words import (  # noqa: E402, F401
-    check_detail,
-    check_row,
-    checks_last,
-)
+from neoracer_ros2_driver.check_words import checks_last  # noqa: E402
 from neoracer_ros2_driver.paths import config_dir  # noqa: E402
 import sysinfo  # noqa: E402
 import webui  # noqa: E402
@@ -684,6 +680,42 @@ def read_progress(since: int, path: Path | None = None) -> dict[str, Any]:
     return {'events': events, 'next': len(lines)}
 
 
+# -- checks page --
+
+CHECKS_PAGE = HERE / 'profile_checks.html'
+NEORACER_CHECK = HERE / 'neoracer_check.py'
+HEALTH = HERE / 'health.py'
+# Health steps that need a person moving the car: their own buttons, not in Run all.
+GUIDED = ('shake', 'poke')
+
+
+def load_neoracer_check() -> Any:
+    import neoracer_check
+
+    return neoracer_check
+
+
+def checks_view() -> dict[str, Any]:
+    nc = load_neoracer_check()
+    return {'parked': list(nc.PARKED), 'health': list(nc.HEALTH), 'guided': list(GUIDED),
+            'last': checks_last(nc.read_last())}  # fmt: skip
+
+
+def checks_argv(names: list[str], run_all: bool, guided: str) -> list[str]:
+    """Return the command for one check, a list of checks, Run all, or a guided step."""
+    if guided:
+        if guided not in GUIDED:
+            raise ValueError(f'no guided check {guided!r}')
+        return [sys.executable, str(HEALTH), guided]
+    nc = load_neoracer_check()
+    unknown = [n for n in names if n not in nc.NAMES]
+    if unknown:
+        raise ValueError(f'no check {", ".join(unknown)}')
+    if run_all:
+        return [sys.executable, str(NEORACER_CHECK), '--all']
+    return [sys.executable, str(NEORACER_CHECK), *names]
+
+
 class Handler(webui.AppHandler):
     live: Live | None = None
     job = pty_job.PtyJob()
@@ -718,6 +750,10 @@ class Handler(webui.AppHandler):
             self.send_json({**calibration_view(), 'job': self.job.state(int(q.get('since', 0)))})
         elif path == '/api/calibration/progress':
             self.send_json(read_progress(int(q.get('since', 0))))
+        elif path == '/checks':
+            self.page(CHECKS_PAGE)
+        elif path == '/api/checks':
+            self.send_json({**checks_view(), 'job': self.job.state(int(q.get('since', 0)))})
         elif path == '/api/setup/job':
             self.send_json(self.job.state(int(q.get('since', 0))))
         elif path == '/api/handbook':
@@ -767,6 +803,16 @@ class Handler(webui.AppHandler):
                 if not self.job.start(
                     argv, f'{mode}:{step}', {'RACECAR_CAL_PROGRESS': str(progress)}
                 ):
+                    self.send_json({'ok': False, 'message': 'Another step is running.'}, 409)
+                    return
+                self.send_json({'ok': True})
+            elif path == '/api/checks/run':
+                names = [str(n) for n in body.get('names') or []]
+                guided = str(body.get('guided', ''))
+                argv = checks_argv(names, bool(body.get('all')), guided)
+                which = 'all' if body.get('all') else ','.join(names) or 'parked'
+                label = f'check:{guided or which}'
+                if not self.job.start(argv, label):
                     self.send_json({'ok': False, 'message': 'Another step is running.'}, 409)
                     return
                 self.send_json({'ok': True})

@@ -449,6 +449,7 @@ def test_unit_runs_the_app_through_ros_exec():
         ('profile_handbook.html', 'Handbook'),
         ('profile_setup.html', 'Setup'),
         ('profile_calibration.html', 'Calibration'),
+        ('profile_checks.html', 'Checks'),
     ],
 )
 def test_pages_run_on_the_neoracer_kit(name, title):
@@ -486,9 +487,8 @@ def test_nav_script_carries_the_tree_names():
     text = (SCRIPTS / 'web' / 'profile_nav.js').read_text()
     assert 'window.NrProfileNav = ' in text and 'Rcn' not in text and 'rcn-' not in text
     assert "href: 'handbook/index'" in text and 'localStorage.getItem(KEY)' in text
-    # The Setup and Calibration pages have their addresses; Checks is not here yet.
     assert "href: 'setup'" in text and "href: 'calibration'" in text
-    assert "{ id: 'checks', label: 'Checks', icon: 'pulse' }" in text
+    assert "{ id: 'checks', label: 'Checks', href: 'checks', icon: 'pulse' }" in text
 
 
 GONE_PROFILE = (
