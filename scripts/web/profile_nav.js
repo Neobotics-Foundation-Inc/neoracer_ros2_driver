@@ -5,8 +5,7 @@
      adds the menu button at the right end of the header and the menu on the
      right side of the page. `current` is the page id (home, handbook, setup,
      calibration, checks); `sub` is the handbook page shown, if any. The
-     handbook pages (api/handbook) are listed under Handbook. A page without
-     an address is not in this driver yet and is shown grayed.
+     handbook pages (api/handbook) are listed under Handbook.
 
    The menu starts closed on narrow screens and open on wide ones; the choice
    is kept per browser. */
@@ -19,7 +18,7 @@
     { id: 'handbook', label: 'Handbook', href: 'handbook/index', icon: 'book' },
     { id: 'setup', label: 'Setup', href: 'setup', icon: 'check' },
     { id: 'calibration', label: 'Calibration', href: 'calibration', icon: 'target' },
-    { id: 'checks', label: 'Checks', icon: 'pulse' },
+    { id: 'checks', label: 'Checks', href: 'checks', icon: 'pulse' },
   ];
 
   function stored() {
