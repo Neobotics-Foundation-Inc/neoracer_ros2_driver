@@ -162,7 +162,7 @@ class TestNotebook:
 
 
 def test_pages_lists_home_and_every_app(files, monkeypatch):
-    monkeypatch.setattr(files, 'unit_states', lambda names: {n: 'active' for n in names})
+    monkeypatch.setattr(files, 'unit_states', lambda names: dict.fromkeys(names, 'active'))
     pages = files.pages_view()
     assert pages[0]['id'] == 'home' and pages[0]['path'] == 'home'
     ids = [p['id'] for p in pages]
@@ -236,7 +236,11 @@ class TestNeoRacer:
     def test_page_runs_on_the_neoracer_kit(self):
         text = (SCRIPTS / 'files.html').read_text()
         assert '<title>Files · NeoRacer</title>' in text
-        for link in ('ui/neoracer.css?v={{asset}}', 'ui/theme.js?v={{asset}}', 'ui/ui.js?v={{asset}}'):
+        for link in (
+            'ui/neoracer.css?v={{asset}}',
+            'ui/theme.js?v={{asset}}',
+            'ui/ui.js?v={{asset}}',
+        ):
             assert f'"{link}"' in text, link
         assert '<script src="ui/battery.js?v={{asset}}" defer></script>' in text
         assert 'class="for-dark" src="ui/brand/neoracer-logo-reversed.svg"' in text

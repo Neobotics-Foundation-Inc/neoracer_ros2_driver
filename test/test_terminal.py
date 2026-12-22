@@ -347,7 +347,10 @@ class TestServer:
         assert client('GET', '/', headers=on_ap)[0].status == 200
 
     def test_redirects_stay_under_the_name_path(self, client):
-        prefix = {'Content-Type': 'application/x-www-form-urlencoded', 'X-Forwarded-Prefix': '/terminal/'}
+        prefix = {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'X-Forwarded-Prefix': '/terminal/',
+        }
         resp, _ = client('POST', '/login', 'password=wrong', prefix)
         assert resp.status == 303 and resp.getheader('Location') == '/terminal/?e=password'
         resp, _ = client('POST', '/login', 'password=right', prefix)

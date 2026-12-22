@@ -72,7 +72,16 @@ PY_ENTRY_POINTS = [
 ]
 
 # Enabled at boot.
-BOOT_UNITS = ['data', 'teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'files', 'battery-guard']
+BOOT_UNITS = [
+    'data',
+    'teleop',
+    'watchdog',
+    'dashboard',
+    'jupyter',
+    'mapview',
+    'files',
+    'battery-guard',
+]
 # Installed, started on demand: autonomy by `racecar map`, the terminal app by
 # its tile on the 8080 page.
 ON_DEMAND_UNITS = ['autonomy', 'terminal']

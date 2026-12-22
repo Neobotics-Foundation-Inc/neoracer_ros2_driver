@@ -210,7 +210,15 @@ class TestRoutes:
         routes = apps.routes()
         assert routes['terminal'] == ['terminal', 8091, False]
         assert routes['files'] == ['files', 8089, False]
-        for lab in ('wallfollow', 'camlabel', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop'):
+        for lab in (
+            'wallfollow',
+            'camlabel',
+            'pursuit',
+            'eps',
+            'smartfollow',
+            'linefollow',
+            'webteleop',
+        ):
             assert routes[lab][0] == lab and routes[lab][2] is False, lab
 
 
@@ -226,7 +234,10 @@ class TestNginx:
     def test_headers_and_root(self):
         site = apps.nginx_site()
         headers = (
-            'X-Forwarded-Prefix', 'X-Real-IP $remote_addr', 'Upgrade $http_upgrade', 'Host $host'
+            'X-Forwarded-Prefix',
+            'X-Real-IP $remote_addr',
+            'Upgrade $http_upgrade',
+            'Host $host',
         )
         assert all(h in site for h in headers)
         assert 'listen 80 default_server;' in site

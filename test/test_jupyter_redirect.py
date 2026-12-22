@@ -67,7 +67,10 @@ def test_unit_enables_it():
     unit = UNIT.read_text()
     assert '--ServerApp.base_url=/jupyter/' in unit
     assert '--ServerApp.jpserver_extensions=neoracer_jupyter_redirect=True' in unit
-    assert 'Environment=PYTHONPATH=/home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/jupyter\n' in unit
+    assert (
+        'Environment=PYTHONPATH=/home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/jupyter\n'
+        in unit
+    )
 
 
 def test_neoracer_names():

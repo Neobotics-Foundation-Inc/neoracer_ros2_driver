@@ -134,7 +134,9 @@ class Renderer:
         first = lines[0][1]
         indent = len(first) - len(first.lstrip())
         tag = 'ol' if NUMBERED.match(first) else 'ul'
-        out, item, nested = [f'<{tag}>'], [], []
+        out: list[str] = [f'<{tag}>']
+        item: list[str] = []
+        nested: list[tuple[int, str]] = []
 
         def close() -> None:
             if item or nested:
