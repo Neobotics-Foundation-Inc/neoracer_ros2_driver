@@ -43,7 +43,7 @@ Both controllers run continuously and each keeps its own error, steering, and th
                           target seen within
                           target_hold seconds?
                             yes -> Car following
-                             no -> WALL FOLLOWING
+                             no -> Wall following
 ```
 
 A target is a detection above score_threshold, taken as the largest box among the best-scoring max_detections; the same rule the pursuit dashboard uses. `target_hold` is the only parameter this dashboard adds: detections arrive in bursts and a single dropped frame would otherwise flip the state, so a target stays valid for that many seconds after it was last seen. The state box on the dashboard shows which controller has the wheel and how long ago the target was seen.

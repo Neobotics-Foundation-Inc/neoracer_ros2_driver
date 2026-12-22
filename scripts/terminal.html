@@ -23,6 +23,7 @@
   .pane .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; }
   .pane .bar button { font: 600 12px/18px var(--nr-font-sans); padding: 1px 6px; border-radius: 4px; border: 1px solid var(--nr-edge); background: transparent; color: var(--nr-ink); cursor: pointer; }
   .pane .bar button:hover { border-color: var(--nr-red); }
+  .pane .bar button:disabled { opacity: 0.4; cursor: default; border-color: var(--nr-edge); }
   .presets { position: relative; }
   #preset-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; min-width: 240px; background: var(--nr-surface); border: 1px solid var(--nr-edge); border-radius: var(--nr-radius-md); padding: var(--nr-space-2); }
   #preset-menu .group { font: 700 11px/18px var(--nr-font-sans); text-transform: uppercase; color: var(--nr-ink-2); padding: 6px 6px 2px; }

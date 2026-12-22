@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark" data-app="EPS">
+<html lang="en" data-theme="dark" data-app="Policy Search">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -72,15 +72,15 @@
     <section class="nr-panel" aria-labelledby="t-start">
       <h2 class="nr-panel-title" id="t-start">Starting Point</h2>
       <div id="init">
-        <label>kp<input id="init_kp" class="nr-input" type="number" step="any"></label>
-        <label>kd<input id="init_kd" class="nr-input" type="number" step="any"></label>
-        <label>speed_kp<input id="init_speed_kp" class="nr-input" type="number" step="any"></label>
-        <label>speed_kd<input id="init_speed_kd" class="nr-input" type="number" step="any"></label>
-        <label>starting speed<input id="init_start_speed" class="nr-input" type="number" step="0.01" min="0" max="1"></label>
-        <label>width (deg)<input id="init_width" class="nr-input" type="number" step="1"></label>
-        <label>window (deg)<input id="init_window" class="nr-input" type="number" step="1"></label>
-        <label>side_weight<input id="init_side_weight" class="nr-input" type="number" step="0.005"></label>
-        <label>lookahead (m)<input id="init_lookahead" class="nr-input" type="number" step="0.5"></label>
+        <label>Kp<input id="init_kp" class="nr-input" type="number" step="any"></label>
+        <label>Kd<input id="init_kd" class="nr-input" type="number" step="any"></label>
+        <label>Speed kp<input id="init_speed_kp" class="nr-input" type="number" step="any"></label>
+        <label>Speed kd<input id="init_speed_kd" class="nr-input" type="number" step="any"></label>
+        <label>Starting speed<input id="init_start_speed" class="nr-input" type="number" step="0.01" min="0" max="1"></label>
+        <label>Width (deg)<input id="init_width" class="nr-input" type="number" step="1"></label>
+        <label>Window (deg)<input id="init_window" class="nr-input" type="number" step="1"></label>
+        <label>Side weight<input id="init_side_weight" class="nr-input" type="number" step="0.005"></label>
+        <label>Lookahead (m)<input id="init_lookahead" class="nr-input" type="number" step="0.5"></label>
       </div>
       <div class="nr-actions">
         <button type="button" class="nr-btn small" id="b_init" onclick="setInit()">Set starting point</button>
@@ -91,16 +91,16 @@
     <section class="nr-panel" aria-label="Run">
       <div class="phase" id="phase">IDLE</div>
       <div>
-        <button type="button" id="b_start" class="nr-btn primary big" onclick="send('/episode/start')">START RUN</button>
+        <button type="button" id="b_start" class="nr-btn primary big" onclick="send('/episode/start')">Start run</button>
         <div class="hint">space</div>
       </div>
       <div class="runs">
         <div>
-          <button type="button" id="b_succ" class="nr-btn ok big" onclick="label('success')">SUCCESS</button>
+          <button type="button" id="b_succ" class="nr-btn ok big" onclick="label('success')">Success</button>
           <div class="hint">s</div>
         </div>
         <div>
-          <button type="button" id="b_fail" class="nr-btn danger big" onclick="label('fail')">FAIL</button>
+          <button type="button" id="b_fail" class="nr-btn danger big" onclick="label('fail')">Fail</button>
           <div class="hint">f</div>
         </div>
       </div>

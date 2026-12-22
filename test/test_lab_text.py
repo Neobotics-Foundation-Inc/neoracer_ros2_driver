@@ -53,6 +53,7 @@ GONE = {
         'Smart follow',
         "'CAR FOLLOWING'",
         "'WALL FOLLOWING'",
+        '>WALL FOLLOWING<',
         'Distances are capped here',
         "label: 'speed (0 to 1",
         'detection(s)',

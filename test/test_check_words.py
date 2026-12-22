@@ -30,10 +30,10 @@ def test_repairs(repair, shown):
         ('9.810 m/s^2 (+0.0%)', '9.810 m/s² (+0.0%)'),
         ('3 reconnect(s), 1 parse failure(s)', '3 reconnects, 1 parse failure'),
         (
-            '0 NVMe, 2 PCIe, 0 USB error line(s) this boot; see journalctl',
+            'kernel log 0 NVMe, 2 PCIe, 0 USB error line(s) this boot; first: x',
             '2 PCIe errors this boot',
         ),
-        ('0 NVMe, 0 PCIe, 0 USB error line(s) this boot', 'No errors this boot'),
+        ('kernel log 0 NVMe, 0 PCIe, 0 USB error line(s) this boot', 'No errors this boot'),
     ],
 )
 def test_details(detail, shown):

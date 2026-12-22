@@ -19,7 +19,7 @@ CHECK_NAMES = {'health link': 'ESP32 link', 'health nvme': 'Data drive', 'health
 REPAIRS = {'Start teleop: racecar service start teleop': 'Start teleop'}
 NO_VALUE = {'no data', 'no reading'}
 PLURAL = re.compile(r'(\d+) ((?:[A-Za-z]+ )*)([A-Za-z]+)\(s\)')
-KERNEL_LOG = re.compile(r'^(\d+) NVMe, (\d+) PCIe, (\d+) USB error line\(s\) this boot')
+KERNEL_LOG = re.compile(r'^kernel log (\d+) NVMe, (\d+) PCIe, (\d+) USB error line\(s\) this boot')
 STEP_LIST = re.compile(r'(last check failed|not calibrated): ([\w, ]+)')
 
 
