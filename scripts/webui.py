@@ -36,6 +36,8 @@ from types import FrameType
 from typing import Any
 from urllib.parse import unquote, urlparse
 
+import yaml
+
 log = logging.getLogger('webui')
 
 WEB_DIR = Path(__file__).resolve().parent / 'web'
@@ -160,7 +162,10 @@ def car_names() -> frozenset[str]:
         from neoracer_ros2_driver import car_profile
 
         extra = car_profile.car_info().get('web_hosts') or []
-    except (OSError, ValueError, ImportError):
+    except (OSError, ValueError, ImportError, yaml.YAMLError):
+        # A car.yaml that does not parse adds no names; the defaults still answer.
+        extra = []
+    if not isinstance(extra, list):
         extra = []
     names.update(str(n).lower().rstrip('.') for n in extra if isinstance(n, str))
     return frozenset(names)
