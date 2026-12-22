@@ -117,6 +117,7 @@
 <main class="nr-main" id="main">
   <section class="nr-panel" aria-labelledby="t-apps" id="apps-panel">
     <div class="nr-head"><h2 class="nr-panel-title" id="t-apps">Apps</h2></div>
+    <p class="nr-note" id="setup-note" hidden></p>
     <div class="group-row"><div class="nr-eyebrow">Core</div></div>
     <div class="apps" id="apps-core"></div>
     <div class="group-row">
@@ -207,6 +208,15 @@ const hzText = (hz) => (hz === null ? null : num(hz, hz < 10 ? 1 : 0));
 
 // -- apps --
 let apps = [];
+// The open steps of racecar setup car. The note goes once every step is done;
+// nothing on this page locks on it.
+function renderSetup(view) {
+  const setup = view || { complete: true, open: [] };
+  const note = $('setup-note');
+  note.hidden = setup.complete;
+  const n = setup.open.length;
+  note.textContent = setup.complete ? '' : `Finish setup with racecar setup car. ${n} step${n === 1 ? '' : 's'} left.`;
+}
 // systemctl state -> [tile class, problem word, state for a screen reader]
 const APP_STATE = {
   active: ['on', '', 'Running'],
@@ -569,6 +579,7 @@ function update(refresh) {
     .then((data) => {
       apps = data.apps || [];
       $('host').textContent = shownHost(data.host);
+      renderSetup(data.setup);
       renderApps();
       renderFeatures(data.features);
       renderBasic(data);

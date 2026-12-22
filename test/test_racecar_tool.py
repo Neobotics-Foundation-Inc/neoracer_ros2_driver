@@ -755,18 +755,26 @@ class TestSetup:
     def test_no_phase_errors(self, car):
         result = car.run('setup')
         assert result.returncode == 2
-        assert 'phases: all, dashboards, ml, networking, services, web' in result.stderr
+        assert 'phases: all, car, dashboards, ml, networking, services, web' in result.stderr
 
     def test_unknown_phase_errors(self, car):
         result = car.run('setup', 'whatever')
         assert result.returncode == 2
         assert 'unknown phase' in result.stderr
-        assert 'phases: all, dashboards, ml, networking, services, web' in result.stderr
+        assert 'phases: all, car, dashboards, ml, networking, services, web' in result.stderr
 
     def test_services_is_a_phase(self, car):
         assert 'services' in car.run('setup').stderr
         assert 'bash "$pkg_dir/scripts/setup_services.sh" "$@"' in TEXT
-        assert 'compgen -W "all dashboards ml networking services web"' in TEXT
+        assert 'compgen -W "all car dashboards ml networking services web"' in TEXT
+
+    def test_car_is_a_phase(self, car):
+        # racecar setup car runs the guided checklist (scripts/car_setup.py).
+        assert 'python3 "$pkg_dir/scripts/car_setup.py" "$@"' in TEXT
+        assert 'compgen -W "all car dashboards ml networking services web"' in TEXT
+        help_text = ' '.join(car.run('help').stdout.split())
+        assert 'car - guided first setup after setup_all.sh and its reboot' in help_text
+        assert 'record, backup (status, done STEP)' in help_text
 
     def test_dashboards_runs_setup_dashboards(self, car):
         result = car.run('setup', 'dashboards', '--help')
@@ -1262,7 +1270,7 @@ class TestCompletion:
 
     def test_setup_offers_every_phase(self):
         words = set(self._complete('racecar', 'setup', ''))
-        assert words == {'all', 'dashboards', 'ml', 'networking', 'services', 'web'}
+        assert words == {'all', 'car', 'dashboards', 'ml', 'networking', 'services', 'web'}
 
     def test_setup_networking_offers_every_flag(self):
         words = set(self._complete('racecar', 'setup', 'networking', ''))

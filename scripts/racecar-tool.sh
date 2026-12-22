@@ -654,11 +654,15 @@ __RC_SVC_HELP__
             case "$phase" in
                 "")
                     echo "usage: racecar setup <phase>" >&2
-                    echo "  phases: all, dashboards, ml, networking, services, web" >&2
+                    echo "  phases: all, car, dashboards, ml, networking, services, web" >&2
                     return 2
                     ;;
                 all)
                     bash "$pkg_dir/scripts/setup_all.sh" "$@"
+                    ;;
+                car)
+                    # Guided first setup of this car (scripts/car_setup.py).
+                    python3 "$pkg_dir/scripts/car_setup.py" "$@"
                     ;;
                 services)
                     # The core units (phase 8 of setup_all.sh), e.g. after an upgrade.
@@ -831,7 +835,7 @@ __RC_NET_HELP__
                     ;;
                 *)
                     echo "racecar setup: unknown phase '$phase'" >&2
-                    echo "  phases: all, dashboards, ml, networking, services, web" >&2
+                    echo "  phases: all, car, dashboards, ml, networking, services, web" >&2
                     return 2
                     ;;
             esac
@@ -1158,7 +1162,7 @@ Commands:
     test                Run the package test suite with verbose results.
     lint                Run ruff, black --check and mypy on the package.
     profile [action]    This car's settings, in ~/.config/racecar.
-                          (none)        path, car name, files and dates
+                          (none)        path, car name and nickname, files and dates
                           path          the profile folder
                           migrate       move config/*.local.yaml and dashboard
                                         tuning out of the driver folder
@@ -1279,6 +1283,11 @@ Commands:
     setup <phase>       Run a setup script. Phases:
                           all          - setup_all.sh; --from N resumes at
                                          phase N, --skip N,M leaves phases out
+                          car          - guided first setup after setup_all.sh
+                                         and its reboot: identity, hardware,
+                                         access point, firmware, library,
+                                         geometry, calibration, health, car
+                                         record, backup (status, done STEP)
                           dashboards   - install the lab dashboards' units
                                          (stopped, disabled). Skip with
                                          RACECAR_DASHBOARDS=0.
@@ -1468,7 +1477,7 @@ _racecar_complete() {
             ;;
         setup)
             if [[ $COMP_CWORD -eq 2 ]]; then
-                COMPREPLY=( $(compgen -W "all dashboards ml networking services web" -- "$cur") )
+                COMPREPLY=( $(compgen -W "all car dashboards ml networking services web" -- "$cur") )
             elif [[ "${COMP_WORDS[2]}" == "networking" ]]; then
                 COMPREPLY=( $(compgen -W "--ssid= --psk= --channel= --ap-addr= --eth-static= --lidar-host= --wifi-iface= --eth-iface= --show --reset --help" -- "$cur") )
             elif [[ "${COMP_WORDS[2]}" == "dashboards" ]]; then
