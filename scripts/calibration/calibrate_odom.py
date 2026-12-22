@@ -51,6 +51,7 @@ import numpy as np
 from neoracer_ros2_driver.frames import laser_mount, load_frames
 from neoracer_ros2_driver.geometry import stamp_sec, yaw_of
 from neoracer_ros2_driver.odometry import OdomIntegrator
+import progress
 from rcl_interfaces.msg import ParameterType
 from rcl_interfaces.srv import GetParameters
 from rclpy.qos import qos_profile_sensor_data
@@ -417,6 +418,20 @@ def odom_motion(poses: list[list[float]]) -> Pose:
     return rel[0], rel[1], heading
 
 
+def path_plot(poses: list[list[float]], lidar: Pose) -> None:
+    """Plot the odometry's path from the start, and where the lidar says the car ended."""
+    if not progress.enabled() or not poses:
+        return
+    start = invert((poses[0][1], poses[0][2], poses[0][3]))
+    path = [compose(start, (p[1], p[2], p[3])) for p in poses]
+    progress.plot(
+        'Path from the start',
+        [{'name': 'odometry', 'points': [[round(x, 3), round(y, 3)] for x, y, _ in path]},
+         {'name': 'lidar end', 'points': [[round(lidar[0], 3), round(lidar[1], 3)]]}],
+        x='ahead (m)', y='left (m)', equal_axes=True,
+    )  # fmt: skip
+
+
 @dataclass(frozen=True)
 class Run:
     """One run between two rest scans: the lidar's account and the odometry's."""
@@ -622,6 +637,7 @@ class OdomCalibrator(CalibratorNode):
         ]
         match = best_match(start_scan, end_scan, guesses)
         lidar = base_motion(match.pose, self.laser)
+        path_plot(poses, lidar)
         return Run(lidar, match, odom, gyro_rad, odom_motion(firmware), integrated)
 
     def spin(self, turns: int) -> tuple[Run, float] | None:

@@ -1,0 +1,196 @@
+"""Calibration page support: expected ranges, the refusal before a write, calibrate --verify."""
+
+import json
+from pathlib import Path
+import subprocess
+
+from conftest import load_script
+import pytest
+import yaml
+
+# calibrate.py and calibrate_common.py import rclpy, so these run on the car
+# (off car the module is skipped; a stand-in ROS plugin runs them there).
+pytest.importorskip('rclpy')
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture
+def ex():
+    return load_script('expected')
+
+
+class TestExpected:
+    def test_every_range_is_ordered(self, ex):
+        for key, rule in ex.ranges().items():
+            fail, warn = rule['fail'], rule.get('warn')
+            assert fail[0] < fail[1], key
+            if warn:
+                assert fail[0] <= warn[0] < warn[1] <= fail[1], key
+
+    def test_rate(self, ex):
+        assert ex.rate('laser_yaw_deg', 0.4)['verdict'] == ex.OK
+        assert ex.rate('laser_yaw_deg', 7.0)['verdict'] == ex.FAIL
+        assert ex.rate('odometry.speed_scale', [1.0, 1.0, 1.2])['verdict'] == ex.FAIL
+        assert ex.rate('no_such_key', 1.0) is None
+
+    def test_require_refuses_a_fail(self, ex):
+        assert ex.require({'laser_yaw_deg': 0.1})[0]['verdict'] == ex.OK
+        with pytest.raises(ex.NotSaved, match='laser_yaw_deg 90'):
+            ex.require({'laser_yaw_deg': 90})
+
+    def test_values_a_sound_calibration_writes_pass(self, ex):
+        # Values of the kind the NeoRacer's tools write; the test car's measured
+        # set replaces them once its calibration runs exist.
+        values = {
+            'laser_yaw_deg': 0.4,
+            'odometry.speed_scale': 0.97,
+            'odometry.yaw_rate_scale': 1.01,
+            'trim_deg': -1.25,
+            'previous_trim_deg': -1.0,
+        }
+        assert all(r['verdict'] != ex.FAIL for r in ex.verdicts(values))
+
+    def test_the_keys_are_the_ones_the_tools_write(self, ex):
+        assert set(ex.ranges()) == {
+            'laser_yaw_deg',
+            'odometry.speed_scale',
+            'odometry.yaw_rate_scale',
+            'trim_deg',
+        }
+        # No warn band and no spread until test-car runs exist, so nothing warns.
+        assert all(set(rule) == {'fail'} for rule in ex.ranges().values())
+        assert ex.rate('laser_yaw_deg', 4.9)['verdict'] == ex.OK
+
+    def test_the_trim_range_is_the_boards(self, ex):
+        from neoracer_ros2_driver import controller_lib
+
+        st = load_script('calibrate_steering')
+        assert tuple(ex.ranges()['trim_deg']['fail']) == controller_lib.TRIM_RANGE_DEFAULT
+        assert ex.ranges()['trim_deg']['fail'] == [-st.TRIM_LIMIT_DEG, st.TRIM_LIMIT_DEG]
+
+
+def test_a_value_outside_its_range_is_not_written(car_profile_dir):
+    cc = load_script('calibrate_common')
+    ex = load_script('expected')
+    (car_profile_dir / 'params').mkdir(parents=True)
+    frames = car_profile_dir / 'params' / 'frames.yaml'
+    with pytest.raises(ex.NotSaved, match='laser_yaw_deg 12.0'):
+        cc.update_local_values('frames', {'laser_yaw_deg': 12.0}, 'test')
+    assert not frames.exists()
+    cc.update_local_values('frames', {'laser_yaw_deg': 0.5}, 'test')
+    assert 'laser_yaw_deg: 0.5' in frames.read_text()
+
+
+def test_still_reading_skips_images():
+    cc = load_script('calibrate_common')
+    assert len(cc.still_reading([[0.0] * 6, [1.0] * 6])) == 6
+    assert cc.still_reading([[[0.0] * 10] * 10]) == []
+    assert cc.still_reading([]) == []
+
+
+def test_the_teleop_restart_needs_no_password(monkeypatch):
+    cal = load_script('calibrate')
+    ran = []
+
+    def run(cmd, **kw):
+        ran.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(cal.subprocess, 'run', run)
+    monkeypatch.setattr(cal.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(cal, 'teleop_active', lambda: True)
+    assert cal.restart_teleop() is True
+    assert ran == [['sudo', '-n', 'systemctl', 'restart', 'neoracer-teleop.service']]
+    # A unit that does not come back within the wait is reported.
+    clock = iter([0.0, 0.0, 100.0])
+    monkeypatch.setattr(cal.time, 'monotonic', lambda: next(clock))
+    monkeypatch.setattr(cal, 'teleop_active', lambda: False)
+    assert cal.restart_teleop() is False
+
+
+class TestVerify:
+    @pytest.fixture
+    def cal(self, car_profile_dir, monkeypatch):
+        cal = load_script('calibrate')
+        (car_profile_dir / 'params').mkdir(parents=True)
+        (car_profile_dir / 'car.yaml').write_text('name: car\n')
+        monkeypatch.setattr(cal, 'restart_teleop', lambda: True)
+        return cal
+
+    def fake_tool(self, cal, monkeypatch, write, verdict, name='frames'):
+        def run(argv, **kw):
+            if '--check' in argv:
+                report = Path(argv[argv.index('--report') + 1])
+                report.write_text(json.dumps({'overall': verdict, 'criteria': []}))
+            elif write is not None:
+                cal.car_profile.param_path(name).write_text(write)
+            return subprocess.CompletedProcess(argv, 0)
+
+        monkeypatch.setattr(cal.subprocess, 'run', run)
+
+    def step(self, cal, key='lidar'):
+        return next(s for s in cal.STEPS if s.key == key)
+
+    def state(self, car_profile_dir, key='lidar'):
+        return yaml.safe_load((car_profile_dir / 'car.yaml').read_text())['calibration'][key]
+
+    def test_pass_keeps_the_new_values(self, cal, car_profile_dir, monkeypatch):
+        self.fake_tool(cal, monkeypatch, 'laser_yaw_deg: 0.4\n', 'PASS')
+        assert cal.verify_step(self.step(cal)) == 0
+        assert '0.4' in cal.car_profile.param_path('frames').read_text()
+        assert self.state(car_profile_dir)['result'] == 'PASS'
+
+    def test_failed_check_restores_the_old_file(self, cal, car_profile_dir, monkeypatch):
+        cal.car_profile.param_path('frames').write_text('laser_yaw_deg: 0.2\n')
+        self.fake_tool(cal, monkeypatch, 'laser_yaw_deg: 1.1\n', 'FAIL')
+        assert cal.verify_step(self.step(cal)) == 1
+        assert '0.2' in cal.car_profile.param_path('frames').read_text()
+        assert self.state(car_profile_dir)['result'] == 'FAIL'
+
+    def test_nothing_written_fails(self, cal, car_profile_dir, monkeypatch):
+        self.fake_tool(cal, monkeypatch, None, 'PASS')
+        assert cal.verify_step(self.step(cal)) == 1
+        assert self.state(car_profile_dir)['detail'] == 'nothing was written'
+
+    def test_steering_restores_its_table_too(self, cal):
+        assert cal.EXTRA_FILES['steering'] == ('steering_table',)
+
+    def test_a_failed_steering_check_names_the_board_trim(
+        self, cal, car_profile_dir, monkeypatch, capsys
+    ):
+        # The trim lives on the drive board: the profile copy comes back, the
+        # board keeps what the step wrote, and the line says how to set it back.
+        copy = cal.car_profile.param_path('steering')
+        copy.write_text('trim_deg: -1.0\n')
+        written = 'trim_deg: -1.75\nprevious_trim_deg: -1.0\n'
+        self.fake_tool(cal, monkeypatch, written, 'FAIL', 'steering')
+        assert cal.verify_step(self.step(cal, 'steering')) == 1
+        assert copy.read_text() == 'trim_deg: -1.0\n'
+        out = capsys.readouterr().out
+        assert 'The previous values are back.' in out
+        assert 'ros2 param set /controller_node board.steering_trim_deg -1.00' in out
+
+    def test_the_board_trim_note(self, cal):
+        steering = self.step(cal, 'steering')
+        assert 'no copy to set back' in cal.board_trim_note(steering, None)
+        assert cal.board_trim_note(steering, b'trim_deg: 0.5\n').endswith(
+            'board.steering_trim_deg 0.50'
+        )
+        assert cal.board_trim_note(self.step(cal), b'laser_yaw_deg: 0.1\n') == ''
+
+    def test_verify_takes_exactly_one_step(self, cal, monkeypatch, capsys):
+        monkeypatch.setattr(cal, 'teleop_active', lambda: True)
+        assert cal.main(['--verify']) == 2
+        assert cal.main(['check', 'lidar', '--verify']) == 2
+        assert '--verify takes exactly one step.' in capsys.readouterr().err
+        called = []
+        monkeypatch.setattr(cal, 'verify_step', lambda step: called.append(step.key) or 0)
+        assert cal.main(['lidar', '--verify']) == 0 and called == ['lidar']
+
+    def test_verify_of_a_missing_tool_runs_nothing(self, cal, tmp_path, monkeypatch, capsys):
+        monkeypatch.setattr(cal, 'HERE', tmp_path)  # no tools here
+        monkeypatch.setattr(cal.subprocess, 'run', lambda *a, **k: pytest.fail('a tool ran'))
+        assert cal.verify_step(self.step(cal)) == 1
+        out = capsys.readouterr().out
+        assert 'calibrate_lidar.py is not in this driver yet; nothing to run.' in out

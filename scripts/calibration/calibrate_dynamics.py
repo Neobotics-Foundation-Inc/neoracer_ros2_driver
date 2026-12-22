@@ -69,6 +69,7 @@ from typing import Any
 import numpy as np
 from neoracer_ros2_driver.car_profile import param_path
 from neoracer_ros2_driver.geometry import stamp_sec, yaw_of
+import progress
 import yaml
 
 HERE = Path(__file__).resolve().parent
@@ -443,6 +444,8 @@ def read_bag(path: Path, axis: int = 2, sign: float = 1.0) -> Bag:
             ok = np.isfinite(ranges) & (ranges >= msg.range_min) & (ranges <= msg.range_max)
             beams = st + msg.time_increment * np.arange(ranges.size)
             scans.append((st + msg.scan_time, ranges[ok], angles[ok], beams[ok]))
+    if len(odom) < 2:
+        raise ValueError(f'{path.name}: no /odom/integrated recorded; drive the run again')
     o = np.array(odom)
     xy = o[:, 1:3]
     path_m = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))))
@@ -515,6 +518,22 @@ def motor_mps(motor_speed: float) -> float:
     return motor_speed * drive_limits().max_speed_mps
 
 
+def speed_plot(bag: Bag, t_on: float, command_mps: float) -> None:
+    """Plot the speed over time from the command on, for one straight run."""
+    if not progress.enabled():
+        return
+    pts = [
+        [round(t - t_on, 3), round(float(v), 3)]
+        for t, v in zip(bag.odom_t, bag.speed, strict=True)
+    ]
+    progress.plot(
+        f'Speed at {command_mps:g} m/s',
+        [{'name': 'speed', 'points': [p for p in pts if p[0] >= -0.5]}],
+        x='time from the command (s)',
+        y='m/s',
+    )
+
+
 def analyze_straight(bag: Bag) -> tuple[dict[str, float], list[str]]:
     """Return (values for params/dynamics.yaml, report lines) for a straight run."""
     edges = command_edges(bag)
@@ -523,6 +542,7 @@ def analyze_straight(bag: Bag) -> tuple[dict[str, float], list[str]]:
     r = straight_metrics(bag.odom_t, bag.speed, bag.path_m, on[0], off[0])
     command = motor_mps(on[1])
     tag = speed_tag(command)
+    speed_plot(bag, on[0], command)
     values = {
         f'steady_speed_mps_{tag}': round(r.steady_mps, 3),
         f'rise_90_s_{tag}': round(r.rise_90_s, 2),
