@@ -375,6 +375,24 @@ class TestDashboardHTML:
         assert 'id="system-health"' in html
         assert 'data.system_health' in html
 
+    def test_three_app_rows_in_order(self, dashboard):
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
+        rows = [html.index(f'id="apps-{g}"') for g in ('core', 'tools', 'autonomy')]
+        assert rows == sorted(rows)
+        for word in ('>Core<', '>Tools<', '>Autonomy<'):
+            assert word in html, word
+        assert "for (const group of ['core', 'tools', 'autonomy'])" in html
+        assert "confirm('Stop the running apps?')" in html
+        for gone in ('Lab dashboards', 'apps-apps', 'Stop all lab dashboards?'):
+            assert gone not in html, gone
+
+    def test_planned_apps_show_as_placeholders(self, dashboard):
+        html = (SCRIPTS / 'dashboard.html').read_text()
+        for name in ('Files',):
+            assert f"name: '{name}'" in html, name
+        assert '.app.planned .glyph { border-style: dashed;' in html
+        assert '!apps.some((a) => a.name === p.name)' in html
+
 
 class TestConfig:
     def test_port_matches_the_service(self, dashboard):
@@ -504,11 +522,19 @@ class TestHome:
         assert dashboard.PORT == apps.home_port()
         assert dashboard.MAPVIEW_PORT == apps.port('mapview')
 
-    def test_apps_are_the_core_and_the_seven_lab_dashboards(self, dashboard):
+    def test_apps_are_the_three_rows(self, dashboard):
+        # Core, Tools and Autonomy, as upstream's 8080 page; the three
+        # NeoRacer-only dashboards (pursuit, eps, smartfollow) sit in Tools
+        # with the four upstream ones.
         by_id = {a['id']: a for a in dashboard.APPS}
-        core = [a['id'] for a in dashboard.APPS if a['group'] == 'core']
-        assert core == ['terminal', 'jupyter', 'mapview']
-        assert [a['id'] for a in dashboard.APPS if a['group'] == 'apps'] == LABS
+        groups = {g: [a['id'] for a in dashboard.APPS if a['group'] == g]
+                  for g in ('core', 'tools', 'autonomy')}  # fmt: skip
+        assert groups == {
+            'core': ['jupyter'],
+            'tools': ['terminal', *LABS],
+            'autonomy': ['mapview'],
+        }
+        assert by_id['mapview']['name'] == 'Mapper'
         ports = {a['id']: a['port'] for a in dashboard.APPS}
         assert ports == {
             'terminal': 8091, 'jupyter': 8888, 'mapview': 8088, 'wallfollow': 8081,
@@ -535,10 +561,10 @@ class TestHome:
         assert run.states['neoracer-terminal'] == 'active'
         assert dashboard.open_app('terminal', run) == (True, 'Terminal is running.')
 
-    def test_clear_apps_leaves_the_terminal_running(self, dashboard):
+    def test_clear_apps_stops_the_terminal_too(self, dashboard):
         run = FakeRun({'neoracer-terminal': 'active', 'neoracer-camlabel': 'active'})
         dashboard.clear_apps(run)
-        assert run.states['neoracer-terminal'] == 'active'
+        assert run.states['neoracer-terminal'] == 'inactive'
         assert run.states['neoracer-camlabel'] == 'inactive'
 
     def test_lab_names_match_racecar_service(self):
@@ -583,10 +609,10 @@ class TestHome:
     def test_open_stopped_core_app_says_it_could_not(self, dashboard):
         run = FakeRun({'neoracer-mapview': 'inactive'})
         ok, message = dashboard.open_app('mapview', run)
-        assert not ok and message == 'Could not start Map Viewer.'
+        assert not ok and message == 'Could not start Mapper.'
         assert not run.sent()
 
-    def test_clear_apps_stops_lab_dashboards_only(self, dashboard):
+    def test_clear_apps_leaves_the_boot_apps(self, dashboard):
         run = FakeRun({'neoracer-mapview': 'active', 'neoracer-jupyter': 'active',
                        'neoracer-webteleop': 'active', 'neoracer-camlabel': 'active',
                        'neoracer-dashboard': 'active', 'neoracer-teleop': 'active'})  # fmt: skip
@@ -603,10 +629,20 @@ class TestHome:
 
     def test_clear_apps_failure_is_one_line(self, dashboard):
         run = FakeRun({'neoracer-linefollow': 'active'}, fail='stop', stderr=NO_SUDOERS)
-        assert dashboard.clear_apps(run) == (False, 'Could not stop the lab dashboards.')
+        assert dashboard.clear_apps(run) == (False, 'Could not stop the apps.')
 
     def test_clear_apps_with_none_running(self, dashboard):
         assert dashboard.clear_apps(FakeRun({})) == (True, '')
+
+    def test_clear_apps_stops_every_unit_outside_units_core(self, dashboard):
+        # The set Clear apps stops is the registry minus units.CORE, not a group.
+        stopped = {a['unit'] for a in dashboard.APPS if a['unit'] not in dashboard.CORE_UNITS}
+        assert stopped == {f'neoracer-{lab}' for lab in ('terminal', *LABS)}
+        assert dashboard.CORE_UNITS >= {
+            'neoracer-jupyter',
+            'neoracer-mapview',
+            'neoracer-dashboard',
+        }
 
     def test_clear_log_hides_earlier_lines_and_keeps_the_file(
         self, dashboard, tmp_path, monkeypatch

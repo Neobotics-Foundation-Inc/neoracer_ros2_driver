@@ -445,7 +445,7 @@ class TestNeoRacerPage:
         # Icons in the markup, the status pills' icons (the kit's STATUS_ICON
         # in ui.js, which the page's pills draw), and each button's glyph.
         kit = (mv.webui.WEB_DIR / 'ui.js').read_text()
-        used = set(re.findall(r'icons\.svg#([\w-]+)"', page))
+        used = set(re.findall(r'icons\.svg\?v=\{\{asset\}\}#([\w-]+)"', page))
         used |= set(re.findall(r"(?:ok|warn|err|off|info): '([\w-]+)'", kit))
         used |= set(re.findall(r", '([\w-]+)'\)\);", page))
         assert {'plus', 'check', 'save', 'target', 'layers'} <= used

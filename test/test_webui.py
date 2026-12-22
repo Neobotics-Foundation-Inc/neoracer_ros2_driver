@@ -118,6 +118,9 @@ def test_icons_parse_and_have_ids(webui):
     assert {'map', 'gamepad', 'pulse', 'check', 'alert', 'gauge', 'bolt', 'battery'} <= ids
     # Upstream's 0.9.1 icons: power with the battery banner, wifi for the network pill.
     assert {'power', 'wifi'} <= ids
+    # Upstream's 0.9.3 icons: the placeholder tiles, the Car Profile and the Mapper.
+    assert {'folder', 'globe', 'navigate', 'code', 'car', 'book', 'menu'} <= ids
+    assert {'rotate-left', 'rotate-right'} <= ids
 
 
 SHARED = (
@@ -785,6 +788,20 @@ def test_every_app_refuses_cross_site_posts():
         text = path.read_text()
         if 'def do_POST' in text:
             assert 'self.refuse_cross_site()' in text, path.name
+
+
+def test_icon_links_carry_the_asset_version():
+    """A new icon shows right after an update: no page or script links icons.svg unversioned."""
+    files = [
+        *SCRIPTS.glob('*.html'),
+        *SCRIPTS.glob('dashboards/*/*.html'),
+        *SCRIPTS.glob('web/*.js'),
+    ]
+    assert len(files) > 10
+    for path in files:
+        if path.parent.name in ('eps', 'pursuit', 'smartfollow'):
+            continue
+        assert '/ui/icons.svg#' not in path.read_text(), path.name
 
 
 def test_refuse_cross_site(webui):

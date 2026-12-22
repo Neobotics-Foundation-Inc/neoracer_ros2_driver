@@ -77,7 +77,7 @@ async function launch() {
   } catch (err) { /* reported below */ }
   if (!app) { fail('No such app.'); return; }
   document.title = `${app.name} · NeoRacer`;
-  $('glyph').innerHTML = `<svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg#${app.icon}"/></svg>`;
+  $('glyph').innerHTML = `<svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg?v={{asset}}#${app.icon}"/></svg>`;
   $('title').textContent = app.name;
   try {
     const r = await (await NrApi.post('/api/open', { app: id })).json();

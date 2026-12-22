@@ -16,7 +16,7 @@
     banner.className = 'nr-banner';
     banner.setAttribute('role', 'alert');
     banner.hidden = true;
-    banner.innerHTML = '<svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg#battery"/></svg><span></span>';
+    banner.innerHTML = '<svg class="nr-icon" aria-hidden="true"><use href="/ui/icons.svg?v={{asset}}#battery"/></svg><span></span>';
     const main = document.querySelector('main');
     if (main) main.prepend(banner); else document.body.prepend(banner);
   }
