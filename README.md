@@ -153,7 +153,7 @@ Run this from a wired session or the console. It reconfigures the WiFi interface
 
 ### 7. Car setup
 
-`racecar setup car` takes the car the rest of the way. Run it in a terminal on the car, from the console or over the router link.
+`racecar setup car` takes the car the rest of the way. Run it in a terminal on the car.
 
 ```sh
 racecar setup car             # the checklist, then the next open step
@@ -168,7 +168,7 @@ The steps, in order:
 |---|---|
 | `identity` | Asks the car's name and an optional nickname; the hostname stays as it is |
 | `hardware` | Checks every device answers and names what to plug in (`racecar status --section devices`) |
-| `access_point` | Checks that the `neoracer-ap` connection is up; the access point itself is set up with `racecar setup networking` (step 6) |
+| `access_point` | Checks that the `neoracer-ap` connection is up. The access point is optional: `racecar setup networking` (step 6) sets it up, and `racecar setup car done access_point` closes the step without it |
 | `reboot` | Reads done: nothing on the NeoRacer waits for a reboot after the one in step 5 |
 | `firmware` | Reads the drive board's firmware version from the controller (`/controller/firmware`); the driver never flashes the board |
 | `extras` | Installs the student library and labs if missing (`racecar library install`, which uses sudo and may ask for your password) |
@@ -178,7 +178,7 @@ The steps, in order:
 | `record` | The car record (parts and labels), with the stock build as defaults |
 | `finish` | Backs up the profile to the data root and prints `racecar status` |
 
-Each step checks the car first, so a step already done shows as done and the tool can stop and start again at any point. The state and the car record are kept in the profile's `car.yaml`. The 8080 home page notes the open steps above the apps and locks nothing: every app stays open whatever the checklist says. Upstream's checklist also sets a car number and the hostname, sets up an NVMe drive, checks the ESC and flashes the board and camera firmware; the NeoRacer has none of those steps.
+Each step checks the car first, so a step already done shows as done and the tool can stop and start again at any point. The state and the car record are kept in the profile's `car.yaml`. The 8080 home page shows how many steps are open, above the apps, and locks nothing: every app stays open whatever the checklist says. Upstream's checklist also sets a car number and the hostname, sets up an NVMe drive, checks the ESC and flashes the board and camera firmware; the NeoRacer has none of those steps.
 
 ### What `setup_all.sh` does
 
