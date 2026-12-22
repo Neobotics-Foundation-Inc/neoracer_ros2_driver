@@ -8,9 +8,13 @@ car. One pair of legs per steering command: with the wheels set and the car
 still, it drives forward at DRIVE_MPS and stops, then backs up about the same
 distance at the same steering, so it ends near where it started. Straight
 first, then every left command in rising amplitude, then every right one,
-then a second set at FAST_MPS that checks the table at speed. Every run is
-driven first; between runs the operator may drive the car back to its mark
-with the handset, mode switch UP (manual). Then every run is analyzed, and
+then a second set at FAST_MPS that checks the table at speed. The straight
+pair is driven STRAIGHT_RUNS times and the run in the middle by drift stands
+for it (with two runs, the one nearer straight): on the NeoRacer test car the
+straight drift at one trim spread over 6 deg/m between runs, twice the
+reference car's drift spread. Every run is driven first; between runs the
+operator may drive the car back to its mark with the handset, mode switch UP
+(manual). Then every run is analyzed, and
 the runs that could not be measured are offered to drive again. Lidar scans
 at rest before and after each leg give its chord and heading change;
 curvature = 2 sin(heading / 2) / chord per meter traveled, positive to the
@@ -45,13 +49,16 @@ steering_trim_deg is folded into the board's trim and set to 0 in the profile.
 The curved runs also report the encoder's over-read in turns as a gain for
 odometry.turn_gain, which is not written.
 
---check drives the pairs at 0 and +/-0.5: heading drift at 0 within 1 deg/m
-passes; up to 5 deg/m warns, naming servo and linkage play (up to 3 deg/m
-between runs); beyond is a mechanical fault. The +/-0.5 legs must match the
+--check drives the pair at 0 three times and the pairs at +/-0.5: the middle
+heading drift at 0 within 1 deg/m passes; up to 8 deg/m warns, naming servo
+and linkage play (6 deg/m between runs on the NeoRacer test car, 3 on the
+reference car); beyond is a mechanical fault. The +/-0.5 legs must match the
 stored table within TABLE_TOLERANCE. The board's trim must match the profile
 copy; a board swap or a full flash shows as a mismatch.
 
---bags BAG ... analyzes recorded runs (steer_* bag folders) without driving.
+--bags BAG ... analyzes recorded runs (steer_* bag folders) without driving;
+a run given more than once is reduced to its middle the same way. Not with
+--check, which drives.
 """
 
 from __future__ import annotations
@@ -156,9 +163,14 @@ TRIM_LIMIT_DEG = 5.0
 # The board prints its trim with two decimals.
 TRIM_TOL_DEG = 0.01
 # Straight drift at a fixed trim varied from -2.7 to +0.4 deg/m between runs on
-# the reference car (servo and linkage play). Drift past DRIFT_PASS still
-# warns, naming that play; past DRIFT_WARN it is beyond play.
-DRIFT_PASS, DRIFT_WARN = 1.0, 5.0  # deg/m
+# the reference car (servo and linkage play) and from -4.0 to +2.1 deg/m over
+# eight runs on the NeoRacer test car (2026-12-22), so one straight run can set
+# the trim about 1 deg off. The straight pair is driven STRAIGHT_RUNS times, in
+# the calibration and in the check, and the run in the middle by forward
+# curvature stands for it. Drift past DRIFT_PASS still warns, naming that play;
+# past DRIFT_WARN it is beyond play.
+STRAIGHT_RUNS = 3
+DRIFT_PASS, DRIFT_WARN = 1.0, 8.0  # deg/m
 PARAM_TIMEOUT = PARAM_TIMEOUT_SEC
 
 PLACE = 'Place the car in the middle of the clear area. Mark where it stands.'
@@ -171,9 +183,14 @@ ON_MARK = 'Set the car on its mark.'
 
 
 def drive_seconds(command: float) -> float:
-    # Long enough to measure, short enough that the turn stays under about
-    # 100 deg so the two rest scans still overlap.
-    return 3.0 if command == 0.0 else 2.0 if abs(command) <= 0.25 else 1.3
+    # Long enough to measure, short enough that the two rest scans still
+    # overlap: a turn stays under about 100 deg, and a straight leg under
+    # about 1.3 m. Upstream drives its straight leg for 3.0 s on a 360 degree
+    # lidar; on the NeoRacer's 270 degree lidar the 2.2 m reverse leg that
+    # followed matched only 28 % of its points, under the 30 % the scan match
+    # needs (the test car, 2026-12-22), so the straight leg runs 2.0 s like
+    # the legs at +/-0.25.
+    return 2.0 if abs(command) <= 0.25 else 1.3
 
 
 def segments(command: float) -> list[tuple[float, float, float]]:
@@ -402,6 +419,66 @@ def fit_trim(arcs: list[Arc]) -> TrimFit | None:
     )
 
 
+Key = tuple[float, float]
+Pair = tuple[Arc, Arc]
+
+
+def with_repeats(plan: list[Key]) -> list[Key]:
+    """Return `plan` with its straight run repeated STRAIGHT_RUNS times, in place."""
+    return [key for key in plan for _ in range(STRAIGHT_RUNS if key[0] == 0.0 else 1)]
+
+
+def middle_pair(pairs: list[Pair]) -> Pair:
+    """
+    Return the pair whose forward curvature is the middle of `pairs`.
+
+    With an even count, the one nearer straight of the two middle ones: the
+    trim then moves only on the clearer evidence.
+    """
+    ranked = sorted(pairs, key=lambda pair: pair[0].curvature)
+    half = len(ranked) // 2
+    if len(ranked) % 2:
+        return ranked[half]
+    return min((ranked[half - 1], ranked[half]), key=lambda pair: abs(pair[0].curvature))
+
+
+def reduce_runs(measured: list[tuple[Key, Pair]]) -> dict[Key, Pair]:
+    """Return one pair per run: the middle one where a run was measured more than once."""
+    by_key: dict[Key, list[Pair]] = {}
+    for key, pair in measured:
+        by_key.setdefault(key, []).append(pair)
+    return {
+        key: middle_pair(pairs) if len(pairs) > 1 else pairs[0] for key, pairs in by_key.items()
+    }
+
+
+def repeats_line(key: Key, pairs: list[Pair], chosen: Pair) -> str:
+    """Describe the runs measured for `key` and the one that stands for them."""
+    command, speed = key
+    if command == 0.0:
+        values = ', '.join(f'{math.degrees(pair[0].curvature):+.2f}' for pair in pairs)
+        picked = f'{math.degrees(chosen[0].curvature):+.2f} deg/m'
+    else:
+        values = ', '.join(f'{pair[0].curvature:+.3f}' for pair in pairs)
+        picked = f'{chosen[0].curvature:+.3f}/m'
+    picked_how = 'the middle one' if len(pairs) % 2 else 'the one nearer straight'
+    return (
+        f'{describe(command)} at {speed:g} m/s: {len(pairs)} runs measured ({values}); '
+        f'{picked_how}, {picked}, stands for them.'
+    )
+
+
+def runs_text(keys: list[Key]) -> str:
+    """Name the runs in `keys`, a repeated one once with its count."""
+    counts: dict[Key, int] = {}
+    for key in keys:
+        counts[key] = counts.get(key, 0) + 1
+    return ', '.join(
+        f'{c:+g} at {sp:g} m/s' + (f' ({n} runs)' if n > 1 else '')
+        for (c, sp), n in counts.items()
+    )
+
+
 def measure_arc(bag: Bag, laser: Any, command: float) -> Arc | None:
     """
     Return the arc of one constant-steering run, from its two rest scans.
@@ -557,11 +634,16 @@ def arc_problem(arc: Arc) -> str:
     return ''
 
 
-def drift_criterion(drift: float) -> Criterion:
+def drift_criterion(drift: float, runs: tuple[float, ...] = ()) -> Criterion:
+    """Grade the straight drift in deg/m; `runs` are the drifts it is the middle of."""
     status = 'PASS' if abs(drift) <= DRIFT_PASS else 'WARN' if abs(drift) <= DRIFT_WARN else 'FAIL'
+    measured = f'{drift:+.2f} deg/m ({"left" if drift > 0 else "right"})'
+    if len(runs) > 1:
+        how = 'the middle of' if len(runs) % 2 else 'the one nearer straight of'
+        measured += f', {how} ' + ', '.join(f'{run:+.2f}' for run in runs)
     return Criterion(
         'straight drift',
-        f'{drift:+.2f} deg/m ({"left" if drift > 0 else "right"})',
+        measured,
         f'within {DRIFT_PASS} deg/m (warn to {DRIFT_WARN})',
         status,
         (
@@ -777,11 +859,13 @@ class SteeringCalibrator:
         # Per run: how much longer the reverse leg must run to come back,
         # learned from that run's last analysis.
         self.reverse_scale: dict[tuple[float, float], float] = {}
+        # Every pair measured, in order, before a repeated run is reduced to its middle.
+        self.measured: list[tuple[Key, Pair]] = []
 
-    def drive_pairs(self, plan: list[tuple[float, float]]) -> dict[tuple[float, float], Path]:
-        """Drive every (command, m/s) run in order; return each run's bag."""
+    def drive_pairs(self, plan: list[Key]) -> list[tuple[Key, Path]]:
+        """Drive every (command, m/s) run in order; return each run's bag, in order."""
         log = self.log
-        bags: dict[tuple[float, float], Path] = {}
+        bags: list[tuple[Key, Path]] = []
         for i, key in enumerate(plan):
             command, speed = key
             while True:
@@ -794,7 +878,7 @@ class SteeringCalibrator:
                 segments_out = drive_segments(plan_mps, self.limits)
                 bag = self.driver.drive(pair_name(command, speed), segments_out, prefix='steer')
                 if bag is not None:
-                    bags[key] = bag
+                    bags.append((key, bag))
                     break
                 # No flip within the wait ends the step; a stop runs the pair again.
                 if self.driver.timed_out:
@@ -802,15 +886,16 @@ class SteeringCalibrator:
                 log.info(status_line('The run stopped before the end. It runs again.'))
         return bags
 
-    def analyze(
-        self, bags: dict[tuple[float, float], Path]
-    ) -> tuple[dict[tuple[float, float], tuple[Arc, Arc]], list[tuple[float, float]]]:
+    def analyze(self, bags: list[tuple[Key, Path]]) -> tuple[list[tuple[Key, Pair]], list[Key]]:
         """Measure every run's two legs; return the measured runs and the failed ones."""
         log = self.log
-        done: dict[tuple[float, float], tuple[Arc, Arc]] = {}
-        failed: list[tuple[float, float]] = []
+        done: list[tuple[Key, Pair]] = []
+        failed: list[Key] = []
+        # The stretch each run was driven with. A run driven more than once
+        # learns from that stretch, not from the repeat analyzed before it.
+        driven_with = dict(self.reverse_scale)
         log.info(status_line(f'Analyzing {len(bags)} runs...'))
-        for i, (key, path) in enumerate(bags.items()):
+        for i, (key, path) in enumerate(bags):
             command, speed = key
             label = f'{i + 1} of {len(bags)}, {describe(command)}, {speed:g} m/s'
             try:
@@ -828,9 +913,7 @@ class SteeringCalibrator:
                 log.error(f'{label}: ' + ' '.join(problems))
                 failed.append(key)
                 continue
-            self.reverse_scale[key] = next_reverse_scale(
-                self.reverse_scale.get(key, 1.0), fwd, rev
-            )
+            self.reverse_scale[key] = next_reverse_scale(driven_with.get(key, 1.0), fwd, rev)
             slip = rev.chord_m / rev.odom_chord_m
             log.info(
                 status_line(
@@ -838,49 +921,62 @@ class SteeringCalibrator:
                     + (f' (wheels slipped backing up: {1 - slip:.0%})' if slip < 0.85 else '')
                 )
             )
-            done[key] = (fwd, rev)
-        curvature_plot(done)
+            done.append((key, (fwd, rev)))
+        curvature_plot(reduce_runs(done))
         return done, failed
 
-    def recorded_pairs(self) -> dict[tuple[float, float], tuple[Arc, Arc]]:
-        """Analyze the bags given with --bags (the newest per run); nothing is driven."""
-        bags: dict[tuple[float, float], Path] = {}
+    def recorded_pairs(self) -> dict[Key, Pair]:
+        """Analyze every bag given with --bags, oldest first; nothing is driven."""
+        bags: list[tuple[Key, Path]] = []
         for path in sorted(self.bags):
             key = parse_pair_name(path.name)
             if key is None:
                 self.log.error(f'{path.name}: not a steering run; skipped.')
                 continue
-            bags[key] = path
-        results, failed = self.analyze(bags)
+            bags.append((key, path))
+        measured, failed = self.analyze(bags)
         if failed:
-            self.log.info(
-                status_line(
-                    'Not measured: ' + ', '.join(f'{c:+g} at {sp:g} m/s' for c, sp in failed) + '.'
-                )
-            )
+            self.log.info(status_line(f'Not measured: {runs_text(failed)}.'))
+        return self._reduce(measured)
+
+    def _reduce(self, measured: list[tuple[Key, Pair]]) -> dict[Key, Pair]:
+        """Keep every measured pair; return one per run, naming the one standing for repeats."""
+        self.measured = measured
+        results = reduce_runs(measured)
+        for key, chosen in results.items():
+            pairs = [pair for k, pair in measured if k == key]
+            if len(pairs) > 1:
+                self.log.info(status_line(repeats_line(key, pairs, chosen)))
         return results
 
-    def run_pairs(
-        self, plan: list[tuple[float, float]]
-    ) -> dict[tuple[float, float], tuple[Arc, Arc]]:
+    def _straight_drifts(self) -> tuple[float, ...]:
+        """Return the drift in deg/m of every straight pair measured at DRIVE_MPS."""
+        return tuple(
+            math.degrees(pair[0].curvature)
+            for key, pair in self.measured
+            if key == (0.0, DRIVE_MPS)
+        )
+
+    def run_pairs(self, plan: list[Key]) -> dict[Key, Pair]:
         """
         Drive every run, then analyze them all, then offer the failed ones again.
 
-        The operator may finish without the failed runs (s at the prompt).
+        The operator may finish without the failed runs (s at the prompt). A
+        run the plan holds more than once ends as the middle of its pairs.
         """
         log = self.log
         log_block(log, action_lines(1, [PLACE, PAIRS, BACK_TO_MARK, *DEADMAN.split('\n')]))
         read_prompt('Press Enter when the car is in place. ')
-        results, failed = self.analyze(self.drive_pairs(plan))
+        measured, failed = self.analyze(self.drive_pairs(plan))
         while failed:
-            names = ', '.join(f'{c:+g} at {sp:g} m/s' for c, sp in failed)
+            names = runs_text(failed)
             log.info(status_line(f'{len(failed)} runs need to be driven again: steering {names}.'))
             answer = read_prompt('Press Enter to drive them again, and s to skip them: ')
             if answer.strip().lower() == 's':
                 break
             again, failed = self.analyze(self.drive_pairs(failed))
-            results.update(again)
-        return results
+            measured += again
+        return self._reduce(measured)
 
     def live_values(self) -> dict[str, float | None] | None:
         """Return the board's and the driver's trims from controller_node; None if it is silent."""
@@ -974,7 +1070,7 @@ class SteeringCalibrator:
             return 1
         board, driver_trim = now
         log.info(status_line(f"The board's steering trim is {board:+.2f} deg now."))
-        plan = plan_order(COMMANDS, DRIVE_MPS) + plan_order(FAST_COMMANDS, FAST_MPS)
+        plan = with_repeats(plan_order(COMMANDS, DRIVE_MPS) + plan_order(FAST_COMMANDS, FAST_MPS))
         results = self.recorded_pairs() if self.bags else self.run_pairs(plan)
         base = {c: arcs for (c, sp), arcs in results.items() if sp == DRIVE_MPS}
         if not base:
@@ -1003,7 +1099,9 @@ class SteeringCalibrator:
             f'Correction: {fit.trim_delta:+.4f} on /drive, {correction:+.2f} deg on the board '
             f'({self.deg_per_command:g} deg per unit).',
         ]
-        turn = self._turn_gain_line([arcs[0] for arcs in base.values()])
+        turn = self._turn_gain_line(
+            [pair[0] for key, pair in self.measured if key[1] == DRIVE_MPS]
+        )
         if turn:
             rows.append(turn)
         log_block(log, result_lines(rows))
@@ -1198,7 +1296,7 @@ class SteeringCalibrator:
         log = self.log
         criteria = []
         stored = steering.load()
-        results = self.run_pairs(plan_order(TABLE_CHECK_COMMANDS, DRIVE_MPS))
+        results = self.run_pairs(with_repeats(plan_order(TABLE_CHECK_COMMANDS, DRIVE_MPS)))
         straight = results.get((0.0, DRIVE_MPS))
         if straight is None:
             criteria.append(Criterion('straight drift', 'no result', '', 'FAIL', 'see above'))
@@ -1215,7 +1313,7 @@ class SteeringCalibrator:
                     'the scan match is wrong: run the check again',
                 )
             )
-            criteria.append(drift_criterion(math.degrees(arc.curvature)))
+            criteria.append(drift_criterion(math.degrees(arc.curvature), self._straight_drifts()))
         live = self.live_values()
         board = live.get(BOARD_PARAM) if live else None
         known = board if board is not None and math.isfinite(board) else None
@@ -1239,6 +1337,11 @@ def main(argv: list[str] | None = None) -> int:
         help='analyze these recorded runs (steer_* bag folders) instead of driving',
     )
     args = parser.parse_args(argv)
+    if args.check and args.bags:
+        print(
+            '--check drives the car and --bags analyzes recorded runs: use one.', file=sys.stderr
+        )
+        return 2
     try:
         calibrator = SteeringCalibrator(args.check, args.report, args.bags)
     except ValueError as exc:

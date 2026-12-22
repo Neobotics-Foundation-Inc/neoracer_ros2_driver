@@ -70,16 +70,23 @@ class TestRuns:
 
 class TestCriteria:
     @pytest.mark.parametrize(
-        'drift,status', [(0.4, 'PASS'), (-2.7, 'WARN'), (-4.0, 'WARN'), (5.2, 'FAIL')]
+        'drift,status', [(0.4, 'PASS'), (-2.7, 'WARN'), (-5.6, 'WARN'), (8.5, 'FAIL')]
     )
     def test_drift(self, st, drift, status):
         assert st.drift_criterion(drift).status == status
+
+    def test_drift_names_the_runs_it_is_the_middle_of(self, st):
+        # The NeoRacer test car, 2026-12-22: three straight pairs at one trim.
+        c = st.drift_criterion(0.70, (1.36, -2.58, 0.70))
+        assert c.measured == '+0.70 deg/m (left), the middle of +1.36, -2.58, +0.70'
+        assert c.status == 'PASS'
+        assert st.drift_criterion(-5.64).measured == '-5.64 deg/m (right)'
 
     def test_warning_advice(self, st):
         assert st.drift_criterion(-2.7).advice == (
             'Run the check again. If the drift stays, run racecar calibrate steering'
         )
-        assert 'check the servo horn' in st.drift_criterion(6.0).advice
+        assert 'check the servo horn' in st.drift_criterion(9.0).advice
 
     def test_trim_not_loaded_fails(self, st):
         assert st.trim_criterion(-0.045, 0.0).status == 'FAIL'
@@ -372,14 +379,14 @@ class TestRunFlow:
 
         def drive_pairs(plan):
             driven.append(list(plan))
-            return {key: f'bag-{key}' for key in plan}
+            return [(key, f'bag-{key}') for key in plan]
 
         analyzed = []
 
         def analyze(bags):
-            analyzed.append(list(bags))
-            failed = [k for k in bags if k in fail_first and len(analyzed) == 1]
-            return {k: ('fwd', 'rev') for k in bags if k not in failed}, failed
+            analyzed.append([key for key, _ in bags])
+            failed = [k for k, _ in bags if k in fail_first and len(analyzed) == 1]
+            return [(k, ('fwd', 'rev')) for k, _ in bags if k not in failed], failed
 
         cal.drive_pairs = drive_pairs
         cal.analyze = analyze
@@ -417,7 +424,7 @@ class TestRunFlow:
             return bag
 
         cal.driver.drive = drive
-        assert cal.drive_pairs([(0.0, 0.62)]) == {(0.0, 0.62): 'bag'}
+        assert cal.drive_pairs([(0.0, 0.62)]) == [((0.0, 0.62), 'bag')]
         assert logged.count(st.status_line('The run stopped before the end. It runs again.')) == 1
         # The legs go out as /drive values for 0.62 m/s, under the pair's bag name.
         assert sent[-1] == ('c0_s025', 'steer', [0.0, 0.103, 0.0, -0.103, 0.0])
@@ -432,6 +439,189 @@ class TestRunFlow:
         cal, driven, _, _ = self._calibrator(st, monkeypatch, ['', 's'], fail_first={(0.75, 0.62)})
         assert set(cal.run_pairs(plan)) == {(0.0, 0.62)}
         assert driven == [plan]
+
+    def test_a_repeated_straight_run_ends_as_the_middle_pair(self, st, monkeypatch):
+        # Today's three straight pairs at one trim, in deg/m, then one at +0.25.
+        drifts = iter([1.36, -2.58, 0.70])
+        cal, driven, _, logged = self._calibrator(st, monkeypatch, [''], fail_first=set())
+
+        def analyze(bags):
+            out = []
+            for key, _ in bags:
+                kappa = math.radians(next(drifts)) if key[0] == 0.0 else 0.265
+                out.append((key, (_arc(st, key[0], kappa), _arc(st, key[0], kappa))))
+            return out, []
+
+        cal.analyze = analyze
+        plan = st.with_repeats([(0.0, 0.62), (0.25, 0.62)])
+        assert plan == [(0.0, 0.62)] * 3 + [(0.25, 0.62)]
+        results = cal.run_pairs(plan)
+        assert driven == [plan]
+        assert set(results) == {(0.0, 0.62), (0.25, 0.62)}
+        assert math.degrees(results[(0.0, 0.62)][0].curvature) == pytest.approx(0.70)
+        assert cal._straight_drifts() == pytest.approx((1.36, -2.58, 0.70))
+        assert any(
+            'steering +0 (straight) at 0.62 m/s: 3 runs measured (+1.36, -2.58, +0.70); '
+            'the middle one, +0.70 deg/m, stands for them.' in line
+            for line in logged
+        )
+
+    def test_a_failed_straight_run_is_driven_again_and_counted(self, st, monkeypatch):
+        cal, driven, _, logged = self._calibrator(st, monkeypatch, ['', ''], fail_first=set())
+        rounds = []
+
+        def analyze(bags):
+            rounds.append(len(bags))
+            out, failed = [], []
+            for i, (key, _) in enumerate(bags):
+                if len(rounds) == 1 and i == 1:
+                    failed.append(key)
+                    continue
+                kappa = math.radians(-2.0 if len(rounds) == 1 else 0.5)
+                out.append((key, (_arc(st, key[0], kappa), _arc(st, key[0], kappa))))
+            return out, failed
+
+        cal.analyze = analyze
+        plan = st.with_repeats([(0.0, 0.62)])
+        results = cal.run_pairs(plan)
+        assert driven == [plan, [(0.0, 0.62)]]
+        assert any('1 runs need to be driven again: steering +0 at 0.62 m/s' in x for x in logged)
+        # Two at -2.0 deg/m and the redriven one at +0.5: the middle is -2.0.
+        assert math.degrees(results[(0.0, 0.62)][0].curvature) == pytest.approx(-2.0)
+        assert len(cal._straight_drifts()) == 3
+
+    def test_recorded_bags_are_all_analyzed(self, st, monkeypatch):
+        from pathlib import Path
+
+        cal, _, _, _ = self._calibrator(st, monkeypatch, [], fail_first=set())
+        seen = []
+        drift = {'20261222_143131_steer_c0_s025': 0.03, '20261222_142132_steer_c0_s025': -0.01}
+
+        def analyze(bags):
+            seen.extend(key for key, _ in bags)
+            out = []
+            for key, path in bags:
+                kappa = drift.get(path.name, 0.265)
+                out.append((key, (_arc(st, key[0], kappa), _arc(st, key[0], kappa))))
+            return out, []
+
+        cal.analyze = analyze
+        cal.bags = [
+            Path('20261222_143131_steer_c0_s025'),
+            Path('20261222_142132_steer_c0_s025'),
+            Path('20261222_143212_steer_l025_s025'),
+            Path('notes.txt'),
+        ]
+        results = cal.recorded_pairs()
+        assert seen == [(0.0, 0.62), (0.0, 0.62), (0.25, 0.62)]
+        assert set(results) == {(0.0, 0.62), (0.25, 0.62)}
+        # Two straight runs: the one nearer straight stands for them, not the newest.
+        assert results[(0.0, 0.62)][0].curvature == -0.01
+
+    def test_the_calibration_drives_the_straight_pair_three_times(self, st, monkeypatch):
+        cal, _, _, _ = self._calibrator(st, monkeypatch, [], fail_first=set())
+        cal.bags = []
+        cal._board_now = lambda: (-3.5, 0.0)
+        plans = []
+        cal.run_pairs = lambda plan: plans.append(plan) or {}
+        assert cal._calibrate() == 0
+        assert len(plans[0]) == 19 and plans[0][:4] == [(0.0, 0.62)] * 3 + [(0.125, 0.62)]
+
+    def test_the_check_drives_the_straight_pair_three_times(self, st, monkeypatch):
+        # The NeoRacer test car, 2026-12-22: one straight pair read -5.64 deg/m.
+        drifts = iter([1.36, -5.64, 0.70])
+        cal, driven, _, _ = self._calibrator(st, monkeypatch, [''], fail_first=set())
+
+        def analyze(bags):
+            out = []
+            for key, _ in bags:
+                kappa = math.radians(next(drifts)) if key[0] == 0.0 else 0.5 * key[0]
+                out.append((key, (_arc(st, key[0], kappa), _arc(st, key[0], kappa))))
+            return out, []
+
+        graded = []
+        cal.analyze = analyze
+        cal.live_values = lambda: None
+        cal.deg_per_command, cal.report = 18.75, None
+        monkeypatch.setattr(st.steering, 'load', lambda: None)
+        monkeypatch.setattr(st, 'profile_copy', lambda: None)
+        monkeypatch.setattr(st, 'finish_check', lambda log, c, report: graded.extend(c) or 0)
+        assert cal._check() == 0
+        assert driven == [[(0.0, 0.62)] * 3 + [(0.5, 0.62), (-0.5, 0.62)]]
+        drift = next(c for c in graded if c.name == 'straight drift')
+        assert drift.measured == '+0.70 deg/m (left), the middle of +1.36, -5.64, +0.70'
+        assert drift.status == 'PASS'
+
+    def test_a_repeated_run_learns_its_reverse_stretch_once(self, st, monkeypatch):
+        import dataclasses
+
+        cal, _, _, _ = self._calibrator(st, monkeypatch, [], fail_first=set())
+        del cal.analyze
+        cal.laser, cal.reverse_scale = None, {}
+        monkeypatch.setattr(st, 'read_bag', lambda path: path)
+
+        def measure_pair(bag, laser, command):
+            fwd = dataclasses.replace(_arc(st, command, 0.0), lidar_arc_m=1.0)
+            return fwd, dataclasses.replace(fwd, speed=-0.62, lidar_arc_m=0.9)
+
+        monkeypatch.setattr(st, 'measure_pair', measure_pair)
+        done, failed = cal.analyze([((0.0, 0.62), 'bag')] * 3)
+        assert len(done) == 3 and failed == []
+        # All three backed up 10% short at one stretch: a fourth backs up 1/0.9 longer.
+        assert cal.reverse_scale[(0.0, 0.62)] == pytest.approx(1 / 0.9, abs=0.001)
+
+
+class TestStraightRuns:
+    """The straight pair three times, the middle one standing for it (the NeoRacer's play)."""
+
+    def test_the_run_drives_19_pairs_and_the_check_5(self, st):
+        plan = st.with_repeats(
+            st.plan_order(st.COMMANDS, st.DRIVE_MPS) + st.plan_order(st.FAST_COMMANDS, st.FAST_MPS)
+        )
+        assert len(plan) == 19 and plan[:3] == [(0.0, 0.62)] * 3
+        assert plan.count((0.0, 0.75)) == 0
+        check = st.with_repeats(st.plan_order(st.TABLE_CHECK_COMMANDS, st.DRIVE_MPS))
+        assert check == [(0.0, 0.62)] * 3 + [(0.5, 0.62), (-0.5, 0.62)]
+
+    def test_an_odd_count_takes_the_middle(self, st):
+        pairs = [(_arc(st, 0.0, k), _arc(st, 0.0, k)) for k in (0.0237, -0.0450, 0.0122)]
+        assert st.middle_pair(pairs)[0].curvature == 0.0122
+
+    def test_an_even_count_takes_the_one_nearer_straight(self, st):
+        two = [(_arc(st, 0.0, k), _arc(st, 0.0, k)) for k in (0.0237, -0.0450)]
+        assert st.middle_pair(two)[0].curvature == 0.0237
+        lower = [(_arc(st, 0.0, k), _arc(st, 0.0, k)) for k in (0.030, -0.010)]
+        assert st.middle_pair(lower)[0].curvature == -0.010
+        four = [(_arc(st, 0.0, k), _arc(st, 0.0, k)) for k in (-0.070, -0.044, 0.011, 0.037)]
+        assert st.middle_pair(four)[0].curvature == 0.011
+
+    def test_reduce_keeps_single_runs_as_they_are(self, st):
+        single = (_arc(st, 0.25, 0.265), _arc(st, 0.25, 0.304))
+        straight = [(_arc(st, 0.0, k), _arc(st, 0.0, k)) for k in (0.03, -0.01, 0.02)]
+        measured = [((0.25, 0.62), single)] + [((0.0, 0.62), p) for p in straight]
+        reduced = st.reduce_runs(measured)
+        assert reduced[(0.25, 0.62)] is single
+        assert reduced[(0.0, 0.62)][0].curvature == 0.02
+
+    def test_curved_repeats_are_described_per_meter(self, st):
+        pairs = [(_arc(st, 0.25, k), _arc(st, 0.25, k)) for k in (0.265, 0.280)]
+        line = st.repeats_line((0.25, 0.62), pairs, pairs[0])
+        assert line == (
+            'steering +0.25 (left) at 0.62 m/s: 2 runs measured (+0.265, +0.280); '
+            'the one nearer straight, +0.265/m, stands for them.'
+        )
+
+    def test_two_runs_in_the_check_are_named_as_the_one_nearer_straight(self, st):
+        c = st.drift_criterion(0.70, (0.70, -2.58))
+        assert c.measured == '+0.70 deg/m (left), the one nearer straight of +0.70, -2.58'
+
+    def test_check_is_refused_with_bags(self, st, capsys):
+        assert st.main(['--check', '--bags', 'x_steer_c0_s025']) == 2
+        assert 'use one' in capsys.readouterr().err
+
+    def test_runs_text_counts_a_repeated_run_once(self, st):
+        keys = [(0.0, 0.62), (0.0, 0.62), (0.75, 0.62)]
+        assert st.runs_text(keys) == '+0 at 0.62 m/s (2 runs), +0.75 at 0.62 m/s'
 
 
 class TestFullLockPooling:
