@@ -219,8 +219,8 @@ function renderSetup(view) {
   const profile = apps.find((a) => a.id === 'profile');
   if (!setup.complete && profile) {
     const link = document.createElement('a');
-    link.href = NrRoute.app('profile');
-    link.textContent = 'Open Car Profile';
+    link.href = NrRoute.app('profile', 'setup');
+    link.textContent = 'Open Setup';
     note.append(' ', link);
   }
 }

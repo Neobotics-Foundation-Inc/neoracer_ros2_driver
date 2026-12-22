@@ -4,7 +4,9 @@ Car Profile app on port 8092: the car's own page.
 
 The home page lists the car's parts; a click on a part shows what it is,
 its live rate, its calibration and its place on the car. The sidebar leads
-to the handbook (docs/handbook/, rendered by handbook.py).
+to the handbook (docs/handbook/, rendered by handbook.py) and the setup and
+calibration pages, which run `racecar setup car` and `racecar calibrate`
+steps in a pseudo-terminal (pty_job.py), one step at a time.
 
 The model is not in the driver: a .glb in models/car/ under the data root
 is drawn in 3D, and a car without one shows the part list without the 3D
@@ -14,7 +16,8 @@ ROS subscriptions open while a page polls a part and close IDLE_SEC after the
 last poll, so with no page open the app costs no ROS traffic. Firmware and
 link details come from the 8080 home page's /api/about.
 
-Run by scripts/neoracer-profile.service. The page is scripts/profile.html.
+Run by scripts/neoracer-profile.service. The pages are scripts/profile.html,
+profile_handbook.html, profile_setup.html and profile_calibration.html.
 """
 
 from __future__ import annotations
@@ -24,7 +27,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import sys
 import threading
 import time
@@ -36,7 +41,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import handbook  # noqa: E402, I100  sibling scripts, after the path insert
-import pty_job  # noqa: E402, F401  the pages that run a step from the browser
+import pty_job  # noqa: E402
 from neoracer_ros2_driver import apps, car_profile, frames  # noqa: E402
 from neoracer_ros2_driver.check_words import (  # noqa: E402, F401
     check_detail,
@@ -49,6 +54,10 @@ import webui  # noqa: E402
 
 PAGE = HERE / 'profile.html'
 HANDBOOK_PAGE = HERE / 'profile_handbook.html'
+SETUP_PAGE = HERE / 'profile_setup.html'
+CALIBRATION_PAGE = HERE / 'profile_calibration.html'
+CALIBRATE = HERE / 'calibration' / 'calibrate.py'
+CAR_SETUP = HERE / 'car_setup.py'
 # The model: any .glb in models/car/ under the data root; none ships with the driver.
 MODEL_GLOB = '*.glb'
 IDLE_SEC = 10.0
@@ -536,8 +545,148 @@ def handbook_view(name: str) -> dict[str, Any] | None:
 # -- server --
 
 
+# -- setup page --
+
+
+def load_car_setup() -> Any:
+    import car_setup
+
+    return car_setup
+
+
+# -- page wording --
+# The command-line tool keeps its own wording; the page reads the same data.
+
+
+def field_label(label: str) -> str:
+    """Return a setup question's label as the page shows it: no '(label)' notes."""
+    note = re.compile(r' \(label(, optional)?\)$')
+    return note.sub(lambda m: ' (optional)' if m.group(1) else '', label)
+
+
+def setup_view() -> dict[str, Any]:
+    """Return the Setup page tiles: each step's state, detail, time and questions, by group."""
+    cs = load_car_setup()
+    car = cs.Car()
+    by_key = {step.key: step for step in cs.STEPS}
+    groups = []
+    for title, keys in cs.STEP_GROUPS:
+        steps = []
+        for key in keys:
+            step = by_key[key]
+            done, by, detail = cs.evaluate(car, step)
+            fields = [{**f, 'label': field_label(f['label'])} for f in cs.step_fields(car, key)]
+            steps.append({
+                'key': key, 'title': step.title, 'done': done, 'by': by, 'detail': detail,
+                'time': cs.STEP_TIME.get(key, ''), 'fields': fields,
+            })  # fmt: skip
+        groups.append({'title': title, 'steps': steps})
+    return {'groups': groups, 'complete': cs.setup_complete(car.info())}
+
+
+def setup_argv(step: str, values: dict[str, Any]) -> list[str]:
+    """Return the command that runs one step with the popup's answers."""
+    cs = load_car_setup()
+    keys = {k for _, group in cs.STEP_GROUPS for k in group}
+    if step not in keys:
+        raise ValueError(f'no step {step!r}')
+    argv = [sys.executable, str(CAR_SETUP), step]
+    allowed = {f['key'] for f in cs.step_fields(cs.Car(), step)}
+    for key, value in values.items():
+        if key not in allowed:
+            raise ValueError(f'{step} has no field {key!r}')
+        text = str(value)
+        if '\n' in text or len(text) > 200:
+            raise ValueError(f'{key}: one short line')
+        argv += ['--set', f'{key}={text}']
+    return argv
+
+
+# -- calibration page --
+
+
+def load_calibrate() -> Any:
+    sys.path.insert(0, str(HERE / 'calibration'))
+    import calibrate
+
+    return calibrate
+
+
+def progress_path() -> Path:
+    runtime = Path(f'/run/user/{os.getuid()}')
+    folder = runtime if runtime.is_dir() else Path('/tmp')  # noqa: S108
+    return folder / 'racecar-cal-progress.jsonl'
+
+
+def tile_state(state: str, stamp: str, result: dict[str, Any] | None) -> str:
+    """
+    Return a calibration tile's state.
+
+    valid: calibrated and its check passed after the last write; failed: the
+    last check after it failed; unchecked: calibrated with no check since;
+    open: not calibrated on this car.
+    """
+    if state != 'calibrated':
+        return 'open'
+    if not result or str(result.get('time', '')) < stamp:
+        return 'unchecked'
+    return 'valid' if result.get('result') in ('PASS', 'WARN') else 'failed'
+
+
+def calibration_view() -> dict[str, Any]:
+    cal = load_calibrate()
+    results = (
+        car_profile.read_yaml(car_profile.profile_dir() / 'car.yaml').get('calibration') or {}
+    )
+    steps = []
+    for step, (key, state, detail) in zip(cal.STEPS, cal.status_rows(config_dir()), strict=True):
+        result = results.get(key)
+        # Long lists (the steering table) stay off the tile.
+        values = {
+            k: v
+            for k, v in cal.step_values(step).items()
+            if not isinstance(v, list) or len(v) <= 3
+        }
+        steps.append({
+            'key': key, 'label': step.label, 'state': tile_state(state, detail, result),
+            'detail': detail, 'result': result, 'check': bool(step.check),
+            'optional': step.optional, 'position': step.position, 'values': values,
+        })  # fmt: skip
+    return {'steps': steps}
+
+
+def calibration_argv(step: str, mode: str) -> list[str]:
+    cal = load_calibrate()
+    if step not in cal.STEP_KEYS:
+        raise ValueError(f'no step {step!r}')
+    if mode == 'check':
+        if not next(s for s in cal.STEPS if s.key == step).check:
+            raise ValueError(f'{step} has no check')
+        return [sys.executable, str(CALIBRATE), 'check', step]
+    if mode != 'calibrate':
+        raise ValueError(f'no mode {mode!r}')
+    return [sys.executable, str(CALIBRATE), step, '--verify']
+
+
+def read_progress(since: int, path: Path | None = None) -> dict[str, Any]:
+    """Return the progress events from line `since` on, and the next line number."""
+    path = path or progress_path()
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        lines = []
+    events = []
+    for line in lines[since:]:
+        try:
+            events.append(json.loads(line))
+        except ValueError:
+            continue
+    return {'events': events, 'next': len(lines)}
+
+
 class Handler(webui.AppHandler):
     live: Live | None = None
+    job = pty_job.PtyJob()
     cache = 'no-store'
 
     def do_GET(self) -> None:  # noqa: N802
@@ -559,6 +708,18 @@ class Handler(webui.AppHandler):
                             'aliases': ALIASES,
                             'structures': {k: v[0] for k, v in STRUCTURES.items()},
                             'extra': list(NOT_IN_MODEL)})  # fmt: skip
+        elif path == '/setup':
+            self.page(SETUP_PAGE)
+        elif path == '/api/setup':
+            self.send_json({**setup_view(), 'job': self.job.state(int(q.get('since', 0)))})
+        elif path == '/calibration':
+            self.page(CALIBRATION_PAGE)
+        elif path == '/api/calibration':
+            self.send_json({**calibration_view(), 'job': self.job.state(int(q.get('since', 0)))})
+        elif path == '/api/calibration/progress':
+            self.send_json(read_progress(int(q.get('since', 0))))
+        elif path == '/api/setup/job':
+            self.send_json(self.job.state(int(q.get('since', 0))))
         elif path == '/api/handbook':
             self.send_json({'pages': handbook_menu()})
         elif path == '/handbook' or path == '/handbook/':
@@ -580,12 +741,52 @@ class Handler(webui.AppHandler):
             self.send(404, b'not found', 'text/plain')
 
     def do_POST(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
         # Only a page this app sent may post: a request with no Origin gets
         # 403 too, since nothing here is for a script.
         if not webui.same_origin(self.headers.get('Origin'), self.headers.get('Host')):
             self.send_json({'ok': False, 'message': 'Not allowed from this page.'}, 403)
             return
-        self.send(404, b'not found', 'text/plain')
+        try:
+            body = self.read_json()
+            if path == '/api/setup/run':
+                step = str(body.get('step', ''))
+                argv = setup_argv(step, dict(body.get('values') or {}))
+                if not self.job.start(argv, step):
+                    self.send_json({'ok': False, 'message': 'Another step is running.'}, 409)
+                    return
+                self.send_json({'ok': True})
+            elif path == '/api/calibration/run':
+                step, mode = str(body.get('step', '')), str(body.get('mode', 'calibrate'))
+                argv = calibration_argv(step, mode)
+                progress = progress_path()
+                if self.job.running:
+                    self.send_json({'ok': False, 'message': 'Another step is running.'}, 409)
+                    return
+                progress.write_text('')
+                if not self.job.start(
+                    argv, f'{mode}:{step}', {'RACECAR_CAL_PROGRESS': str(progress)}
+                ):
+                    self.send_json({'ok': False, 'message': 'Another step is running.'}, 409)
+                    return
+                self.send_json({'ok': True})
+            elif path == '/api/setup/input':
+                ok = self.job.send(str(body.get('text', '')))
+                self.send_json({'ok': ok}, 200 if ok else 409)
+            elif path == '/api/setup/stop':
+                self.job.stop()
+                self.send_json({'ok': True})
+            elif path == '/api/setup/done':
+                cs = load_car_setup()
+                step = str(body.get('step', ''))
+                if step not in cs.STEP_KEYS:
+                    raise ValueError(f'no step {step!r}')
+                cs.mark(cs.Car(), step, 'user')
+                self.send_json({'ok': True})
+            else:
+                self.send(404, b'not found', 'text/plain')
+        except (ValueError, TypeError) as exc:
+            self.send_json({'ok': False, 'message': str(exc)}, 400)
 
     def _model(self) -> None:
         model = model_file()

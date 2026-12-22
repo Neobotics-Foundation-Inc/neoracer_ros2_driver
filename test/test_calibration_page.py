@@ -1,4 +1,13 @@
-"""Calibration page support: expected ranges, the refusal before a write, calibrate --verify."""
+"""
+Calibration page support: ranges, progress events, --verify, the page.
+
+The expected ranges and the refusal before a write, the progress events,
+calibrate --verify, and the page's view and commands.
+
+Ported from upstream's test_calibration_page.py at v0.9.3 with the NeoRacer's
+steps (lidar, odom, steering, dynamics) and ranges; no IMU, magnetometer or
+camera cases.
+"""
 
 import json
 from pathlib import Path
@@ -18,6 +27,11 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture
 def ex():
     return load_script('expected')
+
+
+@pytest.fixture
+def pg():
+    return load_script('progress')
 
 
 class TestExpected:
@@ -80,6 +94,27 @@ def test_a_value_outside_its_range_is_not_written(car_profile_dir):
     assert not frames.exists()
     cc.update_local_values('frames', {'laser_yaw_deg': 0.5}, 'test')
     assert 'laser_yaw_deg: 0.5' in frames.read_text()
+
+
+class TestProgress:
+    def test_off_without_the_file(self, pg, monkeypatch, tmp_path):
+        monkeypatch.delenv(pg.PROGRESS_FILE, raising=False)
+        pg.emit('stage', index=0)
+        assert not pg.enabled()
+
+    def test_lines(self, pg, monkeypatch, tmp_path):
+        path = tmp_path / 'p.jsonl'
+        monkeypatch.setenv(pg.PROGRESS_FILE, str(path))
+        pg.emit('stage', index=1, total=6)
+        pg.plot('t', [{'name': 'a', 'points': [[i, i] for i in range(1000)]}], x='x', y='y')
+        events = [json.loads(line) for line in path.read_text().splitlines()]
+        assert events[0]['kind'] == 'stage' and events[0]['total'] == 6
+        points = events[1]['series'][0]['points']
+        assert len(points) == pg.MAX_POINTS and points[-1] == [999, 999]
+
+    def test_spread(self, pg):
+        assert pg.spread([[1.0, 0.0], [3.0, 0.0]]) == pytest.approx([1.41421356, 0.0])
+        assert pg.spread([[1.0, 2.0]]) == [0.0, 0.0]
 
 
 def test_still_reading_skips_images():
@@ -212,3 +247,66 @@ class TestVerify:
         assert cal.verify_step(self.step(cal)) == 1
         out = capsys.readouterr().out
         assert 'calibrate_lidar.py is not in this driver yet; nothing to run.' in out
+
+
+class TestPage:
+    @pytest.fixture
+    def pa(self):
+        return load_script('profile_app')
+
+    def test_tile_state(self, pa):
+        assert pa.tile_state('default', 'x', None) == 'open'
+        assert pa.tile_state('calibrated', '2026-11-20 10:00', None) == 'unchecked'
+        old = {'result': 'PASS', 'time': '2026-11-19 10:00'}
+        assert pa.tile_state('calibrated', '2026-11-20 10:00', old) == 'unchecked'
+        new = {'result': 'PASS', 'time': '2026-11-20 10:05'}
+        assert pa.tile_state('calibrated', '2026-11-20 10:00', new) == 'valid'
+        assert (
+            pa.tile_state('calibrated', '2026-11-20 10:00', {**new, 'result': 'FAIL'}) == 'failed'
+        )
+
+    def test_argv(self, pa):
+        assert pa.calibration_argv('odom', 'calibrate')[-2:] == ['odom', '--verify']
+        assert pa.calibration_argv('lidar', 'check')[-2:] == ['check', 'lidar']
+        with pytest.raises(ValueError):
+            pa.calibration_argv('dynamics', 'check')
+        with pytest.raises(ValueError):
+            pa.calibration_argv('nope', 'calibrate')
+
+    def test_read_progress(self, pa, tmp_path):
+        path = tmp_path / 'p.jsonl'
+        path.write_text('{"kind": "stage"}\nnot json\n{"kind": "plot"}\n')
+        got = pa.read_progress(0, path)
+        assert [e['kind'] for e in got['events']] == ['stage', 'plot'] and got['next'] == 3
+        assert pa.read_progress(2, path)['events'] == [{'kind': 'plot'}]
+        assert pa.read_progress(0, tmp_path / 'none')['next'] == 0
+
+    def test_view_reads_the_profile(self, pa, car_profile_dir):
+        # The tiles follow car.yaml and the profile's files, as racecar calibrate
+        # status does: open, then unchecked once a value is written, then valid
+        # once a check after that write passed.
+        assert all(s['state'] == 'open' for s in pa.calibration_view()['steps'])
+        (car_profile_dir / 'params').mkdir(parents=True)
+        (car_profile_dir / 'params' / 'frames.yaml').write_text('laser_yaw_deg: 0.4\n')
+        lidar = pa.calibration_view()['steps'][0]
+        assert lidar['key'] == 'lidar' and lidar['state'] == 'unchecked'
+        assert lidar['values'] == {'laser_yaw_deg': 0.4} and lidar['result'] is None
+        (car_profile_dir / 'car.yaml').write_text(
+            'calibration:\n  lidar: {result: PASS, time: "2999-01-01 00:00", detail: ""}\n'
+        )
+        lidar = pa.calibration_view()['steps'][0]
+        assert lidar['state'] == 'valid' and lidar['result']['result'] == 'PASS'
+
+    def test_expected_column_shows_the_fail_band(self):
+        # The NeoRacer's ranges have a fail band only, so the results table
+        # shows it where upstream's shows the warn band.
+        page = (ROOT / 'scripts' / 'profile_calibration.html').read_text()
+        assert 'const band = r.warn || r.fail;' in page
+        assert '<td>${esc(expectedText(r))}</td>' in page
+
+    def test_every_tool_emits_a_plot(self):
+        tools = ROOT / 'scripts' / 'calibration'
+        tools_with_plots = ('calibrate_lidar', 'calibrate_odom', 'calibrate_steering',
+                            'calibrate_dynamics')  # fmt: skip
+        for name in tools_with_plots:
+            assert 'progress.plot(' in (tools / f'{name}.py').read_text(), name
