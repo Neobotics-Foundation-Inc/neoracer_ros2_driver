@@ -1197,9 +1197,11 @@ Commands:
                                       against the lidar; you drive the car
                                       with the handset, mode switch UP
                                       (manual)
-                          steering    steering trim, set in the ESP32
-                                      firmware (trim set), with a copy in the
-                                      car profile; the car drives itself
+                          steering    steering trim (straight at steering 0),
+                                      set in the ESP32 firmware (trim set)
+                                      with a copy in the car profile, and
+                                      curvature per command, against the
+                                      lidar; the car drives itself
                           dynamics    steering angles, servo time, speeds
                                       and stop distances for the simulator;
                                       the car drives itself; no check
@@ -1213,6 +1215,9 @@ Commands:
                         on this car, when, and the stored values.
                         `racecar calibrate check [steps]` verifies each
                         calibration against the live sensors.
+                        `racecar calibrate STEP --verify` runs one step,
+                        restarts teleop and runs its check; a failed
+                        check puts the previous values back.
                         To prepare a car: calibrate, restart teleop, then
                         run the check.
     source              Source the workspace overlay into the current shell.
@@ -1406,7 +1411,7 @@ _racecar_complete() {
 
     case "$sub" in
         calibrate)
-            COMPREPLY=( $(compgen -W "status check lidar odom steering dynamics --help" -- "$cur") )
+            COMPREPLY=( $(compgen -W "status check lidar odom steering dynamics --verify --help" -- "$cur") )
             ;;
         status)
             COMPREPLY=( $(compgen -W "--quick --json --strict --section --window --help" -- "$cur") )
