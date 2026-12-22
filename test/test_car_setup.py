@@ -1,11 +1,13 @@
 """
 scripts/car_setup.py: the guided first setup (`racecar setup car`).
 
-Ported from upstream's test_car_setup.py at v0.9.3 (the .16 and .17 cases)
+Ported from upstream's test_car_setup.py at v0.9.3 (the .16, .17 and .21 cases)
 with the NeoRacer's step list: no car number, hostname change, NVMe, ESC,
 camera firmware or eth0 address, so those cases are not here. The checks that
 read a NeoRacer counterpart (the board's firmware, the student library, the
-device rows, the calibration steps) have their own cases.
+device rows, the calibration steps) have their own cases. The Setup page
+support (the step fields, --set and the step lock) is upstream's .21 without
+the firmware download, the flashing tool and the reboot from the page.
 """
 
 import json
@@ -329,3 +331,101 @@ def test_open_step_prints_its_handbook_link(cs, car_profile_dir, capsys, monkeyp
     cs.run_step(cs.Car(), step)
     out = capsys.readouterr().out
     assert 'Handbook: http://neoracer.local:8092/handbook/installation#hardware' in out
+
+
+class TestPageSupport:
+    def test_set_answers_replace_prompts(self, cs, monkeypatch, capsys):
+        monkeypatch.setattr(cs, 'ANSWERS', {'name': 'bill'})
+        monkeypatch.setattr('builtins.input', lambda prompt='': pytest.fail('asked'))
+        assert cs.ask('Car name', 'x', 'name') == 'bill'
+        assert 'Car name: bill' in capsys.readouterr().out
+
+    def test_main_parses_set(self, cs, car_profile_dir, monkeypatch):
+        write_car(car_profile_dir, {'name': 'bill'})
+        monkeypatch.setattr(cs, 'ANSWERS', {})
+        monkeypatch.setattr(cs, 'run_step', lambda car, step: 0)
+        assert cs.main(['record', '--set', 'motor=M', '--set', 'note=a=b']) == 0
+        assert cs.ANSWERS == {'motor': 'M', 'note': 'a=b'}
+
+    def test_step_lock(self, cs, tmp_path):
+        path = tmp_path / 'lock'
+        with cs.step_lock('hardware', path):
+            assert 'hardware' in path.read_text()
+            with pytest.raises(cs.Busy, match='hardware'):
+                with cs.step_lock('firmware', path):
+                    pass
+        with cs.step_lock('firmware', path):
+            pass
+
+    def test_a_held_lock_stops_the_step(self, cs, car_profile_dir, tmp_path, monkeypatch, capsys):
+        # The page and the command line share the lock: a step started on one
+        # ends at once on the other and names what runs.
+        write_car(car_profile_dir, {'name': 'bill'})
+        path = tmp_path / 'lock'
+        monkeypatch.setattr(cs, 'lock_path', lambda: path)
+        step = cs.Step(
+            'hardware', 'Hardware connection check', lambda car: cs.Result(True, ''),
+            lambda car: pytest.fail('ran under another step'),
+        )  # fmt: skip
+        monkeypatch.setattr(cs, 'STEPS', (step,))
+        with cs.step_lock('extras', path):
+            assert cs.run_step(cs.Car(), step) == 1
+        assert 'Another setup step is running: extras' in capsys.readouterr().out
+
+    def test_groups_cover_every_step_but_calibration(self, cs):
+        keys = [k for _, group in cs.STEP_GROUPS for k in group]
+        assert sorted(keys) == sorted(k for k in cs.STEP_KEYS if k != 'calibration')
+        assert all(k in cs.STEP_TIME for k in keys)
+        # Upstream's storage and drive train groups hold the NVMe and ESC steps.
+        assert [t for t, _ in cs.STEP_GROUPS] == [
+            'Identity and network', 'Hardware', 'Firmware and software', 'Car details',
+            'Health and finish',
+        ]  # fmt: skip
+
+    def test_fields(self, cs, car_profile_dir):
+        write_car(car_profile_dir, {'name': 'bill', 'nickname': 'Bill', 'record': {'motor': 'M'}})
+        car = cs.Car()
+        assert [f['key'] for f in cs.step_fields(car, 'identity')] == ['name', 'nickname']
+        record = {f['key']: f['value'] for f in cs.step_fields(car, 'record')}
+        assert list(record) == [k for k, _, _ in cs.RECORD_FIELDS]
+        assert record['motor'] == 'M' and record['battery'] == '3S LiPo'
+        fields = cs.step_fields(car, 'measurements')
+        assert fields[0] == {
+            'key': 'stock', 'label': 'Keep the stock geometry', 'value': 'y', 'kind': 'yes-no'
+        }  # fmt: skip
+        assert [f['key'] for f in fields[1:]] == [k for k, _ in cs.MEASURED_FRAMES]
+        assert all(f['kind'] == 'number' and f['value'] for f in fields[1:])
+        no_questions = (
+            'hardware', 'access_point', 'reboot', 'firmware', 'extras', 'health', 'finish'
+        )  # fmt: skip
+        for key in no_questions:
+            assert cs.step_fields(car, key) == [], key
+
+    def test_answers_feed_the_steps(self, cs, car_profile_dir, monkeypatch):
+        # The page's answers reach the identity, geometry and record steps by
+        # field key, so none of them prompts.
+        write_car(car_profile_dir, {'name': 'neoracer'})
+        monkeypatch.setattr('builtins.input', lambda prompt='': pytest.fail('asked'))
+        monkeypatch.setattr(cs, 'ANSWERS', {'name': 'bill', 'nickname': 'Bill'})
+        assert cs.run_identity(cs.Car()) == 0
+        assert read_car(car_profile_dir)['nickname'] == 'Bill'
+        monkeypatch.setattr(cs, 'ANSWERS', {'stock': 'y'})
+        assert cs.run_measurements(cs.Car()) == 0
+        assert read_car(car_profile_dir)['setup']['measurements']['note'] == 'stock'
+        monkeypatch.setattr(cs, 'ANSWERS', {k: 'x' for k, _, _ in cs.RECORD_FIELDS})
+        assert cs.run_record(cs.Car()) == 0
+        assert read_car(car_profile_dir)['record']['lidar'] == 'x'
+
+    def test_reboot_and_firmware_run_nothing(self, cs, monkeypatch, capsys):
+        # Upstream's page reboots the car through a hidden answer, and its
+        # firmware step downloads a release and flashes the board. The
+        # NeoRacer's reboot step prints the command and its firmware step reads
+        # the board's version; neither runs a command or asks for the password.
+        monkeypatch.setattr(cs.subprocess, 'run', lambda *a, **k: pytest.fail('ran a command'))
+        monkeypatch.setattr(cs, 'ANSWERS', {'reboot': 'yes'})
+        assert cs.run_reboot(cs.Car()) == 0
+        assert 'Run: sudo reboot' in capsys.readouterr().out
+        assert cs.step_fields(cs.Car(), 'reboot') == []
+        assert cs.run_firmware(FakeCar(cs, about={'firmware': 'ProjectVer=V1.2, Proto=1.1'})) == 0
+        for name in ('firmware_release', 'checksum_ok', 'download'):
+            assert not hasattr(cs, name), name

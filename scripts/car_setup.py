@@ -14,7 +14,10 @@ The state lives in the car profile's car.yaml under `setup:` (step: when, and
 whether the check or the operator closed it); the car record under `record:`.
 The 8080 apps page shows how many steps are open and locks nothing on them.
 Upstream's page keeps every app outside the Core group closed until every step
-is done; the NeoRacer's does not.
+is done; the NeoRacer's does not. The Setup page of the Car Profile app
+(profile_app.py) runs the same steps from a browser: --set answers a step's
+questions, and the step lock keeps one step at a time between the page and
+the command line.
 
 Upstream's checklist also sets a car number and the hostname, sets up an NVMe
 drive, checks the ESC and flashes the board and camera firmware. The NeoRacer
@@ -26,15 +29,19 @@ never flashed.
     racecar setup car status      the checklist only
     racecar setup car STEP        run one step
     racecar setup car done STEP   mark a step done
+    racecar setup car STEP --set KEY=VALUE   run one step with an answer
 """
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import socket
@@ -170,7 +177,15 @@ def update_car(values: dict[str, Any]) -> Path:
     )
 
 
-def ask(prompt: str, default: str = '') -> str:
+# Answers from the command line (--set KEY=VALUE), by field key; a step asks
+# only for what is not here.
+ANSWERS: dict[str, str] = {}
+
+
+def ask(prompt: str, default: str = '', key: str = '') -> str:
+    if key in ANSWERS:
+        print(f'{prompt}: {ANSWERS[key]}')
+        return ANSWERS[key]
     shown = f' [{default}]' if default else ''
     try:
         answer = input(f'{prompt}{shown}: ').strip()
@@ -301,8 +316,8 @@ def check_finish(car: Car) -> Result:
 
 def run_identity(car: Car) -> int:
     info = car.info()
-    name = ask('Car name', str(info.get('name') or car_profile.car_info()['name']))
-    nickname = ask('Nickname (optional)', str(info.get('nickname') or ''))
+    name = ask('Car name', str(info.get('name') or car_profile.car_info()['name']), 'name')
+    nickname = ask('Nickname (optional)', str(info.get('nickname') or ''), 'nickname')
     update_car({'name': name, 'nickname': nickname})
     return 0
 
@@ -352,11 +367,11 @@ def run_measurements(car: Car) -> int:
     print('Stock geometry:')
     for key, label in MEASURED_FRAMES:
         print(f'  {label}: {stock.get(key)}')
-    keep = ask('Keep the stock geometry? (y/n)', 'y').lower().startswith('y')
+    keep = ask('Keep the stock geometry? (y/n)', 'y', 'stock').lower().startswith('y')
     if not keep:
         changed = {}
         for key, label in MEASURED_FRAMES:
-            raw = ask(label, str(stock.get(key)))
+            raw = ask(label, str(stock.get(key)), key)
             try:
                 value = float(raw)
             except ValueError:
@@ -385,7 +400,8 @@ def run_racecar_health(car: Car) -> int:
 def run_record(car: Car) -> int:
     record = car.info().get('record') or {}
     values = {
-        key: ask(label, str(record.get(key) or default)) for key, label, default in RECORD_FIELDS
+        key: ask(label, str(record.get(key) or default), key)
+        for key, label, default in RECORD_FIELDS
     }
     update_car({'record': values})
     return 0
@@ -417,6 +433,55 @@ STEPS: tuple[Step, ...] = (
     Step('finish', 'Profile backup', check_finish, run_finish),
 )
 STEP_KEYS = [s.key for s in STEPS]
+# The Car Profile Setup page: tiles in these groups. Sensor calibration has
+# its own page. Upstream's storage and drive train groups hold the NVMe and
+# ESC steps, which the NeoRacer does not have.
+STEP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ('Identity and network', ('identity', 'access_point', 'reboot')),
+    ('Hardware', ('hardware',)),
+    ('Firmware and software', ('firmware', 'extras')),
+    ('Car details', ('measurements', 'record')),
+    ('Health and finish', ('health', 'finish')),
+)
+# About how long each step takes, shown before it runs. The access point,
+# reboot and firmware steps print what to do or read a version, so they are
+# short here; upstream's reboot and flash the board.
+STEP_TIME = {
+    'identity': 'about 5 seconds',
+    'hardware': 'about 10 seconds',
+    'access_point': 'about 5 seconds',
+    'reboot': 'about 5 seconds',
+    'firmware': 'about 5 seconds',
+    'extras': '2 to 5 minutes',
+    'measurements': 'about 10 minutes with a tape measure',
+    'record': 'about 5 minutes',
+    'health': 'about 2 minutes',
+    'finish': 'about 10 seconds',
+}
+
+
+def field(key: str, label: str, value: Any, kind: str = 'text') -> dict[str, str]:
+    return {'key': key, 'label': label, 'value': '' if value is None else str(value), 'kind': kind}
+
+
+def step_fields(car: Car, key: str) -> list[dict[str, str]]:
+    """Return the questions a step asks, with current values; kind: text, number, yes-no."""
+    info = car.info()
+    if key == 'identity':
+        return [
+            field('name', 'Car name', info.get('name') or car_profile.car_info()['name']),
+            field('nickname', 'Nickname (optional)', info.get('nickname')),
+        ]
+    if key == 'record':
+        record = info.get('record') or {}
+        return [field(k, label, record.get(k) or default) for k, label, default in RECORD_FIELDS]
+    if key == 'measurements':
+        from neoracer_ros2_driver.frames import load_frames
+
+        stock = load_frames(config_dir())
+        keep = field('stock', 'Keep the stock geometry', 'y', 'yes-no')
+        return [keep] + [field(k, label, stock.get(k), 'number') for k, label in MEASURED_FRAMES]
+    return []
 
 
 # -- state ------------------------------------------------------------------------
@@ -504,9 +569,46 @@ def handbook_url(key: str) -> str:
     return f'http://{host}.local:{apps.port("profile")}/handbook/installation#{key}'
 
 
+def lock_path() -> Path:
+    runtime = os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
+    folder = Path(runtime) if Path(runtime).is_dir() else Path('/tmp')  # noqa: S108
+    return folder / 'racecar-setup.lock'
+
+
+class Busy(Exception):
+    """Another setup step holds the lock; the message names it."""
+
+
+@contextmanager
+def step_lock(key: str, path: Path | None = None) -> Iterator[None]:
+    """Hold the setup lock while a step runs; raise Busy when another step has it."""
+    path = path or lock_path()
+    with open(path, 'a+') as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.seek(0)
+            raise Busy(f.read().strip() or 'another step') from None
+        f.seek(0)
+        f.truncate()
+        f.write(f'{key} (started {datetime.now():%H:%M})')
+        f.flush()
+        try:
+            yield
+        finally:
+            f.seek(0)
+            f.truncate()
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
 def run_step(car: Car, step: Step) -> int:
     print(f'\n=== {STEPS.index(step) + 1}/{len(STEPS)} {step.title} ===')
-    code = step.run(car)
+    try:
+        with step_lock(step.key):
+            code = step.run(car)
+    except Busy as exc:
+        print(f'Another setup step is running: {exc}')
+        return 1
     fresh = Car(car.run)
     done, _, detail = evaluate(fresh, step)
     print(f'{step.title}: ' + ('done' if done else 'open') + (f' ({detail})' if detail else ''))
@@ -541,7 +643,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument('action', nargs='?', default='', help='status, done, or a step name')
     parser.add_argument('step', nargs='?', default='', help='with done: the step to mark')
+    parser.add_argument(
+        '--set',
+        action='append',
+        default=[],
+        metavar='KEY=VALUE',
+        help="an answer to one of the step's questions, by field",
+    )
     args = parser.parse_args(argv)
+    for item in args.set:
+        key, sep, value = item.partition('=')
+        if not sep:
+            parser.error(f'--set needs KEY=VALUE: {item}')
+        ANSWERS[key] = value
     car_profile.ensure_profile()
     car = Car()
     by_key = {s.key: s for s in STEPS}
