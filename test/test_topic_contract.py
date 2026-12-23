@@ -78,8 +78,8 @@ def _sensor(who, source):
 
 
 # The mux subscribes to the RC topics only with rc_authority_enable (off by default).
-MUX_RC = End('mux_node (rc_authority_enable)', 'neoracer_ros2_driver/mux_node.py:277', BE)
-MUX_RC_LINK = End('mux_node (rc_authority_enable)', 'neoracer_ros2_driver/mux_node.py:274', BE)
+MUX_RC = End('mux_node (rc_authority_enable)', 'neoracer_ros2_driver/mux_node.py:283', BE)
+MUX_RC_LINK = End('mux_node (rc_authority_enable)', 'neoracer_ros2_driver/mux_node.py:280', BE)
 
 
 def _dash(name, script, line, note='', reliability=BE):
@@ -101,26 +101,26 @@ def _overview(line):
 CAMERA_READERS = (
     End(LIB, 'library/real/camera_real.py:96 (depth 1, on the first read)', BE),
     _dash('camlabel', 'camlabel', 79),
-    _dash('linefollow', 'linefollow', 180),
+    _dash('linefollow', 'linefollow', 181),
     _dash('pursuit', 'pursuit', 123),
     _dash('smartfollow', 'smartfollow', 296),
-    _dash('webteleop', 'teleop', 212),
+    _dash('webteleop', 'teleop', 213),
     End('inference_node', 'neoracer_ros2_driver/inference_node.py:281', BE),
     _overview(65),
 )
 ODOM_READERS = (
     _dash('eps', 'eps', 426),
-    _dash('linefollow', 'linefollow', 181),
+    _dash('linefollow', 'linefollow', 182),
     _dash('smartfollow', 'smartfollow', 295),
-    _dash('webteleop', 'teleop', 221),
-    _dash('wallfollow', 'wallfollow', 104),
+    _dash('webteleop', 'teleop', 222),
+    _dash('wallfollow', 'wallfollow', 105),
 )
 SCAN_READERS = (
     End(LIB, 'library/real/lidar_real.py:49 (qos_profile_sensor_data)', BE),
     _dash('eps', 'eps', 425),
     _dash('smartfollow', 'smartfollow', 294),
-    _dash('webteleop', 'teleop', 220),
-    _dash('wallfollow', 'wallfollow', 103),
+    _dash('webteleop', 'teleop', 221),
+    _dash('wallfollow', 'wallfollow', 104),
     _overview(66),
     End(
         'racecar health shake and poke',
@@ -189,7 +189,7 @@ TABLE = (
         publishers=(End('controller_node', f'{CONTROLLER}:302', REL),),
         subscribers=(
             End(LIB, 'library/real/controller_real.py:88 (depth 1)', REL),
-            End('mux_node', 'neoracer_ros2_driver/mux_node.py:268', BE),
+            End('mux_node', 'neoracer_ros2_driver/mux_node.py:274', BE),
             End('gamepad_node', 'neoracer_ros2_driver/gamepad_node.py:54', BE),
         ),
         evidence=(
@@ -220,7 +220,7 @@ TABLE = (
         subscribers=(
             End(LIB, PHYSICS, BE),
             _overview(67),
-            _dash('webteleop', 'teleop', 223, 'qos_profile_sensor_data, raw'),
+            _dash('webteleop', 'teleop', 224, 'qos_profile_sensor_data, raw'),
             End(
                 'racecar health shake and poke',
                 'scripts/health_watch.py:249 (qos_profile_sensor_data)',
@@ -243,7 +243,7 @@ TABLE = (
         publishers=(End('controller_node', f'{CONTROLLER}:303', BE),),
         subscribers=(
             End(LIB, PHYSICS, BE),
-            _dash('webteleop', 'teleop', 223, 'qos_profile_sensor_data, raw'),
+            _dash('webteleop', 'teleop', 224, 'qos_profile_sensor_data, raw'),
         ),
         evidence=(
             (CONTROLLER, "create_publisher(MagneticField, '/mag', qos_profile_sensor_data)"),
@@ -265,8 +265,8 @@ TABLE = (
         publishers=(End('controller_node', f'{CONTROLLER}:276', REL),),
         subscribers=(
             End(LIB, 'library/real/physics_real.py:82 (depth 10)', REL),
-            _dash('webteleop', 'teleop', 227, 'depth 10', REL),
-            End('8080 dashboard', 'scripts/dashboard.py:193 (depth 10)', REL),
+            _dash('webteleop', 'teleop', 228, 'depth 10', REL),
+            End('8080 dashboard', 'scripts/dashboard.py:197 (depth 10)', REL),
             End('battery guard', 'scripts/battery_guard.py:385 (depth 10)', REL),
             End('racecar health', 'scripts/health.py:281 (depth 10)', REL),
         ),
@@ -320,7 +320,7 @@ TABLE = (
             End(LIB, 'library/real/vision_real.py:39 (depth 10)', BE),
             _dash('pursuit', 'pursuit', 124, 'depth 10', REL),
             _dash('smartfollow', 'smartfollow', 297, 'depth 10', REL),
-            _dash('webteleop', 'teleop', 217, 'qos_profile_sensor_data'),
+            _dash('webteleop', 'teleop', 218, 'qos_profile_sensor_data'),
         ),
         evidence=(
             (
@@ -344,8 +344,8 @@ TABLE = (
         ),
         subscribers=(
             End(LIB, 'library/real/telemetry_real.py:38 (depth 10)', BE),
-            End('racecar status', 'scripts/diagnose.py:914 (best effort)', BE),
-            End('8080 dashboard', 'scripts/dashboard.py:175 (depth 10)', REL),
+            End('racecar status', 'scripts/diagnose.py:920 (best effort)', BE),
+            End('8080 dashboard', 'scripts/dashboard.py:179 (depth 10)', REL),
             End('racecar health', 'scripts/health.py:336 (depth 10)', REL),
             End('racecar health shake and poke', 'scripts/health_watch.py:256 (depth 10)', REL),
         ),
@@ -373,7 +373,7 @@ TABLE = (
         '/controller/firmware',
         'std_msgs/msg/String',
         publishers=(End('controller_node', f'{CONTROLLER}:1119 (latched)', REL, TL),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:200 (latched)', REL, TL),),
+        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:204 (latched)', REL, TL),),
         evidence=(
             (CONTROLLER, "create_publisher(String, '/controller/firmware', latched)"),
             (
@@ -410,7 +410,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/slam_real.py:50 (latched)', REL, TL),
             End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:73 (latched)', REL, TL),
-            End('8080 dashboard', 'scripts/dashboard.py:181 (latched)', REL, TL),
+            End('8080 dashboard', 'scripts/dashboard.py:185 (latched)', REL, TL),
             _viewer(397, 'latched', REL, TL),
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:176 (latched)', REL, TL),
         ),
@@ -502,7 +502,7 @@ TABLE = (
         '/drive',
         'ackermann_msgs/msg/AckermannDriveStamped',
         publishers=DRIVE_WRITERS,
-        subscribers=(End('mux_node', 'neoracer_ros2_driver/mux_node.py:270', BE),),
+        subscribers=(End('mux_node', 'neoracer_ros2_driver/mux_node.py:276', BE),),
         evidence=(
             (
                 'neoracer_ros2_driver/mux_node.py',
@@ -516,7 +516,7 @@ TABLE = (
         'std_msgs/msg/String',
         publishers=(
             End(LIB, 'library/real/display_real.py:53 (depth 1)', REL),
-            _dash('webteleop', 'teleop', 228, 'depth 1', REL),
+            _dash('webteleop', 'teleop', 229, 'depth 1', REL),
         ),
         subscribers=(End('led_matrix_node', 'neoracer_ros2_driver/led_matrix_node.py:104', REL),),
         evidence=(
@@ -591,7 +591,7 @@ TABLE = (
         '/gamepad_drive',
         'ackermann_msgs/msg/AckermannDriveStamped',
         publishers=(End('gamepad_node', 'neoracer_ros2_driver/gamepad_node.py:53', BE),),
-        subscribers=(End('mux_node', 'neoracer_ros2_driver/mux_node.py:269', BE),),
+        subscribers=(End('mux_node', 'neoracer_ros2_driver/mux_node.py:275', BE),),
         evidence=(
             (
                 'neoracer_ros2_driver/gamepad_node.py',
@@ -602,7 +602,7 @@ TABLE = (
     Row(
         '/mux_out',
         'ackermann_msgs/msg/AckermannDriveStamped',
-        publishers=(End('mux_node', 'neoracer_ros2_driver/mux_node.py:267', BE),),
+        publishers=(End('mux_node', 'neoracer_ros2_driver/mux_node.py:273', BE),),
         subscribers=(End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:71', BE),),
         evidence=(
             (
@@ -636,7 +636,7 @@ TABLE = (
         '/battery/estimate',
         'diagnostic_msgs/msg/DiagnosticStatus',
         publishers=(End('battery guard', 'scripts/battery_guard.py:384 (latched)', REL, TL),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:186 (latched)', REL, TL),),
+        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:190 (latched)', REL, TL),),
         evidence=(
             (
                 'scripts/battery_guard.py',

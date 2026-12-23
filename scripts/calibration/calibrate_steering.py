@@ -880,6 +880,10 @@ class SteeringCalibrator:
                 if bag is not None:
                     bags.append((key, bag))
                     break
+                # Something else held the car: the operator says when to run it again.
+                if self.driver.refused:
+                    read_prompt('Press Enter to run again: ')
+                    continue
                 # No flip within the wait ends the step; a stop runs the pair again.
                 if self.driver.timed_out:
                     raise ArmTimeout

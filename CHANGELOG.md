@@ -27,6 +27,9 @@ All notable changes to this project. Format: Keep a Changelog
 - `racecar calibrate STEP --verify`: calibrate, restart teleop through the sudoers drop-in, run the step's check; a failed check restores the previous values and, for the steering step, names the command that sets the board's trim back. `racecar calibrate check` and `--verify` keep each step's last result in `car.yaml` under `calibration:`.
 - Calibration values outside their expected range (`config/calibration_expected.yaml`: the lidar yaw within 5 deg, the odometry scales within 10%, the board trim within its 5 deg range) are not written.
 - `RACECAR_CAL_PROGRESS` makes the calibration tools write progress events (`scripts/calibration/progress.py`: the stage, the collection, a plot per step and the results); the terminal output is unchanged.
+- The drive lease (`neoracer_ros2_driver/drive_lease.py`, from upstream's 0.9.3): one Jetson source publishes `/drive` at a time. A record in `/run/racecar/drive_lease.json` names the holder with a heartbeat. The record is free once the heartbeat is 1 s old. The first source to take the lease holds it, and a second one is refused with the holder's name. Web Teleop, Line Follow and Wall Follow take it when they start and hold it while they run (`labkit.drive_gate`). `racecar calibrate dynamics` and `racecar calibrate steering` take it for each run and give it back after. The 8080 page holds it for a student program while the library's `drive_pub` node publishes `/drive`: from the start of the program to its end, and in a notebook until its kernel is shut down. The handset's mode switch stays the hardware gate. Of the Jetson's sources, only the lease holder publishes `/drive`.
+- Who drives: the 8080 page's header shows "Driving: X", `GET /api/driver` answers the car's other pages, the Web Teleop, Line Follow and Wall Follow pages say "X is driving." while another source holds the car (`scripts/web/driving.js`), and `racecar status` has a `driving` row under `services` with the holder's name or `nothing`.
+- The mux drops a student program's `/drive` commands (frame `base_link`) while another source holds the drive lease (`drive_lease.ProgramFilter`, read at most every 0.1 s), so a program started second does not drive against the holder.
 
 ### Changed
 - `racecar calibrate status` lists the steering table under the steering step. A calibration bag without `/odom/integrated` is named in the error; the steering and dynamics steps offer the run again.
@@ -42,6 +45,8 @@ All notable changes to this project. Format: Keep a Changelog
 - The 8080 page draws its low-battery banner through the shared `scripts/web/battery.js`, fed from its own status poll, in place of a copy of its own; the words are unchanged.
 - Every page and shared script links `icons.svg` with the asset version, so a new icon shows right after an update; `icons.svg` gains upstream's 0.9.3 icons.
 - `racecar calibrate` restarts teleop through the sudoers drop-in (`sudo -n systemctl restart neoracer-teleop.service`) and no longer says that the restart may ask for a password.
+- The 8080 page does not open a driving app while a student program or a calibration drives; it answers with the holder's name ("Program is driving."). Between apps it asks to stop the running one first, as before.
+- A calibration run refused or cut off by the drive lease is reported with the holder's name ("Web Teleop is driving.") and is not measured; the steering step waits for Enter before it drives that pair again.
 
 ## [0.9.2] - 2026-12-17
 

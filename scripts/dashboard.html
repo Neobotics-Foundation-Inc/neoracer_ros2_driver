@@ -98,6 +98,7 @@
   <h1 class="nr-title">Apps <span class="thin" id="host"></span></h1>
   <span id="clock" aria-label="Car time"></span>
   <div class="nr-meta">
+    <span class="nr-badge ok" id="driver" hidden></span>
     <span class="net">
       <span class="nr-badge off" id="net-pill" role="button" tabindex="0" aria-haspopup="true" aria-expanded="false" hidden></span>
       <div id="net-menu" hidden><table id="net-table"></table></div>
@@ -176,6 +177,7 @@
 </main>
 
 <script src="ui/battery.js?v={{asset}}"></script>
+<script src="ui/driving.js?v={{asset}}"></script>
 <script>
 'use strict';
 const POLL_MS = 3000;

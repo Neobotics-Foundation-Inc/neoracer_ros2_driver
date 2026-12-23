@@ -22,6 +22,10 @@ other way round, so it stays off; config/mux.yaml says what enabling it would
 do.
 
 Upstream's safety-controller override (/mux/override) is not part of this mux.
+
+A student program's /drive commands are dropped while another source holds
+the drive lease (drive_lease.ProgramFilter), so a program started second does
+not drive against it.
 """
 
 from collections.abc import Sequence
@@ -34,6 +38,7 @@ from rclpy.node import Node
 from sensor_msgs.msg import Joy
 from std_msgs.msg import Bool, Float32MultiArray
 
+from .drive_lease import ProgramFilter
 from .params import declare_params
 from .qos import SENSOR_LATEST
 from .spin import run_node
@@ -257,6 +262,7 @@ class MuxNode(Node):
         self._gamepad_stamp = 0.0
 
         self._latest_auto: AckermannDriveStamped | None = None
+        self._programs = ProgramFilter()
         self._auto_stamp = 0.0
 
         self._last_mode = MuxMode.IDLE
@@ -316,6 +322,8 @@ class MuxNode(Node):
         self._gamepad_stamp = time.monotonic()
 
     def _auto_cb(self, msg: AckermannDriveStamped) -> None:
+        if not self._programs.allows(msg.header.frame_id):
+            return
         self._latest_auto = msg
         self._auto_stamp = time.monotonic()
 

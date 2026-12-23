@@ -415,7 +415,7 @@ class TestRunFlow:
         sd = load_script('drive_speed')
         cal.limits = sd.DriveLimits(6.0, 1.0, 1.0)
         left = [(None, False), ('bag', False)]
-        cal.driver = SimpleNamespace(timed_out=False)
+        cal.driver = SimpleNamespace(timed_out=False, refused=False)
         sent = []
 
         def drive(name, segments, prefix='dyn'):
@@ -433,6 +433,28 @@ class TestRunFlow:
         left[:] = [(None, True)]
         with pytest.raises(md.ArmTimeout):
             cal.drive_pairs([(0.0, 0.62)])
+
+    def test_a_refused_run_waits_for_the_operator(self, st, monkeypatch):
+        from types import SimpleNamespace
+
+        cal, _, _, logged = self._calibrator(st, monkeypatch, [], fail_first=set())
+        del cal.drive_pairs
+        cal.dynamics, cal.reverse_scale = {}, {}
+        sd = load_script('drive_speed')
+        cal.limits = sd.DriveLimits(6.0, 1.0, 1.0)
+        prompts = []
+        monkeypatch.setattr(st, 'read_prompt', lambda prompt='': prompts.append(prompt) or '')
+        left = [(None, True), (None, False), ('bag', False)]
+        cal.driver = SimpleNamespace(refused=False, timed_out=False)
+
+        def drive(*args, **kwargs):
+            bag, cal.driver.refused = left.pop(0)
+            return bag
+
+        cal.driver.drive = drive
+        assert cal.drive_pairs([(0.0, 0.62)]) == [((0.0, 0.62), 'bag')]
+        assert prompts == ['Press Enter to run again: ']
+        assert logged.count(st.status_line('The run stopped before the end. It runs again.')) == 1
 
     def test_operator_can_finish_without_them(self, st, monkeypatch):
         plan = [(0.0, 0.62), (0.75, 0.62)]

@@ -17,7 +17,7 @@ one student library serves both cars; see [Topic contract](#topic-contract).
 | `controller_lib` (neoracer_ros2_driver/controller_lib.py) | pure parsing + FlySky-to-Joy mapping (unit-tested) | - |
 | `controller_link` (neoracer_ros2_driver/controller_link.py) | the ESP32 link statistics: lines accepted, parse failures, unknown lines, reconnects, the state frame rate and the longest host-clock gap, as a `DiagnosticStatus` in dictionary form (`controller: esp32 link`; no ROS, unit-tested). The rate sits under the RealSense driver's rate key, so `sysinfo.DIAGNOSTIC_RATE_NAMES` gives `racecar status` and the 8080 page the rate of `/imu/fused`, `/odom` and `/encoder/speed` without a subscription | - |
 | `gamepad_node` (neoracer_ros2_driver/gamepad_node.py) | `/joy` to `/gamepad_drive` | ackermann_msgs |
-| `mux_node` (neoracer_ros2_driver/mux_node.py) | forward fresh `/drive` to `/mux_out`, zero once stale (`autonomy_passthrough`, the default); with it off, gate `/gamepad_drive` (LB) or `/drive` (RB) | - |
+| `mux_node` (neoracer_ros2_driver/mux_node.py) | forward fresh `/drive` to `/mux_out`, zero once stale (`autonomy_passthrough`, the default); with it off, gate `/gamepad_drive` (LB) or `/drive` (RB); drop a student program's `/drive` (frame `base_link`) while another source holds the drive lease | - |
 | `spin` (neoracer_ros2_driver/spin.py) | spins a node on rclpy's `EventsExecutor` where `rclpy.experimental` exists and on the default executor otherwise, which on Humble is always; `mux_node`, `throttle_node` and the controller spin through it | rclpy |
 | `throttle_node` (neoracer_ros2_driver/throttle_node.py) | speed/steer caps, the mapping caps while `/autonomy/status` reports mapping, and `speed_cap`, a clip on the speed of every source at all times (1.0, off); `/mux_out` to `/motor`. A NaN or infinite `/mux_out` value reads as 0, each field on its own (`limits.finite`), and a cap that is not a finite number above 0 is replaced by its default | - |
 | `autonomy_node` (neoracer_ros2_driver/autonomy_node.py) | the one SLAM interface. It reads `/scan`, the localizer's pose (`/pose` from slam_toolbox, `/amcl_pose` from AMCL) and, in localization, `/map`. It publishes `/autonomy/status` (latched, carries the mode the throttle and inference nodes read), `/autonomy/pose` and, for AMCL, `/initialpose`, and serves `/autonomy/save_map`, `/autonomy/autosave` and `/autonomy/global_localization`. Maps go under the data root's `maps/` folder (`~/neoracer_data/maps`; `RACECAR_MAP_ROOT` overrides it). It reads TF and publishes none. The autonomy launch starts it | autonomy, maps, slam_toolbox, nav2_map_server |
@@ -276,12 +276,34 @@ and `/odom`, smartfollow (8085) on all four of those topics at once, linefollow
 `/scan`, `/odom`, `/imu/fused`, `/mag`, `/battery/state` and
 `/edgetpu/inference`. They stay off by default because each holds the camera
 or the GPU for its whole run, and wallfollow, pursuit, eps, smartfollow,
-linefollow, and webteleop all publish `/drive`, where a second publisher
-fights the mux. One at a time, started per session through
+linefollow, and webteleop all publish `/drive`, and the drive lease below
+lets one of them publish at a time. One at a time, started per session through
 `racecar service start <name>`. Autonomy and those six also run one at a
 time, because a driving app beside the localizer or slam_toolbox leaves too
 little CPU. A `racecar map` start, load or resume stops them first
 (`DRIVING_APPS` in `scripts/map_control.py`).
+
+`neoracer_ros2_driver/drive_lease.py` lets one source at a time publish
+`/drive`: a record in `/run/racecar/drive_lease.json` with the holder and a
+heartbeat, free once the heartbeat is 1 s old. `DriveGate` is the check before
+every publish (Web Teleop, Line Follow and Wall Follow, through
+`labkit.drive_gate`); dynamics calibration uses `DriveLease`. The first to take
+it holds it; the second is refused with the holder's name. A source refused or
+cut off while moving stays off until its command is zero. Without the folder
+nothing is enforced; `neoracer-data.service` makes it (`RuntimeDirectory`).
+8080 reads the record for `/api/driver` (the header pill and
+`scripts/web/driving.js`, which shows "X is driving." on the driving pages).
+`racecar status` reads it for its `driving` row. `open_app` reads it so that a
+driving app does not open over a holder that is not an app. Its sampler also
+holds the lease for a student program whose library takes none
+(`drive_lease.ProgramWatch`) while
+its `drive_pub` node publishes `/drive`: from `create_racecar()` until the
+process ends. `mux_node` drops `/drive` messages with frame `base_link` (the
+library's; no driver source uses it) while another source holds the lease
+(`drive_lease.ProgramFilter`, read at most every 0.1 s), so a program started
+second does not drive against the holder. The handset's mode switch in the
+drive board stays the gate on whether the Jetson drives at all. Of the
+Jetson's sources, only the lease holder publishes `/drive`.
 
 A dashboard's tuning lives in the car profile and its logs under the data
 root, never in the tree, so a driver update keeps both. Before the dashboards

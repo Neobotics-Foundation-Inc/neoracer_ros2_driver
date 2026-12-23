@@ -80,7 +80,7 @@ The control pipeline (`gamepad` → `mux` → `throttle` → `/motor`) carries t
 
 Safety and uptime layers:
 
-- **Mux** forwards fresh `/drive` and publishes zero once it is older than `command_timeout_sec` (0.5 s), so a stopped program stops the car. A lost handset does not zero it; see `config/mux.yaml`.
+- **Mux** forwards fresh `/drive` and publishes zero once it is older than `command_timeout_sec` (0.5 s), so a stopped program stops the car. A lost handset does not zero it; see `config/mux.yaml`. While another source holds the [drive lease](#web-dashboard), a student program's commands are dropped, so a program started second does not drive against it.
 - **Watchdog** (`scripts/watchdog.py`) supervises the control and sensor nodes, restarts a dead node, and monitors `/imu/fused` and `/scan` freshness.
 - **Nine systemd units at boot** (`neoracer-{data,teleop,watchdog,dashboard,jupyter,mapview,profile,files,battery-guard}.service`), wired with `BindsTo=`/`Wants=` so the watchdog follows teleop up and down. `neoracer-autonomy.service` runs SLAM on top of teleop on demand. Setup installs it but does not enable it; see [Autonomy: SLAM](#autonomy-slam). `neoracer-terminal.service`, the terminal app on port 8091, is installed the same way and starts from its tile on the 8080 page; see [Terminal app](#terminal-app). nginx on port 80 serves every app at `http://<car>/<name>/`; see [Web dashboard](#web-dashboard). The battery guard, dashboard, map viewer, Car Profile, Files, terminal and watchdog units, the autonomy unit's stop step and the lab dashboard units start through `scripts/ros_exec.sh`, which sources ROS 2 Humble and the workspace.
 - **Battery guard** (`scripts/battery_guard.py`) warns on every terminal, on the 8x8 display and on the 8080 page when the pack voltage is low. It warns only; the board stops the motor by itself below 10.8 V. See [Battery guard](#battery-guard).
@@ -411,6 +411,8 @@ The names come from the `path` field of `config/apps.yaml`. Run
 - **Clock and network**: the bar shows the car's own time and time zone on a window at least 1200 px wide. The network pill names the network the car is on: the name of a WiFi network the car has joined, Ethernet when a wired link is up, Access point when only the hotspot is, or No network. It is green while a link other than the hotspot is up. A click on it lists every Ethernet and WiFi interface with its state and address: the WiFi interface (`wlP1p1s0`, with the hotspot's name), the router link (`nr_eth0`, the board's USB-Ethernet bridge), the lidar link (`usb0`) and the Jetson's RJ45 port, which reads No cable with nothing plugged in. The page reads NetworkManager and `ip` for the pill every 15 s while it is open, and once when a page opens after a quiet spell. On a phone the bar puts the title beside the logo and the badges and buttons on a row under it, on every page the car serves.
 - **System Health** (`/health`): the camera, lidar, IMU and encoder panels, the Jetson's load, temperatures and power, and the battery history.
 
+**Driving.** One Jetson source drives the car at a time: a lab dashboard, a calibration run or a student program (`neoracer_ros2_driver/drive_lease.py`). The header shows which ("Driving: Web Teleop"), and `racecar status` has a `driving` row. The Web Teleop, Line Follow and Wall Follow pages show "X is driving." while another source drives. The 8080 page does not open a driving app while a program or a calibration drives. A student program holds the car from its start to its end, moving or not. A notebook holds it until its kernel is shut down. A program started while something else holds the car does not move it: the mux drops its commands. The handset's mode switch stays the hardware gate. The Jetson drives the car only with the switch DOWN (autonomy), whoever holds the lease.
+
 The page starts and stops services with `sudo -n systemctl`, so it needs the sudoers drop-in `/etc/sudoers.d/neoracer`, which lets the `racecar` user start, stop and restart each `neoracer-*` unit with no password. Setup installs it from `scripts/sudoers.d-neoracer` once `visudo -c` passes. Without it, the page shows "Could not start" and the app's name, and `racecar service logs dashboard` names the missing permission.
 
 **Addresses.** The apps answer only to the car's own addresses: an IP address, `localhost`, the car's hostname, and the hostname with `.local`. To reach the car by another name, such as one in your own DNS, list it in the car profile's `car.yaml` and restart the car:
@@ -447,7 +449,7 @@ racecar service stop camlabel
 racecar service enable camlabel    # only if this car should boot into it
 ```
 
-Starting or restarting one of the six that publish `/drive` first stops any other of them that is running, as the 8080 page does. camlabel runs alongside them.
+Starting or restarting one of the six that publish `/drive` first stops any other of them that is running, as the 8080 page does. camlabel runs alongside them. Web Teleop, Line Follow and Wall Follow take the drive lease when they start. One started while something else holds the lease publishes nothing until the holder lets go, and its page says "X is driving."
 
 `racecar service restart` restarts what is enabled and never promotes a disabled dashboard into a running one, so a field update leaves the car's lab selection alone. `racecar update` also restarts a disabled dashboard that is running, after the enabled units, so it comes back on the new code; a stopped one stays stopped. Both restart at most one of the six that publish `/drive`: while one of them runs, another that is enabled stays stopped.
 
@@ -828,7 +830,7 @@ The car profile's `car.yaml` holds the car's name and nickname, the setup checkl
 
 **No `/scan`.** Confirm the lidar answers: `ping 192.168.8.2`. If it doesn't, the USB-C link should bring up an interface at `192.168.8.1`; see [Networking](#networking-optional). Then read [Checking lidar health](#checking-lidar-health) before concluding the sensor is dead.
 
-**Car won't drive.** The ESP32 follows the Jetson only with the handset's mode switch down (autonomy); with it up, the sticks drive. The mux forwards `/drive` only while it is fresh, so check `ros2 topic echo /mux_out --qos-reliability best_effort` while the program runs. Direction and the m/s mapping are tuned in `config/controller.yaml`.
+**Car won't drive.** The ESP32 follows the Jetson only with the handset's mode switch down (autonomy); with it up, the sticks drive. The mux forwards `/drive` only while it is fresh, so check `ros2 topic echo /mux_out --qos-reliability best_effort` while the program runs. Direction and the m/s mapping are tuned in `config/controller.yaml`. `racecar status` names the drive lease's holder in its `driving` row. While a dashboard or a calibration run holds the lease, the mux drops a student program's commands.
 
 **`/camera/color` won't decode.** The node publishes JPEG-in-`Image`. Confirm the webcam offers MJPG: `v4l2-ctl --list-formats-ext -d /dev/osrbot_usb_cam`.
 

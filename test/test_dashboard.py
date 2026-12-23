@@ -598,6 +598,29 @@ class TestHome:
             ('start', 'neoracer-linefollow.service'),
         ]
 
+    @pytest.fixture
+    def lease(self, tmp_path, monkeypatch):
+        from neoracer_ros2_driver import drive_lease
+
+        monkeypatch.setenv(drive_lease.FOLDER_ENV, str(tmp_path))
+        return lambda owner, name: drive_lease.DriveLease(owner, name, tmp_path)
+
+    @pytest.mark.parametrize('owner, name', [('program', 'Program'), ('nav', 'racecar nav'),
+                                             ('calibration', 'Calibration')])  # fmt: skip
+    def test_a_driving_app_does_not_open_over_a_program(self, dashboard, lease, owner, name):
+        lease(owner, name).take()
+        run = FakeRun({'neoracer-webteleop': 'active'})
+        assert dashboard.open_app('linefollow', run) == (False, f'{name} is driving.')
+        assert run.states['neoracer-webteleop'] == 'active'
+        assert dashboard.open_app('webteleop', run)[0]
+        assert dashboard.open_app('camlabel', run)[0]
+
+    def test_between_apps_the_page_asks_instead(self, dashboard, lease):
+        # An app holds the lease: the page asks to stop it first, as before the lease.
+        lease('webteleop', 'Web Teleop').take()
+        assert dashboard.open_app('linefollow', FakeRun({}))[0]
+        assert dashboard.driver_view() == {'name': 'Web Teleop', 'share': False}
+
     def test_open_running_exclusive_does_nothing(self, dashboard):
         run = FakeRun({'neoracer-wallfollow': 'active'})
         assert dashboard.open_app('wallfollow', run)[0]
@@ -1351,6 +1374,15 @@ class TestBatteryEndpoints:
             'car': dashboard.car_label(dashboard.socket.gethostname(), ''),
         }
 
+    def test_driver_nobody(self, server):
+        status, body = server('GET', '/api/driver', {'Origin': 'http://127.0.0.1:8084'})
+        assert status == 200 and body == {'driver': None}
+        assert server.cors == 'http://127.0.0.1:8084'
+
+    def test_driver_for_another_site_gets_no_cors_header(self, server):
+        status, body = server('GET', '/api/driver', {'Origin': 'http://evil.example'})
+        assert status == 200 and server.cors is None and body == {'driver': None}
+
     def test_about_for_another_site_gets_no_cors_header(self, server):
         status, body = server('GET', '/api/about', {'Origin': 'http://evil.example'})
         assert status == 200 and server.cors is None and body['firmware'] == FIRMWARE
@@ -1668,3 +1700,28 @@ def test_removed_wordings_stay_out(name):
     text = (SCRIPTS / name).read_text()
     for gone in GONE_8080:
         assert gone not in text, (name, gone)
+
+
+class TestDriver:
+    def test_pill_in_the_header(self, dashboard):
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
+        where = [html.index(f'id="{name}"') for name in ('driver', 'net-pill', 'batt-time')]
+        assert where == sorted(where)
+        assert 'ui/driving.js?v=' in html
+
+    def test_the_sampler_watches_for_a_program(self, dashboard):
+        # 8080 holds the lease for a program whose library takes none, while
+        # the library's drive_pub node publishes /drive.
+        from types import SimpleNamespace
+
+        s = dashboard._RateSampler.__new__(dashboard._RateSampler)
+        s._program = SimpleNamespace(ticks=[])
+        s._program.tick = s._program.ticks.append
+        s.get_publishers_info_by_topic = lambda topic: [SimpleNamespace(node_name='drive_pub')]
+        s._find_program()
+        s._watch_program()
+        s.get_publishers_info_by_topic = lambda topic: [SimpleNamespace(node_name='other')]
+        s._find_program()
+        s._watch_program()
+        assert s._program.ticks == [True, False]
+        assert dashboard.PROGRAM_TICK_SEC == dashboard.drive_lease.REFRESH_SEC
