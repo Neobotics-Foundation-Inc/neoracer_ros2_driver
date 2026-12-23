@@ -5,7 +5,8 @@
   3 times). No spin and no back-up: a car cannot turn in place, and a stuck
   car pauses for the operator to drive it free. The tree is in the
   BehaviorTree.CPP v3 form Humble's Nav2 reads: no BTCPP_format attribute and
-  no error code ports.
+  no error code ports, and GoalUpdatedController carries no port, because
+  Humble's node takes none and reads the goal from the blackboard itself.
 -->
 <root main_tree_to_execute="NavigateToPoseCar">
   <BehaviorTree ID="NavigateToPoseCar">
@@ -19,7 +20,7 @@
             <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
           </RecoveryNode>
         </RateController>
-        <GoalUpdatedController goal="{goal}">
+        <GoalUpdatedController>
           <RecoveryNode number_of_retries="1" name="ComputePathToNewGoal">
             <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}"/>
             <ClearEntireCostmap name="ClearGlobalCostmap-NewGoal" service_name="global_costmap/clear_entirely_global_costmap"/>

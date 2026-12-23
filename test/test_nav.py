@@ -195,6 +195,8 @@ class TestConfigs:
         assert 'BTCPP_format' not in tree.getroot().attrib
         assert all('error_code_id' not in el.attrib for el in tree.iter())
         assert {el.tag for el in tree.iter()} <= HUMBLE_BT_TAGS
+        # Humble's GoalUpdatedController takes no port; the goal port is Jazzy's.
+        assert all(not el.attrib for el in tree.iter('GoalUpdatedController'))
 
     def test_speeds_match_the_bridge(self):
         from neoracer_ros2_driver import missions
