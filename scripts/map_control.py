@@ -370,13 +370,15 @@ def _control(action: str) -> None:
         raise MapError(f'sudo systemctl {action} {UNIT} failed: {detail}.{sudo_hint(detail)}')
 
 
-# Lab apps that publish /drive, the `exclusive` ones in config/apps.yaml.
-# Autonomy and these run one at a time, as the apps page keeps them: together
-# they leave no CPU for the localizer or slam_toolbox. Starting mapping or
+# Lab apps that publish /drive themselves (apps.manual_driving_apps: the
+# `exclusive` ones in config/apps.yaml outside the Autonomy group). Autonomy
+# and these run one at a time, as the apps page keeps them: together they
+# leave no CPU for the localizer or slam_toolbox. Starting mapping or
 # localization stops them; the map viewer and the apps page ask first. Camera
-# Label only reads the camera, so it is not among them. /etc/sudoers.d/neoracer
+# Label only reads the camera, so it is not among them, and the Planner drives
+# through the autonomy service, so it stays open. /etc/sudoers.d/neoracer
 # allows stopping them.
-DRIVING_APPS = tuple((f"{a['unit']}.service", a['name']) for a in apps.driving_apps())
+DRIVING_APPS = tuple((f"{a['unit']}.service", a['name']) for a in apps.manual_driving_apps())
 
 
 def running_driving_apps() -> list[str]:
@@ -397,10 +399,8 @@ def stop_driving_apps(out: Out) -> None:
 
 def require_parked() -> None:
     """Refuse while something drives; the driving apps are stopped first instead."""
-    # Upstream reads apps.manual_driving_apps(), which arrives with the Planner.
-    # Until then every driving app is manual.
     found = drive_lease.holder()
-    if found is not None and found.owner not in [a['id'] for a in apps.driving_apps()]:
+    if found is not None and found.owner not in [a['id'] for a in apps.manual_driving_apps()]:
         raise MapError(drive_lease.refused(found))
 
 

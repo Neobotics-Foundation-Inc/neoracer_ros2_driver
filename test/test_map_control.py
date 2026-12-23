@@ -374,6 +374,16 @@ class TestChangeMode:
         assert systemd.states['neoracer-linefollow.service'] == 'inactive'
         assert mc.running_driving_apps() == []
 
+    def test_localizing_leaves_the_planner_open(self, mc, root, systemd):
+        # The Planner drives through the autonomy service, so loading a map
+        # from it leaves it running.
+        saved_map(root, 'room')
+        systemd.states['neoracer-planner.service'] = 'active'
+        assert mc.running_driving_apps() == []
+        assert mc.load('room', out=lambda line: None) == 0
+        assert systemd.states['neoracer-planner.service'] == 'active'
+        assert ('stop', 'neoracer-planner.service') not in systemd.calls
+
     @pytest.fixture
     def lease(self, mc, tmp_path, monkeypatch):
         from neoracer_ros2_driver import drive_lease
@@ -735,10 +745,12 @@ class TestNeoracerUnits:
         assert all(u.startswith('neoracer-') and u.endswith('.service') for u in units)
 
     def test_driving_apps_are_the_drive_publishers(self, mc):
-        # The registry's exclusive apps, by unit and tile name.
+        # The registry's exclusive apps outside the Autonomy group, by unit
+        # and tile name. The Planner drives through the autonomy service.
         assert mc.DRIVING_APPS == tuple(
-            (f"{a['unit']}.service", a['name']) for a in apps.driving_apps()
+            (f"{a['unit']}.service", a['name']) for a in apps.manual_driving_apps()
         )
+        assert 'Planner' not in [name for _, name in mc.DRIVING_APPS]
         assert [name for _, name in mc.DRIVING_APPS] == [
             'Wall Follow',
             'Pure Pursuit',

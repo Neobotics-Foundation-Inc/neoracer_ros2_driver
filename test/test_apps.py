@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / 'scripts'
 APPS_PY = ROOT / 'neoracer_ros2_driver' / 'apps.py'
 REQUIRED = ('id', 'name', 'icon', 'port', 'group', 'unit', 'exclusive', 'startable', 'desc')
-DRIVING = ['wallfollow', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop']
+DRIVING = ['wallfollow', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop', 'planner']
 
 
 def _cli(*args):
@@ -70,6 +70,12 @@ class TestRegistry:
         ids = [a['id'] for a in apps.driving_apps()]
         assert ids == DRIVING
 
+    def test_manual_driving_apps_leave_out_autonomy(self):
+        # The Planner drives through the autonomy service, so mapping or
+        # localizing does not close it.
+        ids = [a['id'] for a in apps.manual_driving_apps()]
+        assert ids == DRIVING[:-1] and 'planner' not in ids
+
     def test_inference_apps_turn_the_detections_on(self):
         # pursuit and smartfollow read /edgetpu/inference; the 8080 page turns
         # the detections feature on for them, and the camera with it.
@@ -93,6 +99,7 @@ class TestRegistry:
     def test_ports(self):
         assert apps.home_port() == 8080
         assert apps.port('mapview') == 8088
+        assert apps.port('planner') == 8090
 
 
 class TestSudoers:
@@ -131,6 +138,7 @@ class TestBootUnits:
                 assert a['unit'] not in boot, a['id']
         assert apps.app('terminal')['unit'] == units.TERMINAL == diag.TERMINAL_UNIT
         assert units.TERMINAL in on_demand
+        assert apps.app('planner')['unit'] in on_demand
 
 
 class TestMatches:
@@ -161,6 +169,7 @@ class TestCli:
             'neoracer-smartfollow\t8085',
             'neoracer-linefollow\t8086',
             'neoracer-webteleop\t8087',
+            'neoracer-planner\t8090',
         ]
 
     def test_apps_beside_the_drivers(self):
@@ -170,10 +179,10 @@ class TestCli:
         assert rows == ['neoracer-terminal', 'neoracer-camlabel']
 
     def test_an_empty_value_matches_a_missing_key(self):
-        # `racecar service` lists the on-demand app that is not a dashboard
-        # this way: startable, not exclusive, and no dir.
+        # `racecar service` lists the on-demand apps that are not dashboards
+        # this way: startable and no dir.
         rows = _cli('list', '--where', 'startable=true', '--where', 'dir=', '--fields', 'unit')
-        assert rows == ['neoracer-terminal']
+        assert rows == ['neoracer-terminal', 'neoracer-planner']
 
     def test_home_gives_the_unit_and_port(self):
         # racecar-tool.sh reads the 8080 page's address from it.
@@ -211,6 +220,7 @@ class TestRoutes:
         assert routes['terminal'] == ['terminal', 8091, False]
         assert routes['files'] == ['files', 8089, False]
         assert routes['profile'] == ['profile', 8092, False]
+        assert routes['planner'] == ['planner', 8090, False]
         for lab in (
             'wallfollow',
             'camlabel',

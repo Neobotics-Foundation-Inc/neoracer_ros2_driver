@@ -279,7 +279,7 @@ $('apps-panel').addEventListener('click', (e) => {
   if (app.exclusive && other && !live(app)
       && !confirm(`Close ${other.name} and open ${app.name}?`)) return;
   const auto = features.find((f) => f.id === 'autonomy');
-  if (app.exclusive && !live(app) && auto && live(auto)) {
+  if (app.exclusive && app.group !== 'autonomy' && !live(app) && auto && live(auto)) {
     const last = auto.last || {};
     const ask = last.mode === 'mapping'
       ? `Save ${last.map}, stop mapping, and open ${app.name}?`

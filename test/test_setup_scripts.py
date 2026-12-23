@@ -84,8 +84,8 @@ BOOT_UNITS = [
     'battery-guard',
 ]
 # Installed, started on demand: autonomy by `racecar map`, the terminal app by
-# its tile on the 8080 page.
-ON_DEMAND_UNITS = ['autonomy', 'terminal']
+# its tile on the 8080 page, the Planner by its tile or `racecar nav mission run`.
+ON_DEMAND_UNITS = ['autonomy', 'terminal', 'planner']
 LAB_UNITS = ['wallfollow', 'camlabel', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop']
 # Started and stopped with no password. neoracer-data is a oneshot that runs
 # only at boot.

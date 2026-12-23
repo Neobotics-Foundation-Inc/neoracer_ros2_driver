@@ -21,6 +21,9 @@
 #                                and take CPU from every lab.
 #   neoracer-terminal.service  - the terminal app (port 8091). The Terminal
 #                                tile on the 8080 page starts it.
+#   neoracer-planner.service   - the Planner app (port 8090). The Planner tile
+#                                on the 8080 page and `racecar nav mission run`
+#                                start it.
 #
 # /etc/sudoers.d/neoracer, from sudoers.d-neoracer, lets the racecar user
 # start, stop and restart these units and the lab dashboards with no password.
@@ -59,6 +62,7 @@ SERVICES=(
 INSTALL_ONLY=(
     neoracer-autonomy.service
     neoracer-terminal.service
+    neoracer-planner.service
 )
 
 echo "Core services:"
@@ -199,6 +203,8 @@ echo "Core services installed. Each one is enabled at its first install and keep
 echo "its enable state after that. neoracer-autonomy is installed and starts on"
 echo "demand: racecar map start NAME, or the map viewer on port 8088."
 echo "neoracer-terminal is installed and starts from the Terminal tile on port 8080."
+echo "neoracer-planner is installed and starts from the Planner tile on port 8080"
+echo "or with: racecar nav mission run NAME"
 echo "To start the core services now:"
 echo "  sudo systemctl start neoracer-teleop.service"
 echo "Or reboot to bring everything up automatically."

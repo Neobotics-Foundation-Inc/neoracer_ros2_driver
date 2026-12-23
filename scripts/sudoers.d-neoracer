@@ -1,7 +1,8 @@
 # NeoRacer: start, stop and restart the driver's own services with no password.
 # `racecar service`, `racecar map`, the 8080 apps page (scripts/dashboard.py,
-# whose Terminal tile starts the terminal app) and the map viewer
-# (scripts/mapview.py) use it.
+# whose Terminal and Planner tiles start those apps), the map viewer
+# (scripts/mapview.py) and `racecar nav mission run` (scripts/neoracer_nav.py,
+# which starts the Planner) use it.
 # scripts/setup_services.sh checks this file with `visudo -cf` and installs it
 # as /etc/sudoers.d/neoracer, owned by root, mode 0440.
 #
@@ -40,7 +41,10 @@ Cmnd_Alias NEORACER_CORE = \
     /usr/bin/systemctl restart neoracer-battery-guard.service, \
     /usr/bin/systemctl start neoracer-terminal.service, \
     /usr/bin/systemctl stop neoracer-terminal.service, \
-    /usr/bin/systemctl restart neoracer-terminal.service
+    /usr/bin/systemctl restart neoracer-terminal.service, \
+    /usr/bin/systemctl start neoracer-planner.service, \
+    /usr/bin/systemctl stop neoracer-planner.service, \
+    /usr/bin/systemctl restart neoracer-planner.service
 
 Cmnd_Alias NEORACER_LABS = \
     /usr/bin/systemctl start neoracer-camlabel.service, \

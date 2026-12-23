@@ -29,9 +29,12 @@ fi
 # scripts/map_control.py. Two of them running would both send commands to the
 # mux, so starting or restarting one stops the others first. camlabel runs
 # alongside them.
-# _RC_APP_UNITS: apps that drive nothing and run alongside every other unit.
-# The terminal app (port 8091) is installed but not enabled: the Terminal tile
-# on the 8080 page starts it, and stopping it ends every terminal in it.
+# _RC_APP_UNITS: the on-demand apps that are not lab dashboards, installed but
+# not enabled. The terminal app (port 8091) drives nothing and runs alongside
+# every other unit: the Terminal tile on the 8080 page starts it, and stopping
+# it ends every terminal in it. The Planner (port 8090) drives the car through
+# Nav2, so it is in _RC_DRIVE_UNITS too: the Planner tile and `racecar nav
+# mission run` start it.
 _rc_load_app_units() {
     [[ "${_rc_app_units_loaded:-0}" == 1 ]] && return 0
     # apps.py has no package imports, so it runs before the workspace is built.
@@ -84,7 +87,7 @@ _rc_enabled_units() {
 }
 
 # Units started on demand that are running now and not enabled: the terminal
-# app, a lab dashboard, or a core unit this car has disabled. `racecar update`
+# app, the Planner, a lab dashboard, or a core unit this car has disabled. `racecar update`
 # restarts these after the enabled ones, so a unit left running does not keep
 # the old code until someone stops it. neoracer-autonomy is not listed: it is
 # PartOf teleop, so teleop's restart restarts it.
@@ -592,7 +595,7 @@ __RC_COMPILE__
                     done
                     echo "  -- autonomy (started by racecar map or the map viewer) --"
                     _rc_unit_status_line neoracer-autonomy
-                    echo "  -- terminal app (started from the Terminal tile on port 8080) --"
+                    echo "  -- on-demand apps (the terminal app and the Planner, started from their tiles on port 8080) --"
                     for u in "${_RC_APP_UNITS[@]}"; do
                         _rc_unit_status_line "$u" "${port_of[$u]:-}"
                     done
@@ -606,7 +609,8 @@ __RC_COMPILE__
 usage: racecar service <action> [unit]
 actions:
   install        Install units: core stack enabled at first install,
-                 autonomy and the terminal app on demand, lab dashboards disabled
+                 autonomy, the terminal app and the Planner on demand, lab
+                 dashboards disabled
   start [name]   Start neoracer-<name>; no name = the core stack.
                  Starting or restarting a lab dashboard that drives the car
                  stops the others that do first.
@@ -623,6 +627,10 @@ core units:      teleop, watchdog, dashboard (8080), jupyter (8888),
                  battery-guard (the low-battery warning)
 terminal app:    terminal (8091), installed but not enabled; the Terminal tile
                  on the 8080 page starts it, and it runs alongside every unit
+planner app:     planner (8090), installed but not enabled; the Planner tile
+                 on the 8080 page and `racecar nav mission run` start it. It
+                 drives the car through Nav2, so it counts as a unit that
+                 drives: starting it stops a running lab dashboard that drives
 lab dashboards:  camlabel (8082), wallfollow (8081), pursuit (8083),
                  eps (8084), smartfollow (8085), linefollow (8086), webteleop (8087)
 wallfollow, pursuit, eps, smartfollow, linefollow and webteleop publish
@@ -1273,7 +1281,8 @@ Commands:
                           foxglove on|off     foxglove_bridge (port 8765) at the
                                               next start or load
                         Poses are in the map frame: meters, meters, radians.
-    nav <action>        Drive to a pose on the loaded map with Nav2 (goal, cancel, status).
+    nav <action>        Drive to a pose on the loaded map with Nav2 (goal, move, cancel,
+                        status) and run saved Planner missions (mission list|run|stop).
     update [--labs]     Field update in one command: repo to latest origin/main
                         (discards local repo edits), full `setup all`, restart
                         the enabled services, then the on-demand units that
@@ -1329,9 +1338,9 @@ Commands:
                                          app at http://<car>/<name>/
     service <action>    systemd service control. Actions:
                           install              setup_services.sh (core enabled
-                                               at first install, autonomy and
-                                               the terminal app on demand,
-                                               dashboards installed disabled)
+                                               at first install, autonomy, the
+                                               terminal app and the Planner on
+                                               demand, dashboards installed disabled)
                           start [name]         no name: the core stack
                           stop [name]          no name: the core stack
                           restart [name]       no name: every enabled unit;
@@ -1345,6 +1354,9 @@ Commands:
                           terminals; it warns only)
                         Terminal app: terminal (8091), installed but not
                           enabled; the Terminal tile on the 8080 page starts it
+                        Planner app: planner (8090), installed but not enabled;
+                          the Planner tile on the 8080 page and `racecar nav
+                          mission run` start it; it drives the car through Nav2
                         Lab dashboards, off until started. One that drives
                         the car runs at a time, and camlabel runs beside it:
                           camlabel (8082), wallfollow (8081), pursuit (8083),

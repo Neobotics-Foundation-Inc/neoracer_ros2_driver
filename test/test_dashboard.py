@@ -535,15 +535,15 @@ class TestHome:
         assert groups == {
             'core': ['profile', 'jupyter', 'files'],
             'tools': ['terminal', *LABS],
-            'autonomy': ['mapview'],
+            'autonomy': ['mapview', 'planner'],
         }
-        assert by_id['mapview']['name'] == 'Mapper'
+        assert by_id['mapview']['name'] == 'Mapper' and by_id['planner']['name'] == 'Planner'
         ports = {a['id']: a['port'] for a in dashboard.APPS}
         assert ports == {
             'profile': 8092, 'terminal': 8091, 'jupyter': 8888, 'files': 8089, 'mapview': 8088,
             'wallfollow': 8081,
             'camlabel': 8082, 'pursuit': 8083, 'eps': 8084, 'smartfollow': 8085,
-            'linefollow': 8086, 'webteleop': 8087,
+            'linefollow': 8086, 'webteleop': 8087, 'planner': 8090,
         }  # fmt: skip
         for app_id, app in by_id.items():
             assert app['unit'] == f'neoracer-{app_id}'
@@ -555,9 +555,10 @@ class TestHome:
             'smartfollow',
             'linefollow',
             'webteleop',
+            'planner',
         ]
         startable = [a['id'] for a in dashboard.APPS if a['startable']]
-        assert startable == ['terminal', *LABS]
+        assert startable == ['terminal', *LABS, 'planner']
 
     def test_terminal_starts_when_opened(self, dashboard):
         run = FakeRun({})
@@ -664,7 +665,7 @@ class TestHome:
     def test_clear_apps_stops_every_unit_outside_units_core(self, dashboard):
         # The set Clear apps stops is the registry minus units.CORE, not a group.
         stopped = {a['unit'] for a in dashboard.APPS if a['unit'] not in dashboard.CORE_UNITS}
-        assert stopped == {f'neoracer-{lab}' for lab in ('terminal', *LABS)}
+        assert stopped == {f'neoracer-{lab}' for lab in ('terminal', *LABS, 'planner')}
         assert dashboard.CORE_UNITS >= {
             'neoracer-jupyter',
             'neoracer-mapview',
@@ -986,6 +987,17 @@ class TestApplyFeatures:
         restart = run.calls.index(RESTART_TELEOP)
         assert run.tool == ['stop', 'resume'] and restart > 0
         assert message == ''
+
+    def test_planner_drives_through_autonomy(self, dashboard, tool, monkeypatch):
+        # An Autonomy app opens over a running autonomy unit; the other
+        # driving app still closes first.
+        monkeypatch.setattr(dashboard, 'last_run', lambda: {'mode': 'localization', 'map': 'hall'})
+        run = tool({AUTONOMY: 'active', 'neoracer-webteleop': 'active'})
+        assert dashboard.open_app('planner', run)[0] and run.tool == []
+        assert run.states['neoracer-planner'] == 'active'
+        assert run.states['neoracer-webteleop'] == 'inactive'
+        html = dashboard.webui.read_page(dashboard._HTML_PATH)
+        assert "app.exclusive && app.group !== 'autonomy'" in html
 
     def test_a_driving_app_opened_meanwhile_keeps_autonomy_stopped(self, dashboard, tool):
         # The apps page turns detections on while Pure Pursuit opens; a resume
