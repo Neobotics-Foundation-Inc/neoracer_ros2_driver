@@ -426,9 +426,49 @@ class TestCli:
         args = cli.parse(['move', '-1.5'])
         assert (args.command, args.dist) == ('move', -1.5)
 
+    def test_mission_commands(self, cli, tmp_path, monkeypatch, capsys):
+        args = cli.parse(['mission', 'run', 'loop'])
+        assert (args.command, args.mission_command, args.name) == ('mission', 'run', 'loop')
+        assert cli.parse(['mission', 'list', '--map', 'hall']).map == 'hall'
+        with pytest.raises(SystemExit):
+            cli.parse(['mission'])
+        monkeypatch.setenv('RACECAR_MAP_ROOT', str(tmp_path))
+        from neoracer_ros2_driver import missions
+
+        missions.save('hall', 'loop', {'loops': 0, 'waypoints': [{'x': 1, 'y': 2}]})
+        assert cli.main(['mission', 'list', '--map', 'hall']) == 0
+        out = capsys.readouterr().out
+        assert out.startswith('loop') and '1 waypoint ' in out and 'until Stop' in out
+        monkeypatch.setattr(cli, 'loaded_map', lambda: '')
+        assert cli.main(['mission', 'run', 'loop']) == 2
+
+    def test_mission_run_starts_the_planner_through_sudo(self, cli, monkeypatch, capsys):
+        # The Planner's unit starts through `sudo -n systemctl`, as every unit
+        # on the NeoRacer (map_control.systemctl and the sudoers drop-in);
+        # upstream's polkit rule has no counterpart here. The words printed
+        # name the handset's mode switch.
+        mc = load_script('map_control')
+        started, posted = [], []
+        monkeypatch.setattr(mc, 'systemctl', lambda *args: started.append(args))
+        monkeypatch.setattr(cli, 'planner_answers', lambda: bool(started))
+        monkeypatch.setattr(cli, 'loaded_map', lambda: 'hall')
+        monkeypatch.setattr(
+            cli, 'planner_post', lambda path, body: (posted.append((path, body)), (200, {}))[1]
+        )
+        assert cli.main(['mission', 'run', 'loop']) == 0
+        assert started == [('start', 'neoracer-planner.service')]
+        assert posted == [('api/run_saved', {'name': 'loop'})]
+        out = capsys.readouterr().out
+        assert out.startswith('Running loop. ') and cli.DRIVE in out and 'RB' not in out
+        assert out.rstrip().endswith('Stop: racecar nav mission stop')
+        monkeypatch.setattr(cli, 'planner_post', lambda path, body: (409, {'message': 'Busy.'}))
+        assert cli.main(['mission', 'run', 'loop']) == 1
+        assert capsys.readouterr().err.strip() == 'Busy.'
+
     def test_in_the_racecar_tool(self):
         text = (ROOT / 'scripts' / 'racecar-tool.sh').read_text()
         assert 'scripts/neoracer_nav.py' in text and 'nav <action>' in text
+        assert 'mission list|run|stop' in text
 
     def test_the_driving_words_are_the_handsets(self, cli, goal, capsys):
         # The NeoRacer has no gamepad: the mode switch sentence stands where
