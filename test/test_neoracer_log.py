@@ -484,6 +484,20 @@ class TestStorage:
         )
 
 
+class TestProgress:
+    def test_size_rate_and_free_space(self, tmp_path):
+        # The Planner's recorder reads a recording's progress through it.
+        bag = tmp_path / 'b'
+        bag.mkdir()
+        (bag / 'b_0.mcap').write_bytes(bytes(1024))
+        now = rl.progress({'bag': str(bag), 'started': time.time() - 10})
+        assert now['size_bytes'] == 1024 and 9 < now['elapsed_sec'] < 11
+        assert now['rate_bytes_per_sec'] == pytest.approx(1024 / now['elapsed_sec'])
+        assert now['free_bytes'] > 0
+        gone = rl.progress({'bag': str(tmp_path / 'none'), 'started': time.time()})
+        assert gone['size_bytes'] == 0 and gone['rate_bytes_per_sec'] == 0.0
+
+
 class TestFindBag:
     def test_name_under_the_root_path_or_newest(self, tmp_path):
         old, new = tmp_path / '20261101_a', tmp_path / '20261102_b'
