@@ -330,7 +330,7 @@ racecar launch autonomy mode:=localization map:=room             # AMCL on the s
 racecar launch autonomy mode:=localization map:=room pose:=global   # AMCL searches the whole map
 ```
 
-`racecar map` (`scripts/neoracer_map.py`, logic in `scripts/map_control.py`) runs the same launch through `neoracer-autonomy.service`. `start <name>` maps, `save` writes the map, `load <name>` localizes on it, and `stop` ends the run, autosaving a mapping run. `resume`, `recover`, `status`, `list` and `info` cover the rest; `racecar map --help` lists them. Teleop must be running. Starting, loading or resuming stops the lab apps that publish `/drive`; it is refused while a `racecar nav` goal, a mission or a calibration drives. The unit is started and stopped with `sudo -n systemctl`, which `/etc/sudoers.d/neoracer` allows with no password. Setup installs both.
+`racecar map` (`scripts/neoracer_map.py`, logic in `scripts/map_control.py`) runs the same launch through `neoracer-autonomy.service`. `start <name>` maps, `save` writes the map, `load <name>` localizes on it, and `stop` ends the run, autosaving a mapping run. `resume`, `recover`, `status`, `list` and `info` cover the rest; `racecar map --help` lists them. Teleop must be running. Starting, loading or resuming stops the lab apps that publish `/drive`. It is refused while a `racecar nav` goal, a mission, the Mapper's Drive panel, a calibration or a student program drives. The unit is started and stopped with `sudo -n systemctl`, which `/etc/sudoers.d/neoracer` allows with no password. Setup installs both.
 
 `racecar map start`, a mapping `racecar map resume`, and `racecar service start autonomy` or `restart autonomy` with a mapping run in the mode file read the handset's speed switch (radio Ch8) and start mapping only with it UP (slow). With the mode switch UP the sticks drive through the firmware, where the driver's caps do not apply and the speed switch's 15 percent cap is the only limit. The switch is read once, before the run starts, so keep it UP until the run ends.
 
@@ -403,7 +403,7 @@ Or run `python3 ~/ros2_ws/src/neoracer_ros2_driver/scripts/mapview.py` in a term
 
 ## Navigation
 
-Loading a map (`racecar map load NAME`) also starts Nav2: a planner (Smac Hybrid-A* with Reeds-Shepp moves, forward and in reverse), a controller (Regulated Pure Pursuit with reversing), a behavior server and the behavior tree navigator under their own lifecycle manager, and the drive bridge (`nav_bridge_node`), which turns Nav2's `/nav/cmd_vel` into `/drive`. The costmaps come from the saved map and the live lidar scan. The navigator (`nav_server_node`) runs one goal or mission at a time for every front end and holds the [drive lease](#web-dashboard) while it does. The handset's mode switch stays the hardware gate: the car moves only with it DOWN (autonomy).
+Loading a map (`racecar map load NAME`) also starts Nav2: a planner (Smac Hybrid-A* with Reeds-Shepp moves, forward and in reverse), a controller (Regulated Pure Pursuit with reversing), a behavior server and the behavior tree navigator under their own lifecycle manager, and the drive bridge (`nav_bridge_node`), which turns Nav2's `/nav/cmd_vel` into `/drive`. The costmaps come from the saved map and the live lidar scan. The navigator (`nav_server_node`) runs one goal or mission at a time for every front end. It holds the [drive lease](#web-dashboard) as `nav` while one runs; a student program's goal runs under the program's own hold. The handset's mode switch stays the hardware gate: the car moves only with it DOWN (autonomy).
 
 ```sh
 racecar nav goal X Y HEADING      # x, y in meters, heading in degrees (map frame)
@@ -412,10 +412,10 @@ racecar nav status                # whether Nav2 is up and who drives
 racecar nav cancel                # stop the goal or mission that is running
 ```
 
-`racecar nav goal` and `move` report the distance left until the goal ends; Ctrl+C cancels the goal. The command works from any shell on the car with the workspace sourced.
+`racecar nav goal` and `move` report the distance left until the goal ends; Ctrl+C cancels the goal.
 
 - A goal is refused while something else drives ("Web Teleop is driving."). A goal the car cannot reach ends it.
-- Loading a map and starting to map are refused while a goal or a mission drives. The lab apps that drive are stopped instead, as before.
+- Loading a map and starting to map are refused while a goal, a mission, the Mapper's Drive panel, a calibration or a student program drives. The lab apps that drive are stopped instead.
 - Navigation starts once `racecar calibrate steering` has written the steering table; without one, localization runs without Nav2. `racecar launch autonomy mode:=localization map:=room nav:=false` leaves Nav2 out.
 - Speeds are in m/s: 0.3 to 1.02 m/s forward and 0.3 to 0.6 m/s in reverse (`config/nav_bridge.yaml`), with Nav2 driving at 1.0 m/s on a clear path. 0.3 m/s is the slowest speed measured steady on the floor, so under it the bridge sends a stop. The bridge converts Nav2's m/s with the car's `max_speed_mps` (`config/controller.yaml`) and the throttle caps (`config/throttle.yaml`), as the calibration tools do.
 - The bridge publishes `/drive` only while Nav2 sends commands, the car is localized and the navigator holds the [drive lease](#web-dashboard) for it; then five zeros, then nothing, so an idle Nav2 sends no `/drive` while another source drives. A goal sent to Nav2 directly does not move the car.

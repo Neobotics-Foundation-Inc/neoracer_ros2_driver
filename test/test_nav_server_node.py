@@ -3,7 +3,8 @@ nav_server_node.py against a stand-in Nav2: commands in, goals out, the lease he
 
 Upstream tests the runner and the link on their own. These tests run the node
 with the off-car rclpy and a navigate_to_pose server that ends each goal when
-the test says so. They run on the car too, where the real rclpy is installed.
+the test says so. They run on the car too, where the real rclpy is installed,
+in a ROS domain of their own, away from the car's running nodes.
 """
 
 import json
@@ -13,6 +14,7 @@ from neoracer_ros2_driver import drive_lease, missions, nav_link
 import pytest
 
 rclpy = pytest.importorskip('rclpy')
+pytest.importorskip('nav2_msgs.action')
 
 MISSION = missions.parse(
     {'waypoints': [{'x': 1.0, 'y': 0.0, 'heading_deg': 0.0, 'speed_mps': 0.5}]}
@@ -126,6 +128,8 @@ def ros(tmp_path, monkeypatch):
     from rclpy.executors import SingleThreadedExecutor
 
     monkeypatch.setenv(drive_lease.FOLDER_ENV, str(tmp_path))
+    # Away from a running car: its navigator, Nav2 and throttle node read these topics.
+    monkeypatch.setenv('ROS_DOMAIN_ID', '92')
     rclpy.init()
     executor = SingleThreadedExecutor()
     try:

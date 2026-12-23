@@ -24,14 +24,14 @@ racecar update --labs   # the same, and the labs again from their tag
 
 Then run `racecar setup car status`.
 
-Navigation (`racecar nav`) starts once `racecar calibrate steering` has
-written the steering table. Until then a loaded map localizes without Nav2.
-
 Pass: every setup step shows `[DONE]`, and `racecar status` has no `[FAIL]`
 row.
 
 Fail: a step shows `[OPEN]` when the release added a step or changed what
 it checks. Run `racecar setup car` to finish it.
+
+Navigation (`racecar nav`) starts once `racecar calibrate steering` has
+written the steering table. Until then a loaded map localizes without Nav2.
 
 ## Rollback {#upgrade-back}
 
