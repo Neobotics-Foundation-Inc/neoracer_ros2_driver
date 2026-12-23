@@ -22,7 +22,11 @@ one student library serves both cars; see [Topic contract](#topic-contract).
 | `throttle_node` (neoracer_ros2_driver/throttle_node.py) | speed/steer caps, the mapping caps while `/autonomy/status` reports mapping, and `speed_cap`, a clip on the speed of every source at all times (1.0, off); `/mux_out` to `/motor`. A NaN or infinite `/mux_out` value reads as 0, each field on its own (`limits.finite`), and a cap that is not a finite number above 0 is replaced by its default | - |
 | `autonomy_node` (neoracer_ros2_driver/autonomy_node.py) | the one SLAM interface. It reads `/scan`, the localizer's pose (`/pose` from slam_toolbox, `/amcl_pose` from AMCL) and, in localization, `/map`. It publishes `/autonomy/status` (latched, carries the mode the throttle and inference nodes read), `/autonomy/pose` and, for AMCL, `/initialpose`, and serves `/autonomy/save_map`, `/autonomy/autosave` and `/autonomy/global_localization`. Maps go under the data root's `maps/` folder (`~/neoracer_data/maps`; `RACECAR_MAP_ROOT` overrides it). It reads TF and publishes none. The autonomy launch starts it | autonomy, maps, slam_toolbox, nav2_map_server |
 | `autonomy` (neoracer_ros2_driver/autonomy.py) | pure localized test, scan fit and map files (unit-tested) | numpy, scipy |
-| autonomy launch (launch/autonomy.launch.py) | SLAM on top of teleop: slam_toolbox while mapping; map_server and AMCL under the Nav2 lifecycle manager, or the slam_toolbox localizer, in localization; `autonomy_node` in every mode. Configs `slam_mapping.yaml`, `slam_localization.yaml`, `amcl.yaml` and `autonomy.yaml`, each followed by its car profile override. With `foxglove:=true` it also starts `foxglove_bridge` with `foxglove.yaml` (port 8765, view only); `foxglove_layout.json` is a Lichtblick layout, imported by hand. Run by `racecar launch autonomy` or `neoracer-autonomy.service` (scripts/launch_autonomy.sh, autonomy_args.py, autonomy_stop.py) | slam_toolbox, nav2_amcl, nav2_map_server, nav2_lifecycle_manager, foxglove_bridge |
+| autonomy launch (launch/autonomy.launch.py) | SLAM on top of teleop: slam_toolbox while mapping; map_server and AMCL under the Nav2 lifecycle manager, or the slam_toolbox localizer, in localization; `autonomy_node` in every mode. With `nav:=true` (the default) and a steering table, localization also starts Nav2's controller, planner, behavior and bt_navigator servers under `lifecycle_manager_navigation` and `nav_bridge_node`, with one parameter file written at launch (`nav2_param_file`: `nav2.yaml`, its car profile override, the footprint from `frames.yaml`, the turning radius from the steering table and `nav2_bt.xml`). Configs `slam_mapping.yaml`, `slam_localization.yaml`, `amcl.yaml`, `autonomy.yaml`, `nav2.yaml` and `nav_bridge.yaml`, each followed by its car profile override. With `foxglove:=true` it also starts `foxglove_bridge` with `foxglove.yaml` (port 8765, view only); `foxglove_layout.json` is a Lichtblick layout, imported by hand. Run by `racecar launch autonomy` or `neoracer-autonomy.service` (scripts/launch_autonomy.sh, autonomy_args.py, autonomy_stop.py) | slam_toolbox, nav2_amcl, nav2_map_server, nav2_lifecycle_manager, nav2_controller, nav2_planner, nav2_behaviors, nav2_bt_navigator, nav, frames, steering, foxglove_bridge |
+| `nav_bridge_node` (neoracer_ros2_driver/nav_bridge_node.py) | Nav2's `/nav/cmd_vel` to `/drive` at 20 Hz: speed through `nav.SpeedMap` (the car's `/drive` to m/s scale inside the floor and ceilings of `config/nav_bridge.yaml`), steering through the steering table. It publishes only while Nav2 commands, the car is localized and the drive lease is held for navigation (`DriveLease.follows`), then five zeros, then nothing. Started by the autonomy launch in localization | nav, steering, car_profile, drive_lease, nav_runner, params, paths, qos, spin, ackermann_msgs, geometry_msgs, diagnostic_msgs |
+| `nav` (neoracer_ros2_driver/nav.py) | the navigation math: `SpeedMap`, the path curvature to a steering command, the minimum turning radius from the steering table, the footprint from `frames.yaml` and the Nav2 parameter tree the launch writes | steering |
+| `nav_runner` (neoracer_ros2_driver/nav_runner.py) | the mission runner without ROS: `Run` steps through a mission and `Commander` takes the front ends' commands under the drive lease (owner `nav`), returning the actions for the navigator node to carry out | missions, drive_lease |
+| `missions` (neoracer_ros2_driver/missions.py) | the mission format (waypoints with heading or any, radius, speed 0.3 to 1.02 m/s or full, wait; loops; recording) and its files beside the map, `<map>/missions/<name>.yaml`, the old file moved to `missions/previous/` on save | maps, yaml |
 | validation (scripts/validation/) | test tools on top of the autonomy launch, run from the source tree: `slam_session.py` runs a mapping or localization session (teleop, the launch, foxglove_bridge, an MCAP bag, a load record of the Jetson) and replays its bag through slam_toolbox or AMCL offline; `slam_eval.py`, `scan_fit.py`, `live_fit.py` and `compare_maps.py` measure loads, poses, scan fits and maps. Records go under the data root's `slam_eval/` | the autonomy launch, sysinfo, numpy, SciPy, Pillow |
 | `racecar map` (scripts/neoracer_map.py, scripts/map_control.py) | the operator front end for mapping and localization: checks the request, runs the parked checks of `racecar check` before a start unless a pass stands (`neoracer_check.require_pass`; `--skip-checks` leaves them out), writes the mode file `~/.config/racecar/autonomy.conf`, stops and starts `neoracer-autonomy.service` through `sudo -n systemctl`, and waits for `/autonomy/status`. A mapping start reads the speed switch on `/rc/channels` and goes ahead only with it UP; `racecar service start|restart autonomy` runs the same check for a mapping run through the hidden `start-check` action. A start or load stops the lab apps that publish `/drive` | apps, autonomy, maps, rclpy |
 | map viewer (scripts/mapview.py, scripts/mapview.html, scripts/web/mapview_core.js, scripts/web/camera_panel.js, neoracer-mapview.service) | the web front end of `racecar map` on port 8088: the live map, the car's pose and trail, the scan, and the autonomy status, drawn by the shared map view (`NrMapView`: pan, zoom, rotate, car-up, the pose drag). Its buttons run `racecar map` as a child process, one at a time, and Run checks runs `racecar check` the same way; Start mapping and Extend stay gray until `neoracer_check.gate` passes. Set pose publishes `/initialpose` and Find me calls `/autonomy/global_localization`. Its Drive panel posts `/cmd`, and a thread publishes `/drive` at 15 Hz under the drive lease as a panel (`labkit.drive_gate('mapview', panel=True)`) while mapping or localization runs: zeros for 0.5 s after the last command goes stale, then nothing. The camera panel reads 8080's `/api/camera.jpg`. It subscribes to `/autonomy/status`, `/autonomy/pose`, `/map` and `/scan` only while a browser polls, and reads the map list and thumbnails from the map folder. Its warnings use the Jetson readers in scripts/sysinfo.py. Setup installs the unit and enables it at boot | apps, map_control, autonomy, maps, check_words, neoracer_check, labkit, features, sysinfo, webui, rclpy, Pillow |
@@ -101,9 +105,10 @@ the battery guard's flash on the strip, has no strip here either; the guard
 sends the dot matrix words only.
 
 `/map` comes from slam_toolbox or map_server in the autonomy launch, as on the
-reference platform. The driver no longer starts the vendor EKF or Nav2, so
-`/odometry/filtered`, `/plan` and `/cmd_vel` are gone; navigation comes with a
-later upstream release.
+reference platform. The driver does not start the vendor EKF or the vendor
+Nav2 stack, so `/odometry/filtered` and the vendor `/cmd_vel` are gone;
+upstream's Nav2 set runs with localization and publishes `/plan` and
+`/nav/cmd_vel` (the Navigation section below).
 
 ## GPU stack
 
@@ -283,6 +288,44 @@ lets one of them publish at a time. One at a time, started per session through
 time, because a driving app beside the localizer or slam_toolbox leaves too
 little CPU. A `racecar map` start, load or resume stops them first
 (`DRIVING_APPS` in `scripts/map_control.py`).
+
+### Navigation (Nav2)
+
+Localization (`launch/autonomy.launch.py`, `mode:=localization`) also starts
+Nav2's controller, planner, behavior and navigator servers under
+`lifecycle_manager_navigation` and `nav_bridge_node`. `nav2_param_file`
+writes one parameter file at launch: `config/nav2.yaml`, the car profile
+override, the footprint from `frames.yaml` and the planner's minimum turning
+radius from the steering table. Without a steering table, Nav2 is left out.
+The parameter set is upstream's in the form Humble's Nav2 (1.1) reads: one
+progress checker plugin, the behavior server's `costmap_topic` and
+`footprint_topic`, plugin names as the Humble plugin descriptions give them
+(`nav2_smac_planner/SmacPlannerHybrid`, `nav2_behaviors/Wait`), no navigator
+plugin list and no error code names; the two Regulated Pure Pursuit keys
+Humble lacks are left out, and `config/nav2_bt.xml` is in the BehaviorTree.CPP
+v3 form, without error code ports.
+
+```
+NavigateToPose ──▶ bt_navigator (config/nav2_bt.xml)
+   ──▶ planner_server (Smac Hybrid-A*, Reeds-Shepp) ──▶ controller_server (Regulated Pure Pursuit)
+   ──/nav/cmd_vel──▶ nav_bridge_node ──/drive──▶ mux_node ──/mux_out──▶ throttle_node ──/motor──▶ controller
+```
+
+`neoracer_ros2_driver/nav.py` holds the bridge's math: `SpeedMap` turns m/s
+into the normalized `/drive` speed through the car's scale (controller_node's
+`max_speed_mps`, 6.0 m/s for `/motor` 1.0, and throttle_node's caps), inside
+the bridge's floor (0.3 m/s, the slowest speed measured steady on the floor;
+under it, a stop) and ceilings (1.02 m/s forward, 0.6 m/s in reverse,
+`config/nav_bridge.yaml`); `drive_steering` maps the curvature w / v through
+the steering table (reverse table backing up). The bridge publishes only while
+Nav2 commands, the car is localized and the drive lease is held for navigation
+(`DriveLease.follows`), then a few zeros, then nothing, so it does not fight
+another `/drive` publisher; the Mapper's Drive panel follows the same rule.
+The mux is unchanged. `nav_runner.py` holds the mission runner without ROS:
+`Run` steps through a mission of `missions.py` waypoints, and `Commander`
+takes the front ends' commands and holds the lease (owner `nav`) from a
+mission's start to its end, returning the actions for the navigator node to
+carry out.
 
 `neoracer_ros2_driver/drive_lease.py` lets one source at a time publish
 `/drive`: a record in `/run/racecar/drive_lease.json` with the holder and a
