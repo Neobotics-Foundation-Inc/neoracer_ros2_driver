@@ -19,10 +19,11 @@ run from a saved pose graph, scan-matched from the rough `pose`, and saves
 under `map`. `foxglove:=true` adds foxglove_bridge. Each node's config loads
 its car profile override last. A node that exits ends the launch.
 
-Localization also starts Nav2 (config/nav2.yaml, config/nav2_bt.xml) and the
-drive bridge (nav_bridge_node: /nav/cmd_vel to /drive), unless `nav:=false`
-or the car has no steering table. The Nav2 parameters are written to one
-file at launch with this car's footprint (frames.yaml) and turning radius.
+Localization also starts Nav2 (config/nav2.yaml, config/nav2_bt.xml), the
+drive bridge (nav_bridge_node: /nav/cmd_vel to /drive) and the navigator
+(nav_server_node), unless `nav:=false` or the car has no steering table. The
+Nav2 parameters are written to one file at launch with this car's footprint
+(frames.yaml) and turning radius.
 
 On Humble, slam_toolbox (2.6) is a plain node, so it starts directly; a Nav2
 lifecycle manager configures and activates map_server and AMCL, and a second
@@ -147,7 +148,7 @@ def nav2_param_file(config_dir: str, out_dir: str | None = None) -> str | None:
 
 
 def nav_specs(config_dir: str, params_file: str) -> list[dict[str, Any]]:
-    """Return Nav2's servers, their lifecycle manager and the drive bridge."""
+    """Return Nav2's servers, their lifecycle manager, the drive bridge and the navigator."""
     specs: list[dict[str, Any]] = []
     for name, package in NAV2_NODES.items():
         spec: dict[str, Any] = {
@@ -167,6 +168,14 @@ def nav_specs(config_dir: str, params_file: str) -> list[dict[str, Any]]:
             'executable': 'nav_bridge_node',
             'name': 'nav_bridge_node',
             'parameters': _files(config_dir, 'nav_bridge.yaml'),
+        }
+    )
+    specs.append(
+        {
+            'package': 'neoracer_ros2_driver',
+            'executable': 'nav_server_node',
+            'name': 'nav_server_node',
+            'parameters': [],
         }
     )
     return specs

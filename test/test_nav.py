@@ -1,9 +1,9 @@
-"""Tests for Nav2 bringup: nav.py, nav_bridge_node.py, the launch and the configs."""
+"""Tests for Nav2 bringup: nav.py, nav_bridge_node.py, the launch, racecar nav and the configs."""
 
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from conftest import load_launch
+from conftest import load_launch, load_script
 from neoracer_ros2_driver import nav
 from neoracer_ros2_driver.steering import SteeringTable
 import pytest
@@ -287,12 +287,14 @@ class TestLaunch:
             'localization', 'amcl', 'room', '', str(CONFIG), nav_params='p.yaml'
         )
         names = [s['name'] for s in specs]
-        assert names[-6:] == ['controller_server', 'planner_server', 'behavior_server',
+        assert names[-7:] == ['controller_server', 'planner_server', 'behavior_server',
                               'bt_navigator', 'lifecycle_manager_navigation',
-                              'nav_bridge_node']  # fmt: skip
+                              'nav_bridge_node', 'nav_server_node']  # fmt: skip
         controller = next(s for s in specs if s['name'] == 'controller_server')
         assert controller['remappings'] == [('cmd_vel', '/nav/cmd_vel')]
         assert controller['parameters'] == ['p.yaml']
+        navigator = next(s for s in specs if s['name'] == 'nav_server_node')
+        assert navigator['package'] == 'neoracer_ros2_driver' and navigator['parameters'] == []
 
     def test_mapping_and_no_params_leave_nav2_out(self, autonomy):
         for mode, params in (('mapping', 'p.yaml'), ('localization', None)):
@@ -317,6 +319,126 @@ class TestLaunch:
             tree['planner_server']['ros__parameters']['GridBased']['minimum_turning_radius']
             == 0.625
         )
+
+
+class TestCli:
+    @pytest.fixture(scope='class')
+    def cli(self):
+        return load_script('neoracer_nav')
+
+    @pytest.mark.parametrize(
+        'state, text',
+        [
+            ('idle', 'no goal'),
+            ('arrived', 'no goal'),
+            ('running', 'Planner is driving'),
+            ('paused', 'Planner is paused'),
+            ('relocalizing', 'Planner is driving, localization lost'),
+        ],
+    )
+    def test_status(self, cli, state, text):
+        assert cli.describe({'state': state, 'name': 'Planner'}) == text
+
+    def test_goal_needs_numbers(self, cli, capsys):
+        assert cli.run_goal(None, float('nan'), 0.0, 0.0, True) == 2
+        assert 'Not a goal' in capsys.readouterr().err
+
+    def test_goal_endings_cover_the_runner(self, cli):
+        from neoracer_ros2_driver import nav_runner
+
+        assert set(cli.ENDINGS) == {'failed', 'stalled', 'stopped'}
+        assert set(cli.NOTES) - {'running'} == set(nav_runner.SHARED)
+
+    @pytest.fixture
+    def goal(self, cli, monkeypatch):
+        """Run a goal against views instead of the navigator; return (code, commands)."""
+        import sys
+        from types import SimpleNamespace
+
+        def run(views, start=(True, ''), interrupt=False):
+            owner = f'cli-{cli.os.getpid()}'
+            base = {'owner': owner, 'left': None, 'message': '', 'state': 'running'}
+            left = [{**base, **v} for v in views]
+            said = []
+
+            def spin(node, timeout_sec):
+                if len(left) > 1:
+                    left.pop(0)
+                elif interrupt:
+                    raise KeyboardInterrupt
+
+            link = SimpleNamespace(alive=True, view=lambda: left[0])
+            monkeypatch.setitem(sys.modules, 'rclpy', SimpleNamespace(spin_once=spin))
+            monkeypatch.setattr(cli, 'connect', lambda node: link)
+            monkeypatch.setattr(
+                cli, 'send', lambda n, lk, verb, **f: said.append((verb, f)) or start
+            )
+            return cli.run_goal(None, 1.0, 2.0, 90.0, True), said
+
+        return run
+
+    def test_goal_arrives(self, goal, capsys):
+        code, said = goal([{}, {'state': 'relocalizing'}, {}, {'state': 'arrived'}])
+        out = capsys.readouterr().out
+        assert code == 0 and out.rstrip().endswith('Arrived.') and 'Localization lost.' in out
+        fields = said[0][1]
+        assert fields['name'] == 'racecar nav' and 'resumable' not in fields
+        assert fields['mission']['waypoints'][0]['heading_deg'] == 90.0
+
+    @pytest.mark.parametrize(
+        'view, text',
+        [
+            ({'state': 'failed'}, 'Could not reach the goal.'),
+            ({'state': 'stalled'}, 'Car stalled.'),
+            ({'state': 'stopped', 'message': 'Web Teleop is driving.'}, 'Web Teleop is driving.'),
+            ({'owner': 'planner'}, 'Stopped before the goal.'),
+        ],
+    )
+    def test_goal_ends(self, goal, capsys, view, text):
+        assert goal([{}, view])[0] == 1
+        assert text in capsys.readouterr().out
+
+    def test_goal_refused(self, goal, capsys):
+        assert goal([{}], start=(False, 'Planner is driving.'))[0] == 1
+        assert capsys.readouterr().err == 'Planner is driving.\n'
+        assert goal([{}], start=(False, 'Load a map first.'))[0] == 2
+
+    def test_ctrl_c_stops_only_its_own_goal(self, goal):
+        code, said = goal([{}], interrupt=True)
+        assert code == 130 and [verb for verb, _ in said] == ['start', 'stop']
+
+    def test_parse(self, cli):
+        args = cli.parse(['goal', '1.5', '-2', '90', '--no-wait'])
+        assert (args.command, args.x, args.y, args.heading, args.no_wait) == (
+            'goal',
+            1.5,
+            -2.0,
+            90.0,
+            True,
+        )
+        assert cli.parse(['cancel']).command == 'cancel'
+        with pytest.raises(SystemExit):
+            cli.parse(['goal', '1'])
+
+    def test_move_is_along_the_heading(self, cli):
+        assert cli.ahead_of(1.0, 2.0, 90.0, 3.0) == (pytest.approx(1.0), pytest.approx(5.0))
+        assert cli.ahead_of(0.0, 0.0, 0.0, -2.0) == (pytest.approx(-2.0), pytest.approx(0.0))
+        args = cli.parse(['move', '-1.5'])
+        assert (args.command, args.dist) == ('move', -1.5)
+
+    def test_in_the_racecar_tool(self):
+        text = (ROOT / 'scripts' / 'racecar-tool.sh').read_text()
+        assert 'scripts/neoracer_nav.py' in text and 'nav <action>' in text
+
+    def test_the_driving_words_are_the_handsets(self, cli, goal, capsys):
+        # The NeoRacer has no gamepad: the mode switch sentence stands where
+        # upstream's text says to hold a button.
+        goal([{}, {'state': 'arrived'}])
+        out = capsys.readouterr().out
+        assert cli.DRIVE in out and 'RB' not in out
+        doc = ' '.join(cli.__doc__.split())
+        assert cli.DRIVE in doc and 'RB' not in doc
+        assert cli.DRIVE.startswith("Flip the handset's mode switch DOWN (autonomy)")
 
 
 def test_behavior_tree_plans_again_for_a_new_goal():

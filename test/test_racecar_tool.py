@@ -37,6 +37,7 @@ COMMANDS = (
     'cd',
     'teleop',
     'map',
+    'nav',
     'update',
     'launch',
     'compile',
