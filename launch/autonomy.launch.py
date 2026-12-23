@@ -120,7 +120,7 @@ def nav2_param_file(config_dir: str, out_dir: str | None = None) -> str | None:
     Write Nav2's parameters for this car and return the file, or None without a steering table.
 
     config/nav2.yaml, its car profile override, then the footprint, the
-    turning radius and the behavior tree.
+    turning radius and the behavior tree for both navigators.
     """
     from neoracer_ros2_driver import frames, nav, steering
 
@@ -132,6 +132,12 @@ def nav2_param_file(config_dir: str, out_dir: str | None = None) -> str | None:
         tree = nav.merge(tree, yaml.safe_load(Path(file).read_text()) or {})
     tree = nav.nav2_params(tree, table, frames.load_frames(config_dir))
     tree['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml'] = os.path.join(
+        config_dir, 'nav2_bt.xml'
+    )
+    # Humble's bt_navigator also serves NavigateThroughPoses. Its default tree
+    # calls spin and backup, which this behavior server does not run, so the
+    # node would not activate; it loads the car's tree instead.
+    tree['bt_navigator']['ros__parameters']['default_nav_through_poses_bt_xml'] = os.path.join(
         config_dir, 'nav2_bt.xml'
     )
     folder = Path(out_dir or tempfile.gettempdir())

@@ -508,7 +508,7 @@ TABLE = (
         '/nav/cmd_vel',
         'geometry_msgs/msg/Twist',
         publishers=(
-            End('nav2 controller_server', f'{AUTONOMY}:155 (cmd_vel remapped, depth 1)', REL),
+            End('nav2 controller_server', f'{AUTONOMY}:161 (cmd_vel remapped, depth 1)', REL),
         ),
         subscribers=(
             End('nav_bridge_node', 'neoracer_ros2_driver/nav_bridge_node.py:115 (depth 10)', REL),

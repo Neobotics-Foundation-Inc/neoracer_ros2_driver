@@ -9,12 +9,14 @@
 # Speeds are in m/s: 0.3 m/s is the slowest speed measured steady on the
 # floor, so the slowest moving speeds here sit at 0.3, the drive bridge's
 # floor (config/nav_bridge.yaml). inflation_radius stays above the padded
-# footprint's circumscribed radius (0.47 m on the NeoRacer), which the Smac
-# planner needs for its fast collision check.
+# footprint's circumscribed radius (0.49 m on the NeoRacer: Nav2 pads each
+# corner in x and in y), which the Smac planner needs for its fast collision
+# check.
 #
 # The keys are those of Humble's Nav2 (1.1): one progress checker plugin, the
 # behavior server's costmap_topic and footprint_topic, plugin names as the
-# Humble plugin descriptions give them, and no navigator or error code lists.
+# Humble plugin descriptions give them, no navigator or error code lists, and
+# the car's tree for both navigators.
 
 bt_navigator:
   ros__parameters:
@@ -25,6 +27,9 @@ bt_navigator:
     default_server_timeout: 20
     # No spin in place: replaced in the launch by config/nav2_bt.xml.
     default_nav_to_pose_bt_xml: ""
+    # Humble runs the NavigateThroughPoses navigator too; its default tree
+    # calls spin and backup. Replaced in the launch by config/nav2_bt.xml.
+    default_nav_through_poses_bt_xml: ""
 
 controller_server:
   ros__parameters:

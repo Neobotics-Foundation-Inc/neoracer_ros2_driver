@@ -8,7 +8,7 @@
 # under it the bridge sends a stop. The forward ceiling is the throttle node's
 # default forward cap as m/s (0.17 of 6.0 m/s). The reverse ceiling stays at
 # or below the forward one: the lidar's live window faces forward, so the
-# costmap knows the space behind the car only from the map and earlier scans.
+# costmap has the space behind the car only from the map and earlier scans.
 
 nav_bridge_node:
   ros__parameters:

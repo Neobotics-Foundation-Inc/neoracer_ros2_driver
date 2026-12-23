@@ -216,7 +216,10 @@ class TestHumbleLaunch:
 
         monkeypatch.setattr(autonomy, 'get_package_share_directory', lambda _: str(ROOT))
         context = LaunchContext()
-        args = {'mode': 'mapping', 'localizer': 'amcl', 'map': 'room', 'foxglove': 'true'}
+        args = {
+            'mode': 'mapping', 'localizer': 'amcl', 'map': 'room', 'foxglove': 'true',
+            'nav': 'true',
+        }  # fmt: skip
         for name in ('pose', 'session', 'resume', 'pose_source', 'extend'):
             args[name] = ''
         context.launch_configurations.update(args)

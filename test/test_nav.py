@@ -172,6 +172,9 @@ class TestConfigs:
         cfg = nav2_config()
         bt = cfg['bt_navigator']['ros__parameters']
         assert not {'navigators', 'error_code_names', 'navigate_to_pose'} & set(bt)
+        # Humble always runs NavigateThroughPoses; its default tree calls spin
+        # and backup, so the launch gives it the car's tree.
+        assert {'default_nav_to_pose_bt_xml', 'default_nav_through_poses_bt_xml'} <= set(bt)
         controller = cfg['controller_server']['ros__parameters']
         assert controller['progress_checker_plugin'] == 'progress_checker'
         assert 'progress_checker_plugins' not in controller
@@ -306,6 +309,8 @@ class TestLaunch:
         assert tree['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml'].endswith(
             'nav2_bt.xml'
         )
+        navigator = tree['bt_navigator']['ros__parameters']
+        assert navigator['default_nav_through_poses_bt_xml'].endswith('nav2_bt.xml')
         assert (
             tree['planner_server']['ros__parameters']['GridBased']['minimum_turning_radius']
             == 0.625
@@ -336,3 +341,7 @@ def test_inflation_covers_the_padded_footprint():
         radius = max(math.hypot(x, y) for x, y in nav.footprint(frames)) + p['footprint_padding']
         assert p['inflation_layer']['inflation_radius'] >= radius, costmap
         assert p['inflation_layer']['inflation_radius'] == 0.50
+        # Nav2 pads each corner by footprint_padding in x and in y (padFootprint).
+        pad = p['footprint_padding']
+        padded = max(math.hypot(abs(x) + pad, abs(y) + pad) for x, y in nav.footprint(frames))
+        assert p['inflation_layer']['inflation_radius'] >= padded, costmap
