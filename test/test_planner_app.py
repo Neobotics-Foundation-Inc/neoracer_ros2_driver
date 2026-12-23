@@ -313,6 +313,9 @@ class TestNeoRacer:
         assert 'ui/theme.js?v={{asset}}' in self.html
         assert 'sys.throttled_this_run' in self.html and 'sys.temp_c >= sys.hot_c' in self.html
         assert 'footprint: FOOTPRINT' in self.html
+        mapper = (SCRIPTS / 'mapview.html').read_text()
+        outline = next(line for line in mapper.splitlines() if line.startswith('const FOOTPRINT'))
+        assert outline in self.html.splitlines()
         for gone in ('rcn', 'Rcn', 'Pi is hot', 'throttled_now'):
             assert gone not in self.html, gone
 

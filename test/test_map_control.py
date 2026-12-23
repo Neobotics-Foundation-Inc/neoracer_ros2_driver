@@ -416,6 +416,20 @@ class TestChangeMode:
             mc.resume()
         assert str(err.value) == 'Mapper is driving.'
 
+    def test_the_planners_drive_panel_is_refused(self, mc, root, systemd, lease):
+        # The Planner drives through the autonomy service, so a load does not
+        # stop it, and its Drive panel holding the car refuses the load.
+        saved_map(root, 'room')
+        systemd.states['neoracer-planner.service'] = 'active'
+        panel = lease('planner', 'Planner')
+        panel.take()
+        with pytest.raises(mc.MapError) as err:
+            mc.load('room')
+        assert str(err.value) == 'Planner is driving.'
+        assert systemd.states['neoracer-planner.service'] == 'active'
+        panel.release()
+        assert mc.load('room', out=lambda line: None) == 0
+
     def test_a_driving_app_is_stopped_instead(self, mc, root, systemd, lease):
         systemd.states['neoracer-webteleop.service'] = 'active'
         lease('webteleop', 'Web Teleop').take()

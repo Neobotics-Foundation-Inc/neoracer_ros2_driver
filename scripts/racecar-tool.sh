@@ -1281,8 +1281,7 @@ Commands:
                           foxglove on|off     foxglove_bridge (port 8765) at the
                                               next start or load
                         Poses are in the map frame: meters, meters, radians.
-    nav <action>        Drive to a pose on the loaded map with Nav2 (goal, move, cancel,
-                        status) and run saved Planner missions (mission list|run|stop).
+    nav <action>        Drive to a pose on the loaded map with Nav2 (goal, cancel, status).
     update [--labs]     Field update in one command: repo to latest origin/main
                         (discards local repo edits), full `setup all`, restart
                         the enabled services, then the on-demand units that

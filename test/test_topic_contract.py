@@ -663,6 +663,21 @@ TABLE = (
             'goal through navigate_to_pose/_action/cancel_goal'
         ),
     ),
+    Row(
+        'compute_path_to_pose',
+        'nav2_msgs/action/ComputePathToPose',
+        publishers=(End('nav2 planner_server', f'{AUTONOMY} (server)', REL),),
+        subscribers=(End('Planner', f'{PLANNER}:121 (client)', REL),),
+        evidence=(
+            (PLANNER, "PREVIEW_ACTION = 'compute_path_to_pose'"),
+            (PLANNER, 'ActionClient(self.node, ComputePathToPose, PREVIEW_ACTION)'),
+        ),
+        kind='action',
+        note=(
+            "the Planner's path preview before Go, one goal per leg; Humble's result has no "
+            'error code, so a path of two points or more is the preview'
+        ),
+    ),
     # -- written by the library and the dashboards --
     Row(
         '/drive',

@@ -468,7 +468,6 @@ class TestCli:
     def test_in_the_racecar_tool(self):
         text = (ROOT / 'scripts' / 'racecar-tool.sh').read_text()
         assert 'scripts/neoracer_nav.py' in text and 'nav <action>' in text
-        assert 'mission list|run|stop' in text
 
     def test_the_driving_words_are_the_handsets(self, cli, goal, capsys):
         # The NeoRacer has no gamepad: the mode switch sentence stands where

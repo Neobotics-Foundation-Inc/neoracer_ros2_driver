@@ -752,9 +752,7 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument('--dir')
     listing.set_defaults(func=cmd_list)
 
-    analyze = sub.add_parser(
-        'analyze', help='summarize a bag (default: newest), with its mission if it has one'
-    )
+    analyze = sub.add_parser('analyze', help='summarize a bag (default: newest)')
     analyze.add_argument('bag', nargs='?')
     analyze.add_argument('--json', action='store_true')
     analyze.set_defaults(func=cmd_analyze)
