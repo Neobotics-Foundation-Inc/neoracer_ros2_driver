@@ -25,9 +25,9 @@ the starting point writes the nominal block itself, which the kit's save does
 not reach.
 
 The car only drives during RUNNING; every other phase publishes zeros.
-Disable the wallfollow service while EPS runs: two gap followers on /drive
-starve each other at the mux. The handset's mode switch is the physical
-gate. Steering is negated on publish through labkit.drive_msg: wire positive
+The app publishes /drive only while it holds the drive lease
+(labkit.drive_gate). The handset's mode switch is the physical gate.
+Steering is negated on publish through labkit.drive_msg: wire positive
 turns this car left (REP-103). Scan angles turn by the car's calibrated lidar
 yaw, as in wallfollow; see LASER_YAW.
 """
