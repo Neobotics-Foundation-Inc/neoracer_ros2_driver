@@ -362,3 +362,27 @@ def test_every_slider_is_a_hyperparameter(eps):
     # The two counts are whole numbers on the page as in the tuning.
     for key in eps.TUNING.int_keys:
         assert re.search(rf"key: '{key}'.*int: true", text), key
+
+
+def test_the_gate_is_built_for_this_app(eps, node):
+    # One lease for every /drive publisher: taken as eps, named as
+    # config/apps.yaml names the app, and held while the service runs.
+    assert node.drive_gate.lease.owner == 'eps'
+    assert node.drive_gate.lease.name == 'Policy Search'
+    assert node.drive_gate.keep
+
+
+def test_without_the_lease_nothing_is_published(eps, node, cfg, monkeypatch):
+    # The gate is asked before every publish, with whether the command moves
+    # the car: zeros outside a run, the speed command during one. Refused,
+    # the message is not published.
+    asked = []
+    monkeypatch.setattr(node.drive_gate, 'allow', lambda moving: asked.append(moving) or False)
+    node._speed = 0.3  # a command left from a run that ended
+    node._actuate()
+    node.session.arm(cfg)
+    node.session.go()
+    node._scan_cb(corridor_scan())
+    node._actuate()
+    assert asked == [False, True]
+    assert node._pub.msgs == []

@@ -291,6 +291,7 @@ class SmartFollowNode(Node):
             cam_topic = _params['camera_topic']
             det_topic = _params['detections_topic']
         self._pub = self.create_publisher(AckermannDriveStamped, '/drive', 1)
+        self.drive_gate = labkit.drive_gate('smartfollow')
         self.create_subscription(LaserScan, '/scan', self._scan_cb, qos_profile_sensor_data)
         self.create_subscription(Odometry, '/odom', self._odom_cb, qos_profile_sensor_data)
         self.create_subscription(Image, cam_topic, self._image_cb, qos_profile_sensor_data)
@@ -523,7 +524,8 @@ class SmartFollowNode(Node):
         # is asked to move. The page and the log below keep the controller's
         # own command, so a car on a stand shows its numbers.
         stopped = caps['car' if car else 'wall'] <= 1e-3
-        self._pub.publish(labkit.drive_msg(speed, steer, stopped=stopped))
+        if self.drive_gate.allow(speed != 0.0):
+            self._pub.publish(labkit.drive_msg(speed, steer, stopped=stopped))
 
         t, flag = labkit.now(), 1 if car else 0
         LOG.rows.append(f'{t},{error:.4f},{steer:.4f},{speed:.3f},{self._enc:.3f},{flag}\n')
