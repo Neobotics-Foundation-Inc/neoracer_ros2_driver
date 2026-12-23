@@ -27,11 +27,13 @@ one student library serves both cars; see [Topic contract](#topic-contract).
 | `nav` (neoracer_ros2_driver/nav.py) | the navigation math: `SpeedMap`, the path curvature to a steering command, the minimum turning radius from the steering table, the footprint from `frames.yaml` and the Nav2 parameter tree the launch writes | steering |
 | `nav_runner` (neoracer_ros2_driver/nav_runner.py) | the mission runner without ROS: `Run` steps through a mission and `Commander` takes the front ends' commands under the drive lease (owner `nav`), returning the actions for the navigator node to carry out | missions, drive_lease |
 | `nav_server_node` (neoracer_ros2_driver/nav_server_node.py) | the navigator: one goal or mission at a time for every front end. It takes JSON commands on `/nav/command`, publishes `/nav/state` (latched, 5 Hz), `/nav/mission` and `/nav/event`, sends each waypoint to Nav2's `navigate_to_pose` and sets `/speed_limit`; it reads `/autonomy/pose`, `/autonomy/status` and `/pit/stall` (upstream's stall report, with no publisher here). It holds the drive lease as `nav` from a mission's start to its end; a student program's goal runs under the program's own hold. Started by the autonomy launch in localization | nav_link, nav_runner, geometry, qos, spin, nav2_msgs, action_msgs, geometry_msgs, diagnostic_msgs, std_msgs |
-| `nav_link` (neoracer_ros2_driver/nav_link.py) | a front end's side of the navigator: `NavLink` sends a command with an id and waits for its answer in `/nav/state`, sending it again every 0.5 s for 2 s; the navigator counts as gone after 2 s without a state. `racecar nav` (scripts/neoracer_nav.py) uses it | nav_runner, qos |
+| `nav_link` (neoracer_ros2_driver/nav_link.py) | a front end's side of the navigator: `NavLink` sends a command with an id and waits for its answer in `/nav/state`, sending it again every 0.5 s for 2 s; the navigator counts as gone after 2 s without a state. `racecar nav` (scripts/neoracer_nav.py) and the Planner (scripts/planner_app.py) use it | nav_runner, qos |
 | `missions` (neoracer_ros2_driver/missions.py) | the mission format (waypoints with heading or any, radius, speed 0.3 to 1.02 m/s or full, wait; loops; recording) and its files beside the map, `<map>/missions/<name>.yaml`, the old file moved to `missions/previous/` on save | maps, yaml |
 | validation (scripts/validation/) | test tools on top of the autonomy launch, run from the source tree: `slam_session.py` runs a mapping or localization session (teleop, the launch, foxglove_bridge, an MCAP bag, a load record of the Jetson) and replays its bag through slam_toolbox or AMCL offline; `slam_eval.py`, `scan_fit.py`, `live_fit.py` and `compare_maps.py` measure loads, poses, scan fits and maps. Records go under the data root's `slam_eval/` | the autonomy launch, sysinfo, numpy, SciPy, Pillow |
 | `racecar map` (scripts/neoracer_map.py, scripts/map_control.py) | the operator front end for mapping and localization: checks the request, runs the parked checks of `racecar check` before a start unless a pass stands (`neoracer_check.require_pass`; `--skip-checks` leaves them out), writes the mode file `~/.config/racecar/autonomy.conf`, stops and starts `neoracer-autonomy.service` through `sudo -n systemctl`, and waits for `/autonomy/status`. A mapping start reads the speed switch on `/rc/channels` and goes ahead only with it UP; `racecar service start|restart autonomy` runs the same check for a mapping run through the hidden `start-check` action. A start or load stops the lab apps that publish `/drive` | apps, autonomy, maps, rclpy |
+| `mission_data` (neoracer_ros2_driver/mission_data.py) | what a Planner mission records: the topic groups of `config/mission_data.yaml` and the car profile's `params/mission_data.yaml`, the bag name, `EventLog` (`events.jsonl` and `mission.yaml` beside the bag) and `summarize`, the mission part of `racecar log analyze` | car_profile, paths, yaml |
 | map viewer (scripts/mapview.py, scripts/mapview.html, scripts/web/mapview_core.js, scripts/web/camera_panel.js, neoracer-mapview.service) | the web front end of `racecar map` on port 8088: the live map, the car's pose and trail, the scan, and the autonomy status, drawn by the shared map view (`NrMapView`: pan, zoom, rotate, car-up, the pose drag). Its buttons run `racecar map` as a child process, one at a time, and Run checks runs `racecar check` the same way; Start mapping and Extend stay gray until `neoracer_check.gate` passes. Set pose publishes `/initialpose` and Find me calls `/autonomy/global_localization`. Its Drive panel posts `/cmd`, and a thread publishes `/drive` at 15 Hz under the drive lease as a panel (`labkit.drive_gate('mapview', panel=True)`) while mapping or localization runs: zeros for 0.5 s after the last command goes stale, then nothing. The camera panel reads 8080's `/api/camera.jpg`. It subscribes to `/autonomy/status`, `/autonomy/pose`, `/map` and `/scan` only while a browser polls, and reads the map list and thumbnails from the map folder. Its warnings use the Jetson readers in scripts/sysinfo.py. Setup installs the unit and enables it at boot | apps, map_control, autonomy, maps, check_words, neoracer_check, labkit, features, sysinfo, webui, rclpy, Pillow |
+| Planner (scripts/planner_app.py, scripts/planner.html, scripts/mission_recorder.py, neoracer-planner.service) | the mission front end on port 8090, built on the map viewer's `Viewer` and `Handler` under the node name `planner`: the map, the car, the scan, the waypoints and the paths Nav2 plans; a `NavLink` to the navigator for Go, Pause, Resume, Skip and Stop; the path preview through `compute_path_to_pose` before Go; `/plan` while a page polls and `/global_costmap/costmap` while Costmap is on; missions saved beside the map; with a mission's Record toggle on, a `racecar log` bag through `mission_recorder.Recorder` with `mission.yaml` and `events.jsonl` beside it. Its map actions are load, save and stop. Setup installs the unit, not enabled; the Planner tile and `racecar nav mission run` start it | mapview, webui, apps, missions, mission_data, nav_link, nav_runner, maps, geometry, qos, neoracer_log, nav2_msgs, rclpy |
 | battery guard (scripts/battery_guard.py, scripts/battery_alert.py, neoracer_ros2_driver/battery.py, neoracer-battery-guard.service) | the low-battery warning, from boot and apart from teleop: the 30 s median of `/battery/state` against two per-cell levels sets a level (`ok`, `warn`, `floor`) on `/battery/estimate` (latched, 1 Hz), which the 8080 page reads for its badge and its banner, writes a yellow line (first level) or a red line (stronger level) on the user's terminals and in the tmux status bar, sends the level's word to the 8x8 display on `/dotmatrix/alert` (`battery_display.py`), and appends each reading to a CSV under the data root's `health/battery/`. It warns only; the board stops the motor below 10.8 V ([Battery guard](#battery-guard)) | battery, battery_alert, battery_display, car_profile, data_root, rclpy |
 | `racecar health` (scripts/health.py, scripts/health_watch.py) | hardware checks over time with a saved report under the data root's `health/<time>/`: the Jetson's input rail from the INA3221 for 30 s with the SoC's over-current counters before and after, the ARM clock and the battery against the guard's two levels; the controller's ESP32 link report for 30 s; the drive's model, a 256 MB write and read-back in the data root with O_DIRECT, free space, the hwmon temperature when the kernel exposes it, and this boot's kernel log for NVMe, PCIe and USB errors. `shake` and `poke` run timed steps (the car shaken on each axis, each connector in `config/health.yaml` pressed) while the input rail, the over-current counters, the kernel log, a data-root write, the ESP32 link and the scan rate are watched, and charge each event to its step. It reuses `diagnose.Check`, its status words and `nvme_check` ([Hardware health](#hardware-health)) | diagnose, sysinfo, battery, car_profile, data_root, controller_link, rclpy |
 | `racecar setup car` (scripts/car_setup.py) | the guided first setup of a car after `setup_all.sh` and its reboot: identity (name and nickname), hardware, access point, reboot, board firmware, student library, car geometry, calibration, health, car record and a profile backup. Each step has a check that reads the car (the device rows of `racecar status`, the active NetworkManager connections, `/api/about` on 8080 for the board's firmware, `paths.student_library()`, the calibration status rows, the newest `health/<time>/report.json`); a passing check records the step in the car profile's `car.yaml` under `setup:`, `done STEP` records it by hand, and the car record lives under `record:`. The 8080 page carries the open steps in `/api/status` as `setup` and shows how many are open above the apps; nothing locks on it. The Setup page of the Car Profile app runs the same steps with `--set KEY=VALUE` for the answers, and a lock on `racecar-setup.lock` in the user's runtime folder keeps one step at a time between the page and the command line. | car_profile, fileio, paths, term, sysinfo, diagnose, calibrate, data_root, frames, yaml |
@@ -148,7 +150,7 @@ shell side.
 
 ```
 config/apps.yaml ──▶ apps.py ─┬─▶ dashboard.py   tiles, open_app, Clear apps, CORS ports
-                              ├─▶ map_control.py DRIVING_APPS (stopped by mapping)
+                              ├─▶ map_control.py DRIVING_APPS (the manual driving apps)
                               ├─▶ each app       its PORT
                               ├─▶ checkouts.py   the old checkouts' names
                               └─▶ apps.py list ─┬─▶ setup_dashboards.sh  units from
@@ -269,7 +271,7 @@ setup_services.sh
                       -> /etc/systemd/system/ -> installed disabled
 ```
 
-The battery guard, dashboard, map viewer, Files, terminal and watchdog units,
+The battery guard, dashboard, map viewer, Planner, Files, terminal and watchdog units,
 the autonomy unit's `ExecStop` and every rendered dashboard unit start through
 `scripts/ros_exec.sh`, which sources ROS 2 Humble and the workspace and sets
 no discovery variable. The setup scripts that install units, the PAM service
@@ -311,8 +313,8 @@ Humble lacks are left out, and `config/nav2_bt.xml` is in the BehaviorTree.CPP
 v3 form, without error code ports.
 
 ```
-racecar nav ──/nav/command──▶ nav_server_node ──NavigateToPose──▶ bt_navigator (config/nav2_bt.xml)
-            ◀──/nav/state, /nav/mission, /nav/event──┘
+Planner ──/nav/command──▶ nav_server_node ──NavigateToPose──▶ bt_navigator (config/nav2_bt.xml)
+racecar nav ──┘   ◀──/nav/state, /nav/mission, /nav/event──┘
    ──▶ planner_server (Smac Hybrid-A*, Reeds-Shepp) ──▶ controller_server (Regulated Pure Pursuit)
    ──/nav/cmd_vel──▶ nav_bridge_node ──/drive──▶ mux_node ──/mux_out──▶ throttle_node ──/motor──▶ controller
 ```
@@ -339,7 +341,7 @@ waits for the operator (paused, or localization lost) the record is marked
 `share`, and one Drive panel may drive under it (`drive_panel.json`).
 `nav_bridge_node` drives only under the navigator's lease (`follows`), so a goal
 sent to Nav2 directly does not move the car. A mission that fails pauses when
-its front end can resume it and ends otherwise. Upstream pauses a mission on
+its front end can resume it (the Planner) and ends otherwise. Upstream pauses a mission on
 the stall report `/pit/stall` too; nothing publishes it on the NeoRacer.
 `racecar map start`, `load` and `resume` are refused while something drives
 (`map_control.require_parked`; the driving apps are stopped instead). A student
@@ -356,14 +358,64 @@ distance left until it ends; `move` measures from the car's `map` to
 `base_link` transform. `racecar nav cancel` stops the goal or mission that is
 running and cancels every Nav2 goal through
 `navigate_to_pose/_action/cancel_goal`; `racecar nav status` says whether Nav2
-is up and who drives.
+is up and who drives. `racecar nav mission list`, `run` and `stop` list the
+saved missions of the loaded map, run one in the Planner and stop it; `run`
+starts the Planner's unit through `sudo -n systemctl` (the sudoers drop-in)
+when it is stopped and posts to `/api/run_saved` on 8090. Closing the Planner
+stops a mission started from it.
+
+The Planner (`scripts/planner_app.py`, page `scripts/planner.html`, unit
+`neoracer-planner.service`, port 8090) builds on the Mapper's server:
+`Navigator` subclasses `mapview.Viewer` under the node name `planner`, and
+its `Handler` subclasses `mapview.Handler`. It adds a `NavLink`, a `/plan`
+subscription (thinned to 400 points), and a `/global_costmap/costmap`
+subscription held only while the page has Costmap on. Map actions are
+limited to load, save, and stop. Every leg is previewed through
+`compute_path_to_pose` before Go: the first from the car, the next from each
+waypoint, and one back to the first when the mission loops. Humble's result
+carries no error code, so a path of two points or more is the preview and
+anything shorter is none.
+
+With its Record toggle on (`record` in the mission, off by default), a
+mission records through `scripts/mission_recorder.py`, which runs `racecar
+log` (`scripts/neoracer_log.py`) as a child and only ever stops its own
+recording. `Run` keeps events only meanwhile, under a key of that recording;
+`Navigator` gets them on `/nav/event` and writes them to `events.jsonl` in the
+bag folder (`mission_data.EventLog`) with the first `/plan` per waypoint, and
+`mission_data.summarize` is the mission part of `racecar log analyze`. The
+groups (`config/mission_data.yaml`) are upstream's five, less the topics
+nothing publishes on the NeoRacer (`/battery/current`, `/pit/stall`,
+`/mux/override_active`), with the Camera group on `/camera/color`. The unit
+has `KillMode=mixed`, so stopping the Planner lets it stop its mission and
+finish the bag. Both pages draw with `scripts/web/mapview_core.js`
+(`NrMapView`: view transform, pan, zoom, rotate, car-up, drag tools, layers;
+`pick` turns a press on a marker into a one-drag tool). The page has no
+override toggle and loads no `override.js` or `stall.js`: the handset's mode
+switch is the hardware gate, and the page's banner says so while a mission
+runs. `#driving-slot` places the "X is driving." banner outside the map, as
+on the Mapper.
+
+```
+planner.html ──HTTP poll 10 Hz──▶ planner_app.py (Navigator) ──▶ /autonomy/*, /map, /scan, /plan
+                                        ├── compute_path_to_pose (preview)
+                                        ├── /nav/command ──▶ nav_server_node ──▶ navigate_to_pose, /speed_limit
+                                        └── /global_costmap/costmap (Costmap on only)
+```
+
+The Planner is an `exclusive` app in the `autonomy` group:
+`apps.driving_apps()` includes it (one driving app at a time), and
+`apps.manual_driving_apps()` leaves it out, so `racecar map load` and the
+8080 Autonomy actions do not close it, and opening it does not stop
+autonomy. `racecar service start planner` stops a running lab dashboard that
+drives first, and starting one stops the Planner.
 
 `neoracer_ros2_driver/drive_lease.py` lets one source at a time publish
 `/drive`: a record in `/run/racecar/drive_lease.json` with the holder and a
 heartbeat, free once the heartbeat is 1 s old. `DriveGate` is the check before
 every publish (Web Teleop, Line Follow and Wall Follow, through
 `labkit.drive_gate`); dynamics calibration uses `DriveLease`. The Mapper's
-Drive panel takes it as a panel (`labkit.drive_gate('mapview', panel=True)`):
+and the Planner's Drive panels take it as a panel (`labkit.drive_gate('mapview',
+panel=True)` and `labkit.drive_gate('planner', panel=True)`):
 only while a command is fresh, with zeros for 0.5 s after the last one and
 nothing after, so an idle panel sends no `/drive` while another source
 drives. The first to take
@@ -372,7 +424,7 @@ cut off while moving stays off until its command is zero. Without the folder
 nothing is enforced; `neoracer-data.service` makes it (`RuntimeDirectory`).
 8080 reads the record for `/api/driver` (the header pill and
 `scripts/web/driving.js`, which shows "X is driving." on the driving pages
-and the Mapper, whose Drive panel grays out meanwhile; the map page gives the
+and the Mapper and the Planner, whose Drive panels gray out meanwhile; the map pages give the
 banner its place with `#driving-slot`).
 `racecar status` reads it for its `driving` row. `open_app` reads it so that a
 driving app does not open over a holder that is not an app. Its sampler also
@@ -426,7 +478,7 @@ the car serves loads `scripts/web/battery.js`, which asks `GET /api/battery` on
 the car's own app ports. Upstream's time and power pills are in the bar, hidden
 until the estimate carries minutes and power, which needs a current reading.
 
-The map page's Camera panel (`scripts/web/camera_panel.js`) asks `GET
+The Camera panel of the Mapper and the Planner (`scripts/web/camera_panel.js`) asks `GET
 /api/camera.jpg` on 8080 every 120 ms while it is open: the webcam's JPEG
 frame scaled to 480 px (`overview.Overview.panel_jpeg`), none when the last
 frame is over 0.3 s old. The request opens the

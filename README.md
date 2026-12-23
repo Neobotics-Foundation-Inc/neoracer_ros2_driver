@@ -11,6 +11,7 @@ ROS 2 driver for the NeoRacer V1, a 1:12-scale autonomous Ackermann-steering rac
 - [Networking (optional)](#networking-optional)
 - [Autonomy: SLAM](#autonomy-slam)
 - [Navigation](#navigation)
+  - [Planner](#planner)
 - [Web dashboard](#web-dashboard)
 - [Lab dashboards](#lab-dashboards)
 - [Battery guard](#battery-guard)
@@ -83,7 +84,7 @@ Safety and uptime layers:
 
 - **Mux** forwards fresh `/drive` and publishes zero once it is older than `command_timeout_sec` (0.5 s), so a stopped program stops the car. A lost handset does not zero it; see `config/mux.yaml`. While another source holds the [drive lease](#web-dashboard), a student program's commands are dropped, so a program started second does not drive against it.
 - **Watchdog** (`scripts/watchdog.py`) supervises the control and sensor nodes, restarts a dead node, and monitors `/imu/fused` and `/scan` freshness.
-- **Nine systemd units at boot** (`neoracer-{data,teleop,watchdog,dashboard,jupyter,mapview,profile,files,battery-guard}.service`), wired with `BindsTo=`/`Wants=` so the watchdog follows teleop up and down. `neoracer-autonomy.service` runs SLAM on top of teleop on demand. Setup installs it but does not enable it; see [Autonomy: SLAM](#autonomy-slam). `neoracer-terminal.service`, the terminal app on port 8091, is installed the same way and starts from its tile on the 8080 page; see [Terminal app](#terminal-app). nginx on port 80 serves every app at `http://<car>/<name>/`; see [Web dashboard](#web-dashboard). The battery guard, dashboard, map viewer, Car Profile, Files, terminal and watchdog units, the autonomy unit's stop step and the lab dashboard units start through `scripts/ros_exec.sh`, which sources ROS 2 Humble and the workspace.
+- **Nine systemd units at boot** (`neoracer-{data,teleop,watchdog,dashboard,jupyter,mapview,profile,files,battery-guard}.service`), wired with `BindsTo=`/`Wants=` so the watchdog follows teleop up and down. `neoracer-autonomy.service` runs SLAM on top of teleop on demand. Setup installs it but does not enable it; see [Autonomy: SLAM](#autonomy-slam). `neoracer-terminal.service`, the terminal app on port 8091, is installed the same way and starts from its tile on the 8080 page; see [Terminal app](#terminal-app). `neoracer-planner.service`, the Planner on port 8090, is installed the same way and starts from its tile or from `racecar nav mission run`; see [Planner](#planner). nginx on port 80 serves every app at `http://<car>/<name>/`; see [Web dashboard](#web-dashboard). The battery guard, dashboard, map viewer, Planner, Car Profile, Files, terminal and watchdog units, the autonomy unit's stop step and the lab dashboard units start through `scripts/ros_exec.sh`, which sources ROS 2 Humble and the workspace.
 - **Battery guard** (`scripts/battery_guard.py`) warns on every terminal, on the 8x8 display and on the 8080 page when the pack voltage is low. It warns only; the board stops the motor by itself below 10.8 V. See [Battery guard](#battery-guard).
 - **Launch wrapper** (`scripts/launch_teleop.sh`) creates `~/logs/<timestamp>/`, updates `~/logs/latest`, sweeps FastRTPS SHM orphans, and `exec`s `ros2 launch` so systemd tracks the launch PID.
 
@@ -195,7 +196,7 @@ Nine phases, all under `scripts/`:
 5. **`setup_workspace.sh`**: clones the LakiBeam1 driver into `src/lakibeam1` at a pinned tag, then `colcon build --symlink-install`
 6. **`setup_ml.sh`**: PyTorch/torchvision for Tegra, Ultralytics, ONNX export tooling; verifies the JetPack TensorRT bindings
 7. **`setup_jupyter.sh`**: JupyterLab, `~/jupyter_ws/`, and the [student library and labs](#jupyter-notebooks-and-the-student-library) through `racecar library install --labs-if-missing`
-8. **`setup_services.sh`**: installs the systemd units and `/etc/sudoers.d/neoracer`; core stack, map viewer and battery guard enabled at first install, `neoracer-autonomy` and `neoracer-terminal` installed but not enabled, one unit per lab dashboard listed in `config/apps.yaml`, rendered by `setup_dashboards.sh` from `scripts/dashboards/neoracer-app.service.in` and left disabled
+8. **`setup_services.sh`**: installs the systemd units and `/etc/sudoers.d/neoracer`; core stack, map viewer and battery guard enabled at first install, `neoracer-autonomy`, `neoracer-terminal` and `neoracer-planner` installed but not enabled, one unit per lab dashboard listed in `config/apps.yaml`, rendered by `setup_dashboards.sh` from `scripts/dashboards/neoracer-app.service.in` and left disabled
 9. **`setup_web.sh`**: installs `nginx-light` and writes the port-80 site from `config/apps.yaml`, so every app answers at `http://<car>/<name>/`; ends by loading the home page through the car's name and each of its addresses
 
 A failed phase stops the run and prints the command that resumes there:
@@ -270,7 +271,7 @@ racecar cleanup [--force]       # list / kill stale processes + SHM orphans
 racecar help                    # full usage
 ```
 
-`racecar update` resets the repo to `origin/main` (discarding local edits), runs the full setup, and restarts every enabled service, then every on-demand unit that is running: the terminal app or a lab dashboard started from the 8080 page, named on a line of their own, so none keeps running the old code. The terminal app's restart ends the shells in it. Run the update from SSH or the console: a shell in a unit the update restarts (a JupyterLab terminal, the terminal app) ends with that restart. A stopped lab dashboard stays down across an update. Requires internet. It leaves the labs as they are. `racecar update --labs` installs them again from their tag after moving the present folder to `~/backups/`, as [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library) describes.
+`racecar update` resets the repo to `origin/main` (discarding local edits), runs the full setup, and restarts every enabled service, then every on-demand unit that is running: the terminal app, the Planner or a lab dashboard started from the 8080 page, named on a line of their own, so none keeps running the old code. The terminal app's restart ends the shells in it. Run the update from SSH or the console: a shell in a unit the update restarts (a JupyterLab terminal, the terminal app) ends with that restart. A stopped lab dashboard stays down across an update. Requires internet. It leaves the labs as they are. `racecar update --labs` installs them again from their tag after moving the present folder to `~/backups/`, as [Jupyter notebooks and the student library](#jupyter-notebooks-and-the-student-library) describes.
 
 `racecar test` leaves out the on-car hardware tests in `test/test_hardware.py`. Run them on the car with teleop running and the handset on: `racecar cd`, then `python3 -m pytest -m hardware test/test_hardware.py -v`. Each failure names the device and gives a fix.
 
@@ -410,9 +411,12 @@ racecar nav goal X Y HEADING      # x, y in meters, heading in degrees (map fram
 racecar nav move 3                # 3 m ahead of the car, keeping its heading (-2: behind)
 racecar nav status                # whether Nav2 is up and who drives
 racecar nav cancel                # stop the goal or mission that is running
+racecar nav mission list          # saved Planner missions of the loaded map
+racecar nav mission run NAME      # run one in the Planner (started if needed)
+racecar nav mission stop          # stop the mission that is running
 ```
 
-`racecar nav goal` and `move` report the distance left until the goal ends; Ctrl+C cancels the goal.
+`racecar nav goal` and `move` report the distance left until the goal ends; Ctrl+C cancels the goal. Missions are made and saved in the [Planner](#planner). `racecar nav mission run` starts the Planner's service when it is stopped and posts the mission to it.
 
 - A goal is refused while something else drives ("Web Teleop is driving."). A goal the car cannot reach ends it.
 - Loading a map and starting to map are refused while a goal, a mission, the Mapper's Drive panel, a calibration or a student program drives. The lab apps that drive are stopped instead.
@@ -420,6 +424,38 @@ racecar nav cancel                # stop the goal or mission that is running
 - Speeds are in m/s: 0.3 to 1.02 m/s forward and 0.3 to 0.6 m/s in reverse (`config/nav_bridge.yaml`), with Nav2 driving at 1.0 m/s on a clear path. 0.3 m/s is the slowest speed measured steady on the floor, so under it the bridge sends a stop. The bridge converts Nav2's m/s with the car's `max_speed_mps` (`config/controller.yaml`) and the throttle caps (`config/throttle.yaml`), as the calibration tools do.
 - The bridge publishes `/drive` only while Nav2 sends commands, the car is localized and the navigator holds the [drive lease](#web-dashboard) for it; then five zeros, then nothing, so an idle Nav2 sends no `/drive` while another source drives. A goal sent to Nav2 directly does not move the car.
 - Settings: `config/nav2.yaml` (planner, controller, costmaps; the keys of Humble's Nav2) and `config/nav2_bt.xml` (recovery: clear the costmaps and wait; no turning in place). A car profile `params/nav2.yaml` overrides keys of `config/nav2.yaml`, and `params/nav_bridge.yaml` overrides keys of `config/nav_bridge.yaml`. The launch writes one parameter file per run with this car's footprint from `config/frames.yaml` and the planner's minimum turning radius from the steering table.
+
+### Planner
+
+`neoracer-planner.service` serves the Planner on port 8090 (`http://neoracer.local/planner/`, or `http://neoracer.local:8090`), in the 8080 Autonomy row. It starts when opened and stops with Clear apps. The page shows the map, the car, the lidar scan, the waypoints and the paths Nav2 plans. A mission is a list of waypoints; a single goal is a mission of one. The car drives only with the handset's mode switch DOWN (autonomy); UP (manual) stops it, and the page says so while a mission runs.
+
+| Button | Does |
+|---|---|
+| Set goal | Adds waypoints until Done: a tap for any heading, a drag for a heading. The path of every leg shows dashed, or "No path to waypoint N." |
+| Waypoints | Lists the waypoints: heading or any, radius (0.25 to 3 m), speed (0.3 to 1.02 m/s, or full), wait (0 to 600 s), order; loops (1 to 99, or until Stop); Save, and the saved missions of the loaded map |
+| Go | Runs the mission; the header shows the waypoint, the loop and the distance left, then Arrived |
+| Pause, Resume | Stops the car and holds the mission; Resume sends the waypoint again |
+| Skip | Goes on to the next waypoint |
+| Stop | Ends the mission |
+| Set pose | As in the Mapper |
+| Load map | Lists the saved maps; Load starts localization and Nav2 on one |
+| Costmap (map tools) | Shows Nav2's global costmap over the map |
+
+- A tap on a marker opens it in Waypoints; a drag moves it. Changes during a mission apply from the next waypoint; a change to the one being driven to sends it again.
+- Go is refused while something else drives ("Web Teleop is driving."). While a mission is paused or the car is not localized, the Drive panel can move it.
+- A waypoint is reached within its radius, facing its heading if it has one. The car drives on to the next waypoint without stopping, unless the waypoint has a wait.
+- Nav2's report that a waypoint is reached counts only with the car near it (its radius plus 0.15 m, and its heading). Otherwise the waypoint is sent again, up to 10 times.
+- A waypoint Nav2 cannot reach pauses the mission ("Could not reach waypoint N"): Resume tries again, Skip goes on, Stop ends it.
+- Waypoints are red, gold for the next one, and green once reached. They stay green on later loops, except the next one.
+- Record (in Waypoints) is off until you turn it on, and can be turned on and off during a mission. It records a bag and an event log until the mission ends, for the groups checked: Car state, Commands, Lidar, Navigation and Camera. The choice is saved with the mission. Go waits up to 3 s for the recorder. The header shows Recording, or Not recording when it cannot; the mission goes on. Waypoints shows the time, size, rate, free space and topics once a second, and the `racecar log analyze` output at the end. Recording stops under 2 GB of free space.
+- The bag is `bags/<time>_mission_<name>` under the data root (`~/neoracer_data`), with `events.jsonl` and `mission.yaml` in it; `racecar log analyze` reads both. Groups: `config/mission_data.yaml`, and the car profile's `params/mission_data.yaml`. The groups name the NeoRacer's topics: upstream's `/battery/current`, `/pit/stall` and `/mux/override_active` are left out, because nothing publishes them here, and the Camera group records `/camera/color`.
+- Missions are saved beside the map, in `<map>/missions/NAME.yaml`; saving over one moves the old file to `missions/previous/`.
+- Loading a map while the Mapper is mapping asks to save the map first. Mapping stays in the Mapper.
+- The Drive panel works as in the Mapper, during localization and while no goal is running.
+- The costmap is sent only while Costmap is on.
+- The Camera panel shows the webcam's picture. Show and Hide open and close it, and a tap on the picture enlarges it. The picture grays out when frames stop, and the panel grays out while the camera is off.
+- Lost localization pauses the mission: the car stops, and the header shows Not localized. AMCL updates once a second without the car moving. Driving the car a little or Set pose helps. The mission continues once the car is localized again, with no time limit; Stop ends it.
+- Upstream's safety override toggle is not here: the handset's mode switch is the hardware gate. Upstream's stall pause ("Car stalled at waypoint N") has no source here, because the board reports no stall.
 
 ## Web dashboard
 
@@ -436,14 +472,14 @@ through each of these addresses.
 The names come from the `path` field of `config/apps.yaml`. Run
 `racecar setup web` after an app is added, so the nginx site names it.
 
-- **Apps**: one tile per app, in three rows. Core: [Car Profile](#car-profile-app), JupyterLab and [Files](#files-app), which run from boot. Tools: Terminal and the seven lab dashboards, which start when opened; Clear apps stops them. Autonomy: Mapper (the map viewer), which runs from boot. A tile opens its app in a new tab; a Tools tile first starts its app's service when it is stopped. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). See [Terminal app](#terminal-app).
+- **Apps**: one tile per app, in three rows. Core: [Car Profile](#car-profile-app), JupyterLab and [Files](#files-app), which run from boot. Tools: Terminal and the seven lab dashboards, which start when opened; Clear apps stops them. Autonomy: Mapper (the map viewer), which runs from boot, and the [Planner](#planner), which starts when opened; Clear apps stops the Planner. A tile opens its app in a new tab; a Tools tile first starts its app's service when it is stopped. Six of the lab dashboards publish `/drive`, so opening one of them stops the other five, and it also stops a mapping or localization run after the page asks (a mapping run is saved first). The Planner drives the car through localization, so opening it stops a driving dashboard but leaves autonomy running, and loading a map leaves it open. See [Terminal app](#terminal-app).
 - **Features**: the camera, detections and autonomy. Turning the camera or detections on or off restarts teleop. Camera Label and Line Follow need the camera, Pure Pursuit and Smart Follow need detections, and the page offers to turn them on.
 - **System status**: the battery, each node's state and topic rate, the junction temperature, throttling, the data root (with the drive's temperature on a kernel that exposes it), the ESP32 link, the autonomy service, and the tail of `~/logs/latest/watchdog.log`. These health chips refresh every 15 s. The rates of `/imu/fused` and `/odom` come from the controller's link report, so the page holds no subscription on the 200 Hz topics.
 - **Battery**: the badge in the bar reads System OK or Check system, and the [battery guard](#battery-guard)'s level replaces that word: Low battery at the first level, Charge now at the stronger one. A banner at the top of the page says the same, yellow at the first level and red at the stronger one; the same banner (`scripts/web/battery.js`) sits on every other page the car serves: the launch page, the Mapper, System Health and the seven lab dashboards, which ask this page for the level through `/api/battery`, while the 8080 page feeds it from its own status poll. The battery card under System status keeps the voltage and the 3S percent, and reads Empty below 10.8 V, where the board has stopped the motor. Upstream's time and power pills sit in the bar hidden: they show the time left and the power drawn, which need a current reading the board does not give.
 - **Clock and network**: the bar shows the car's own time and time zone on a window at least 1200 px wide. The network pill names the network the car is on: the name of a WiFi network the car has joined, Ethernet when a wired link is up, Access point when only the hotspot is, or No network. It is green while a link other than the hotspot is up. A click on it lists every Ethernet and WiFi interface with its state and address: the WiFi interface (`wlP1p1s0`, with the hotspot's name), the router link (`nr_eth0`, the board's USB-Ethernet bridge), the lidar link (`usb0`) and the Jetson's RJ45 port, which reads No cable with nothing plugged in. The page reads NetworkManager and `ip` for the pill every 15 s while it is open, and once when a page opens after a quiet spell. On a phone the bar puts the title beside the logo and the badges and buttons on a row under it, on every page the car serves.
 - **System Health** (`/health`): the camera, lidar, IMU and encoder panels, the Jetson's load, temperatures and power, and the battery history.
 
-**Driving.** One Jetson source drives the car at a time: a lab dashboard, a `racecar nav` goal, the Mapper's Drive panel, a calibration run or a student program (`neoracer_ros2_driver/drive_lease.py`). The header shows which ("Driving: Web Teleop"), and `racecar status` has a `driving` row. The Web Teleop, Line Follow, Wall Follow, Pure Pursuit, Smart Follow, Policy Search and Mapper pages show "X is driving." while another source drives, and the Mapper's Drive panel grays out. The Drive panel holds the car while a key is held and for about a second after. The 8080 page does not open a driving app while a program, a `racecar nav` goal or a calibration drives. A student program holds the car from its start to its end, moving or not. A notebook holds it until its kernel is shut down. A program started while something else holds the car does not move it: the mux drops its commands. The handset's mode switch stays the hardware gate. The Jetson drives the car only with the switch DOWN (autonomy), whoever holds the lease.
+**Driving.** One Jetson source drives the car at a time: a lab dashboard, a `racecar nav` goal, a Planner mission, the Mapper's or the Planner's Drive panel, a calibration run or a student program (`neoracer_ros2_driver/drive_lease.py`). The header shows which ("Driving: Web Teleop"), and `racecar status` has a `driving` row. The Web Teleop, Line Follow, Wall Follow, Pure Pursuit, Smart Follow, Policy Search, Mapper and Planner pages show "X is driving." while another source drives, and the Mapper's and the Planner's Drive panels gray out. The Drive panel holds the car while a key is held and for about a second after. The 8080 page does not open a driving app while a program, a `racecar nav` goal or a calibration drives. A student program holds the car from its start to its end, moving or not. A notebook holds it until its kernel is shut down. A program started while something else holds the car does not move it: the mux drops its commands. The handset's mode switch stays the hardware gate. The Jetson drives the car only with the switch DOWN (autonomy), whoever holds the lease.
 
 The page starts and stops services with `sudo -n systemctl`, so it needs the sudoers drop-in `/etc/sudoers.d/neoracer`, which lets the `racecar` user start, stop and restart each `neoracer-*` unit with no password. Setup installs it from `scripts/sudoers.d-neoracer` once `visudo -c` passes. Without it, the page shows "Could not start" and the app's name, and `racecar service logs dashboard` names the missing permission.
 
