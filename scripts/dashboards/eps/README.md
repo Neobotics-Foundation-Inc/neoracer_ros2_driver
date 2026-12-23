@@ -14,7 +14,7 @@ Dashboard: `http://<car-ip>:8084`.
 | `racecar service enable eps` | start at every boot |
 | `racecar service logs eps` | follow the log |
 
-Stop the other driving dashboards (wallfollow, pursuit, smartfollow, linefollow, webteleop) while EPS runs: only one thing may publish /drive.
+One source publishes /drive at a time; see [Known conflicts on the car](#known-conflicts-on-the-car).
 
 ## Workflow
 
@@ -37,6 +37,15 @@ The Hyperparameters panel is sliders that apply while dragging, in three groups:
 eps.yaml holds the shipped learner hyperparameters, the plant settings, and the nominal gain vector that scales the search. Save and Set starting point write this car's values to the car profile, `~/.config/racecar/dashboards/eps.yaml`, which loads on top; a driver update leaves that file alone. The hyperparameters load and save through the driver's shared tuning code (`scripts/labkit.py`), as the other lab dashboards' settings do: Save rewrites the numbers in place, so the comments survive, and a value that is not a finite number, in the file or in a post, is skipped and the old value kept. Set starting point writes the nominal block itself, which the shared save does not reach.
 
 ledger.jsonl is the session record, one row per label with the full learner state, so a restart resumes where the session left off. It lives in `dashboards/eps/` under the data root (`~/neoracer_data`), with the lock of the starting point beside it; Reset archives it there as ledger_TIMESTAMP.jsonl.
+
+## Known conflicts on the car
+
+One source publishes /drive at a time: the drive lease (`neoracer_ros2_driver/drive_lease.py`). This service takes the lease when it starts and holds it while it runs. Started while another source holds it, it publishes nothing and the page says "X is driving." until that source lets go. While this service runs, the mux drops a student program's commands.
+
+- The wallfollow, pursuit, smartfollow, linefollow and webteleop dashboards all publish /drive. Starting this one from the 8080 page or with `racecar service start eps` stops the one that is running first.
+- A leftover Jupyter kernel that ever created a racecar object keeps publishing /drive, and the 8080 page holds the lease for it as Program. Shut the kernel down, or restart the jupyter service to clear them.
+
+Check with `racecar status`: the `driving` row under services names the holder, and `ros2 topic info -v /drive` lists the publishers.
 
 ## Tests
 
