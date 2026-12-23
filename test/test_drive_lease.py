@@ -292,19 +292,22 @@ class TestEveryPublisher:
             if pattern.search(p.read_text())
         }
         labs = 'scripts/dashboards'
+        # A car set up before the lab dashboards moved in-tree can still hold
+        # checkouts of their old repositories (test_flake8.py): other code.
+        retired = {p for p in found if re.match(rf'{labs}/(\.migrated|\w+_dashboard)/', p)}
         gated = {
             'scripts/calibration/calibrate_dynamics.py',
             f'{labs}/webteleop/teleop.py',
             f'{labs}/linefollow/linefollow.py',
             f'{labs}/wallfollow/wallfollow.py',
         }
-        # The three NeoRacer-only dashboards take the lease in the next piece (N01).
+        # The three NeoRacer-only dashboards take the lease in a later change.
         pending = {
             f'{labs}/eps/eps.py',
             f'{labs}/pursuit/pursuit.py',
             f'{labs}/smartfollow/smartfollow.py',
         }
-        assert found == gated | pending
+        assert found - retired == gated | pending
         for path in gated:
             text = (ROOT / path).read_text()
             assert 'DriveGate(' in text or 'drive_gate' in text or 'DriveLease(' in text, path
@@ -425,7 +428,9 @@ def test_the_lock_is_not_inherited():
 
 
 def test_the_docstring_names_the_neoracer_gate():
-    # The handset's mode switch in place of upstream's LB sentence, and the data unit's name.
-    text = dl.__doc__
-    assert 'neoracer-data' in text and 'mode switch' in text and 'DOWN is autonomy' in text
+    # The mode-switch phrase in place of upstream's LB sentence, and the data unit's name.
+    text = ' '.join(dl.__doc__.split())
+    assert 'neoracer-data' in text
+    assert "Flip the handset's mode switch DOWN (autonomy) to let the car drive." in text
+    assert 'Flip it UP (manual) to stop it.' in text
     assert 'LB' not in text and 'racecar-data' not in text

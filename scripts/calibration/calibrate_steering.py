@@ -882,7 +882,7 @@ class SteeringCalibrator:
                     break
                 # Something else held the car: the operator says when to run it again.
                 if self.driver.refused:
-                    read_prompt('Press Enter to run it again: ')
+                    read_prompt('Press Enter to run again: ')
                     continue
                 # No flip within the wait ends the step; a stop runs the pair again.
                 if self.driver.timed_out:

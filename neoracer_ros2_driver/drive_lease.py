@@ -19,10 +19,9 @@ nobody else took it: a program resumed later must not drive on.
 
 `owner` is the same for processes that drive as one (the navigator and its
 drive bridge). Without the folder (no neoracer-data service) nothing is
-enforced. Manual driving does not pass here: the handset's mode switch in
-the drive board selects who drives the car, UP is manual from the sticks and
-DOWN is autonomy from the Jetson, so the lease settles only which Jetson
-source publishes /drive.
+enforced. Manual driving does not pass here. Of the Jetson's sources, only
+the lease holder publishes /drive. Flip the handset's mode switch DOWN
+(autonomy) to let the car drive. Flip it UP (manual) to stop it.
 """
 
 from __future__ import annotations

@@ -912,6 +912,7 @@ class Driver:
         mode switch, `timed_out` is set and the car has not moved. While
         something else holds the car, `refused` is set and nothing is driven.
         """
+        self.timed_out = False
         self.refused = not self.lease.take()
         if self.refused:
             self.log.error(self.lease.refused())
@@ -930,7 +931,6 @@ class Driver:
             stderr=subprocess.DEVNULL,
         )
         ok = False
-        self.timed_out = False
         moving = [k for k, seg in enumerate(plan) if seg[0] != 0.0]
         first_move = moving[0] if moving else len(plan)
         last_move = moving[-1] if moving else -1
@@ -961,7 +961,8 @@ class Driver:
                 if not held:
                     ok = False
                     break
-            if not ok and self.lease.held:
+            # The stop goes out unless another source now holds the car.
+            if not ok and (self.lease.held or self.lease.holder() is None):
                 self._send(0.0, 0.0)
         finally:
             lost = not self.lease.held

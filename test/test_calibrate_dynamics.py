@@ -420,6 +420,25 @@ class TestDriveGate:
     def test_losing_the_lease_stops_the_run_and_does_not_hang(self, md, monkeypatch, tmp_path):
         d, held, sent = self._driver(md, monkeypatch, tmp_path)
         (tmp_path / 'lease').mkdir()
+        other = DriveLease('webteleop', 'Web Teleop', tmp_path / 'lease')
+
+        def hold(seconds, speed, steer, need_rb):
+            (tmp_path / 'lease' / 'drive_lease.json').unlink(missing_ok=True)
+            other.take()
+            return d.lease.refresh()
+
+        d._hold = hold
+        assert d.drive('straight05') is None
+        # A lost lease is not a timeout, and no zero goes out over the new holder.
+        assert d.refused and not d.timed_out and sent == []
+        assert d.log.lines[-1] == 'Stopped: Web Teleop is driving. This run is not measured.'
+        assert other.refresh()
+
+    def test_a_lapsed_lease_with_no_other_holder_still_stops_the_car(
+        self, md, monkeypatch, tmp_path
+    ):
+        d, held, sent = self._driver(md, monkeypatch, tmp_path)
+        (tmp_path / 'lease').mkdir()
 
         def hold(seconds, speed, steer, need_rb):
             (tmp_path / 'lease' / 'drive_lease.json').unlink(missing_ok=True)
@@ -427,10 +446,33 @@ class TestDriveGate:
 
         d._hold = hold
         assert d.drive('straight05') is None
-        # A lost lease is not a timeout, and no zero goes out over the new holder.
-        assert d.refused and not d.timed_out and sent == []
+        assert d.refused and not d.timed_out and sent == [(0.0, 0.0)]
         assert 'This run is not measured.' in d.log.lines[-1]
         assert 'mode switch' not in d.log.lines[-1]
+
+    def test_a_lease_lost_while_moving_sends_no_zero_over_the_new_holder(
+        self, md, monkeypatch, tmp_path
+    ):
+        d, held, sent = self._driver(md, monkeypatch, tmp_path)
+        (tmp_path / 'lease').mkdir()
+        other = DriveLease('webteleop', 'Web Teleop', tmp_path / 'lease')
+        real_hold = d._hold
+        moved = []
+
+        def hold(seconds, speed, steer, need_rb):
+            if speed != 0.0:
+                moved.append(speed)
+                (tmp_path / 'lease' / 'drive_lease.json').unlink(missing_ok=True)
+                other.take()
+                return d.lease.refresh()
+            return real_hold(seconds, speed, steer, need_rb)
+
+        d._hold = hold
+        assert d.drive('circle_right') is None
+        # The run reached its first move; the new holder's car gets no zero.
+        assert moved and sent == []
+        assert d.refused and not d.timed_out
+        assert d.log.lines[-1] == 'Stopped: Web Teleop is driving. This run is not measured.'
 
 
 class FakeDriver:
