@@ -31,7 +31,8 @@ import subprocess
 import time
 from typing import Any
 
-from neoracer_ros2_driver import apps, autonomy as au, data_root, fileio, ros_cli, units
+from neoracer_ros2_driver import apps, autonomy as au, data_root, drive_lease, fileio
+from neoracer_ros2_driver import ros_cli, units
 from neoracer_ros2_driver.geometry import yaw_of
 from neoracer_ros2_driver.maps import map_root, parse_pose, ROOT_ENV, valid_name
 
@@ -394,6 +395,15 @@ def stop_driving_apps(out: Out) -> None:
             out(f'Could not stop {name}.{hint} Stop it from the apps page.')
 
 
+def require_parked() -> None:
+    """Refuse while something drives; the driving apps are stopped first instead."""
+    # Upstream reads apps.manual_driving_apps(), which arrives with the Planner.
+    # Until then every driving app is manual.
+    found = drive_lease.holder()
+    if found is not None and found.owner not in [a['id'] for a in apps.driving_apps()]:
+        raise MapError(drive_lease.refused(found))
+
+
 def require_teleop() -> None:
     if unit_state(TELEOP_UNIT) != 'active':
         raise MapError('teleop is not running. Start it with `racecar service start teleop`.')
@@ -644,6 +654,7 @@ def _change_mode(
         problem = data_root.session_problem()
         if problem:
             raise MapError(problem)
+    require_parked()
     stop_driving_apps(out)
     if unit_running():
         out('Stopping the current autonomy run.')
@@ -725,6 +736,7 @@ def resume(out: Out = print, timeout: float = READY_TIMEOUT_SEC) -> int:
         )
     require_teleop()
     require_speed_switch_up()  # NeoRacer only (plan D12)
+    require_parked()
     stop_driving_apps(out)
     _control('start')
     code = _wait_ready(values, out, timeout)
