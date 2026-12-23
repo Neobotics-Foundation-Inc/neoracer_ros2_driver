@@ -101,7 +101,7 @@ Save rewrites the numbers in place, so the comments in the yaml survive, and app
 
 ## Known conflicts on the car
 
-One source publishes /drive at a time: the drive lease (`neoracer_ros2_driver/drive_lease.py`). This service takes the lease when it starts and holds it while it runs. Started while another source holds it, it publishes nothing and the page says "X is driving." until that source lets go. A student program started while this service runs is dropped at the mux.
+One source publishes /drive at a time: the drive lease (`neoracer_ros2_driver/drive_lease.py`). This service takes the lease when it starts and holds it while it runs. Started while another source holds it, it publishes nothing and the page says "X is driving." until that source lets go. While this service runs, the mux drops a student program's commands.
 
 - The wallfollow, pursuit, eps, smartfollow, and linefollow dashboards all publish /drive. Starting this one from the 8080 page or with `racecar service start webteleop` stops the one that is running first.
 - A leftover Jupyter kernel that ever created a racecar object keeps publishing /drive, and the 8080 page holds the lease for it as Program. Shut the kernel down, or restart the jupyter service to clear them.

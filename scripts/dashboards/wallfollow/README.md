@@ -69,7 +69,7 @@ wallfollow.yaml. Save rewrites the numbers in place, so the comments in the file
 
 ## Known conflicts on the car
 
-One source publishes /drive at a time: the drive lease (`neoracer_ros2_driver/drive_lease.py`). This service takes the lease when it starts and holds it while it runs. Started while another source holds it, it publishes nothing and the page says "X is driving." until that source lets go. A student program started while this service runs is dropped at the mux.
+One source publishes /drive at a time: the drive lease (`neoracer_ros2_driver/drive_lease.py`). This service takes the lease when it starts and holds it while it runs. Started while another source holds it, it publishes nothing and the page says "X is driving." until that source lets go. While this service runs, the mux drops a student program's commands.
 
 The webteleop, pursuit, eps, smartfollow and linefollow dashboards all publish /drive. Starting this one from the 8080 page or with `racecar service start wallfollow` stops the one that is running first.
 

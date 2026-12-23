@@ -276,8 +276,8 @@ and `/odom`, smartfollow (8085) on all four of those topics at once, linefollow
 `/scan`, `/odom`, `/imu/fused`, `/mag`, `/battery/state` and
 `/edgetpu/inference`. They stay off by default because each holds the camera
 or the GPU for its whole run, and wallfollow, pursuit, eps, smartfollow,
-linefollow, and webteleop all publish `/drive`; the drive lease below
-settles which one the mux hears. One at a time, started per session through
+linefollow, and webteleop all publish `/drive`, and the drive lease below
+lets one of them publish at a time. One at a time, started per session through
 `racecar service start <name>`. Autonomy and those six also run one at a
 time, because a driving app beside the localizer or slam_toolbox leaves too
 little CPU. A `racecar map` start, load or resume stops them first
@@ -292,17 +292,18 @@ it holds it; the second is refused with the holder's name. A source refused or
 cut off while moving stays off until its command is zero. Without the folder
 nothing is enforced; `neoracer-data.service` makes it (`RuntimeDirectory`).
 8080 reads the record for `/api/driver` (the header pill and
-`scripts/web/driving.js`, which shows "X is driving." on the driving pages),
-`racecar status` for its `driving` row, and `open_app` to refuse a driving app
-over a holder that is not an app. Its sampler also holds the lease for a
-student program whose library takes none (`drive_lease.ProgramWatch`) while
+`scripts/web/driving.js`, which shows "X is driving." on the driving pages).
+`racecar status` reads it for its `driving` row. `open_app` reads it so that a
+driving app does not open over a holder that is not an app. Its sampler also
+holds the lease for a student program whose library takes none
+(`drive_lease.ProgramWatch`) while
 its `drive_pub` node publishes `/drive`: from `create_racecar()` until the
 process ends. `mux_node` drops `/drive` messages with frame `base_link` (the
 library's; no driver source uses it) while another source holds the lease
 (`drive_lease.ProgramFilter`, read at most every 0.1 s), so a program started
 second does not drive against the holder. The handset's mode switch in the
-drive board stays the gate on whether the Jetson drives at all; the lease
-settles only which Jetson source speaks.
+drive board stays the gate on whether the Jetson drives at all. Of the
+Jetson's sources, only the lease holder publishes `/drive`.
 
 A dashboard's tuning lives in the car profile and its logs under the data
 root, never in the tree, so a driver update keeps both. Before the dashboards
