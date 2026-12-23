@@ -146,7 +146,10 @@ DRIVE_WRITERS = (
         )
     ),
     _viewer(415, 'depth 1'),
+    End('nav_bridge_node', 'neoracer_ros2_driver/nav_bridge_node.py:113 (SENSOR_LATEST)', BE),
 )
+# Driver-side writers added since the baseline bag; it could not record their QoS.
+SINCE_BASELINE = ('nav_bridge_node',)
 CONTROLLER = 'neoracer_ros2_driver/controller.py'
 PHYSICS = 'library/real/physics_real.py:59 (depth 1)'
 AUTONOMY = 'launch/autonomy.launch.py'
@@ -500,6 +503,27 @@ TABLE = (
         ),
         kind='service',
         note='added by F23; called by the map viewer (Find me) and the SLAM validation (F41)',
+    ),
+    Row(
+        '/nav/cmd_vel',
+        'geometry_msgs/msg/Twist',
+        publishers=(
+            End('nav2 controller_server', f'{AUTONOMY}:161 (cmd_vel remapped, depth 1)', REL),
+        ),
+        subscribers=(
+            End('nav_bridge_node', 'neoracer_ros2_driver/nav_bridge_node.py:115 (depth 10)', REL),
+        ),
+        evidence=(
+            (AUTONOMY, "spec['remappings'] = [('cmd_vel', '/nav/cmd_vel')]"),
+            (
+                'neoracer_ros2_driver/nav_bridge_node.py',
+                "create_subscription(Twist, '/nav/cmd_vel', self._cmd_cb, 10)",
+            ),
+        ),
+        note=(
+            'live while localization runs with nav:=true and a steering table; the bridge '
+            'turns it into /drive under the drive lease'
+        ),
     ),
     # -- written by the library and the dashboards --
     Row(
@@ -918,7 +942,7 @@ def test_every_reader_connects_to_every_writer(row):
 def test_the_table_matches_what_the_car_published(row):
     msg_type, reliability = BASELINE[row.name]
     assert row.msg_type == msg_type
-    driver_side = [p for p in row.publishers if not p.who.startswith((LIB, DASH))]
+    driver_side = [p for p in row.publishers if not p.who.startswith((LIB, DASH, *SINCE_BASELINE))]
     for pub in driver_side:
         assert pub.reliability == reliability, (row.name, pub.who)
 

@@ -20,6 +20,8 @@ setup(
         ),
         # The Lichtblick layout ships with the configs; a user imports it by hand.
         ('share/' + package_name + '/config', glob('config/*.json')),
+        # Nav2 behavior trees.
+        ('share/' + package_name + '/config', glob('config/*.xml')),
         ('share/' + package_name + '/urdf', glob('urdf/*.xacro')),
         # Weights are gitignored; this ships whatever a given car has dropped in.
         ('share/' + package_name + '/models', glob('models/*')),
@@ -45,6 +47,7 @@ setup(
             'inference_node = neoracer_ros2_driver.inference_node:main',
             'gamepad_node = neoracer_ros2_driver.gamepad_node:main',
             'mux_node = neoracer_ros2_driver.mux_node:main',
+            'nav_bridge_node = neoracer_ros2_driver.nav_bridge_node:main',
             'throttle_node = neoracer_ros2_driver.throttle_node:main',
             'led_matrix = neoracer_ros2_driver.led_matrix_node:main',
             'autonomy_node = neoracer_ros2_driver.autonomy_node:main',

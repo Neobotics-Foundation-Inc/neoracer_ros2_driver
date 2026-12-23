@@ -10,6 +10,7 @@ ROS 2 driver for the NeoRacer V1, a 1:12-scale autonomous Ackermann-steering rac
 - [The `racecar` shell tool](#the-racecar-shell-tool)
 - [Networking (optional)](#networking-optional)
 - [Autonomy: SLAM](#autonomy-slam)
+- [Navigation](#navigation)
 - [Web dashboard](#web-dashboard)
 - [Lab dashboards](#lab-dashboards)
 - [Battery guard](#battery-guard)
@@ -335,7 +336,7 @@ racecar launch autonomy mode:=localization map:=room pose:=global   # AMCL searc
 
 `racecar map start` also runs the parked checks of `racecar check` first, unless a pass stands from this boot and this teleop start with no calibration written since. A failed check stops the start, and the command says so. `--skip-checks` starts without them.
 
-While mapping, the throttle node holds the car to `mapping_speed_cap` (`config/throttle.yaml`). `neoracer-autonomy.service` runs the same launch from the mode file `~/.config/racecar/autonomy.conf` and resumes a mapping run from its autosave after a crash. Setup installs it, and it starts only on demand. Per-car values go in the car profile, `params/slam_mapping.yaml`, `params/amcl.yaml` and so on. Navigation comes with a later upstream release. The vendor SLAM and Nav2 stack stays in `~/osracer_ws` for OSRBOT's own tools (`racecar ws osracer`).
+While mapping, the throttle node holds the car to `mapping_speed_cap` (`config/throttle.yaml`). `neoracer-autonomy.service` runs the same launch from the mode file `~/.config/racecar/autonomy.conf` and resumes a mapping run from its autosave after a crash. Setup installs it, and it starts only on demand. Per-car values go in the car profile, `params/slam_mapping.yaml`, `params/amcl.yaml` and so on. Loading a map also starts Nav2; see [Navigation](#navigation). The vendor SLAM and Nav2 stack stays in `~/osracer_ws` for OSRBOT's own tools (`racecar ws osracer`).
 
 Autonomy commands enter through the same mux as other `/drive` commands, so the handset's mode switch still selects whether the car follows them.
 
@@ -399,6 +400,15 @@ With no browser open, the viewer holds no ROS subscriptions and publishes nothin
 `neoracer-mapview.service` runs the viewer as the racecar user, independent of teleop. Setup installs it and enables it at boot. `racecar service stop mapview` stops it until the next boot, and `racecar service disable mapview` keeps it off.
 
 Or run `python3 ~/ros2_ws/src/neoracer_ros2_driver/scripts/mapview.py` in a terminal with the workspace sourced. Either way, the buttons need what `racecar map` needs: `neoracer-autonomy.service` and `/etc/sudoers.d/neoracer`, which setup installs, and teleop running.
+
+## Navigation
+
+Loading a map (`racecar map load NAME`) also starts Nav2: a planner (Smac Hybrid-A* with Reeds-Shepp moves, forward and in reverse), a controller (Regulated Pure Pursuit with reversing), a behavior server and the behavior tree navigator under their own lifecycle manager, and the drive bridge (`nav_bridge_node`), which turns Nav2's `/nav/cmd_vel` into `/drive`. The costmaps come from the saved map and the live lidar scan. The handset's mode switch stays the hardware gate: the car moves only with it DOWN (autonomy).
+
+- Navigation starts once `racecar calibrate steering` has written the steering table; without one, localization runs without Nav2. `racecar launch autonomy mode:=localization map:=room nav:=false` leaves Nav2 out.
+- Speeds are in m/s: 0.3 to 1.02 m/s forward and 0.3 to 0.6 m/s in reverse (`config/nav_bridge.yaml`), with Nav2 driving at 1.0 m/s on a clear path. 0.3 m/s is the slowest speed measured steady on the floor, so under it the bridge sends a stop. The bridge converts Nav2's m/s with the car's `max_speed_mps` (`config/controller.yaml`) and the throttle caps (`config/throttle.yaml`), as the calibration tools do.
+- The bridge publishes `/drive` only while Nav2 sends commands, the car is localized and the navigator holds the [drive lease](#web-dashboard) for it; then five zeros, then nothing, so an idle Nav2 sends no `/drive` while another source drives. A goal sent to Nav2 directly does not move the car.
+- Settings: `config/nav2.yaml` (planner, controller, costmaps; the keys of Humble's Nav2) and `config/nav2_bt.xml` (recovery: clear the costmaps and wait; no turning in place). A car profile `params/nav2.yaml` overrides keys of `config/nav2.yaml`, and `params/nav_bridge.yaml` overrides keys of `config/nav_bridge.yaml`. The launch writes one parameter file per run with this car's footprint from `config/frames.yaml` and the planner's minimum turning radius from the steering table.
 
 ## Web dashboard
 
@@ -819,7 +829,7 @@ ros2 launch neoracer_ros2_driver teleop.launch.py inference_enable:=false
 
 The systemd service is the normal way to run the car: headless, started on every boot once enabled. `racecar teleop` runs the same stack in the foreground for interactive debugging. Startup logs stream, then it goes quiet and holds the terminal while the car is live; the quiet period is normal operation, not a hang. Ctrl+C stops it. Stop the service first, as the two cannot share the serial ports.
 
-Configuration lives in `config/`, loaded by each node's launch file: `controller.yaml` (serial port, m/s mapping, FlySky channel map), `throttle.yaml` (speed and steering caps, the lower caps used while mapping, and `speed_cap`, a clip on the speed of every source; a cap that is not a finite number above 0 is logged and replaced by its default), `gamepad.yaml` and `mux.yaml` (axis indices, arming buttons), `autonomy.yaml` (the localized limits and the scan fit for `autonomy_node`), `slam_mapping.yaml`, `slam_localization.yaml` and `amcl.yaml` (the autonomy launch), `foxglove.yaml` (the Foxglove bridge, with `foxglove:=true`), `camera.yaml`, `led_matrix.yaml` (the display's port and idle text, and the battery guard's alert input with its 2 s window), `inference.yaml` (weights, thresholds, inference rate), `battery.yaml` (the battery guard's two levels and its plausible range; the guard reads it, not a launch file).
+Configuration lives in `config/`, loaded by each node's launch file: `controller.yaml` (serial port, m/s mapping, FlySky channel map), `throttle.yaml` (speed and steering caps, the lower caps used while mapping, and `speed_cap`, a clip on the speed of every source; a cap that is not a finite number above 0 is logged and replaced by its default), `gamepad.yaml` and `mux.yaml` (axis indices, arming buttons), `autonomy.yaml` (the localized limits and the scan fit for `autonomy_node`), `slam_mapping.yaml`, `slam_localization.yaml` and `amcl.yaml` (the autonomy launch), `nav2.yaml`, `nav2_bt.xml` and `nav_bridge.yaml` (Nav2 and the drive bridge, started with localization), `foxglove.yaml` (the Foxglove bridge, with `foxglove:=true`), `camera.yaml`, `led_matrix.yaml` (the display's port and idle text, and the battery guard's alert input with its 2 s window), `inference.yaml` (weights, thresholds, inference rate), `battery.yaml` (the battery guard's two levels and its plausible range; the guard reads it, not a launch file).
 
 A car's own values go in the car profile, `~/.config/racecar/params/<name>.yaml`, which each launch file loads after the shipped file, so the profile's keys win and a driver update keeps them. The file has the shape of the shipped one: the node name, `ros__parameters`, then only the keys this car changes, written as floats. This `params/throttle.yaml` holds the car to about 1.0 m/s for every command from the Jetson, the student library included, after `racecar service restart teleop`:
 
