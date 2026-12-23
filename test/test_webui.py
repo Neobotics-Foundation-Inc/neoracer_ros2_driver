@@ -244,6 +244,7 @@ def test_driving_pages_show_who_drives(webui):
         'dashboards/smartfollow/smartfollow.html': 'Smart Follow',
         'dashboards/eps/eps.html': 'Policy Search',
         'mapview.html': 'Mapper',
+        'planner.html': 'Planner',
     }
     pages = sorted(str(p.relative_to(SCRIPTS)) for p in SCRIPTS.rglob('*.html'))
     assert set(driving) <= set(pages)

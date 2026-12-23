@@ -45,6 +45,7 @@ LIB = 'library v0.9.2-neobotics'
 AUTONOMY_NODE = 'neoracer_ros2_driver/autonomy_node.py'
 NAV_NODE = 'neoracer_ros2_driver/nav_server_node.py'
 NAV_LINK = 'neoracer_ros2_driver/nav_link.py'
+PLANNER = 'scripts/planner_app.py'
 DASH = 'dashboard'
 
 
@@ -426,6 +427,7 @@ TABLE = (
             End('8080 dashboard', 'scripts/dashboard.py:185 (latched)', REL, TL),
             _viewer(446, 'latched', REL, TL),
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:176 (latched)', REL, TL),
+            End('Planner', f'{PLANNER}:130 (latched)', REL, TL),
         ),
         evidence=(
             (AUTONOMY_NODE, "create_publisher(DiagnosticStatus, '/autonomy/status', latched)"),
@@ -458,6 +460,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/slam_real.py:53 (depth 10)', REL),
             _viewer(447, 'depth 10'),
+            End('Planner', f'{PLANNER}:133 (depth 10)', REL),
         ),
         evidence=(
             (AUTONOMY_NODE, "create_publisher(PoseWithCovarianceStamped, '/autonomy/pose', 10)"),
@@ -534,7 +537,10 @@ TABLE = (
     Row(
         '/nav/command',
         'std_msgs/msg/String',
-        publishers=(End('racecar nav (NavLink)', f'{NAV_LINK}:73 (depth 10)', REL),),
+        publishers=(
+            End('racecar nav (NavLink)', f'{NAV_LINK}:73 (depth 10)', REL),
+            End('Planner (NavLink)', f'{NAV_LINK}:73 (depth 10)', REL),
+        ),
         subscribers=(End('nav_server_node', f'{NAV_NODE}:62 (depth 10)', REL),),
         evidence=(
             (NAV_LINK, "COMMAND_TOPIC = '/nav/command'"),
@@ -544,15 +550,18 @@ TABLE = (
             ),
         ),
         note=(
-            'JSON commands with an id, the verbs of nav_runner.py; live while localization runs '
-            'with Nav2'
+            'JSON commands with an id, the verbs of nav_runner.py, from racecar nav and the '
+            'Planner; live while localization runs with Nav2'
         ),
     ),
     Row(
         '/nav/state',
         'std_msgs/msg/String',
         publishers=(End('nav_server_node', f'{NAV_NODE}:57 (latched)', REL, TL),),
-        subscribers=(End('racecar nav (NavLink)', f'{NAV_LINK}:74 (latched)', REL, TL),),
+        subscribers=(
+            End('racecar nav (NavLink)', f'{NAV_LINK}:74 (latched)', REL, TL),
+            End('Planner (NavLink)', f'{NAV_LINK}:74 (latched)', REL, TL),
+        ),
         evidence=(
             (NAV_LINK, "STATE_TOPIC = '/nav/state'"),
             (NAV_NODE, 'create_publisher(String, nav_link.STATE_TOPIC, LATCHED)'),
@@ -563,7 +572,10 @@ TABLE = (
         '/nav/mission',
         'std_msgs/msg/String',
         publishers=(End('nav_server_node', f'{NAV_NODE}:58 (latched)', REL, TL),),
-        subscribers=(End('racecar nav (NavLink)', f'{NAV_LINK}:75 (latched)', REL, TL),),
+        subscribers=(
+            End('racecar nav (NavLink)', f'{NAV_LINK}:75 (latched)', REL, TL),
+            End('Planner (NavLink)', f'{NAV_LINK}:75 (latched)', REL, TL),
+        ),
         evidence=(
             (NAV_LINK, "MISSION_TOPIC = '/nav/mission'"),
             (NAV_NODE, 'create_publisher(String, nav_link.MISSION_TOPIC, LATCHED)'),
@@ -576,11 +588,51 @@ TABLE = (
         publishers=(
             End('nav_server_node', f'{NAV_NODE}:59 (transient local, depth 200)', REL, TL),
         ),
+        subscribers=(End('Planner', f'{PLANNER}:303 (transient local, depth 200)', REL, TL),),
         evidence=(
             (NAV_LINK, "EVENT_TOPIC = '/nav/event'"),
             (NAV_NODE, 'create_publisher(String, nav_link.EVENT_TOPIC, nav_link.event_qos())'),
+            (
+                PLANNER,
+                'create_subscription(String, nav_link.EVENT_TOPIC, self._on_event, '
+                'nav_link.event_qos())',
+            ),
         ),
-        note='what happened, kept for a recorder that subscribes late; no driver reader yet',
+        note=(
+            'what happened, kept for a recorder that subscribes late; the Planner reads it '
+            'while a mission records and writes events.jsonl beside the bag'
+        ),
+    ),
+    Row(
+        '/plan',
+        'nav_msgs/msg/Path',
+        publishers=(End('nav2 planner_server', 'nav2_planner (plan, depth 1)', REL),),
+        subscribers=(
+            End('Planner', f'{PLANNER}:142 (depth 10)', REL),
+            End('Planner (recording)', f'{PLANNER}:300 (depth 10)', REL),
+        ),
+        evidence=(
+            (PLANNER, "create_subscription(PathMsg, '/plan', self._on_path, 10)"),
+            (PLANNER, "create_subscription(PathMsg, '/plan', self._on_leg_plan, 10)"),
+        ),
+        note=(
+            "Nav2's path to the current goal; the Planner shows it while a page polls and, "
+            'while a mission records, logs the first path to each waypoint'
+        ),
+    ),
+    Row(
+        '/global_costmap/costmap',
+        'nav_msgs/msg/OccupancyGrid',
+        publishers=(End('nav2 global_costmap', 'nav2_costmap_2d (latched, depth 1)', REL, TL),),
+        subscribers=(End('Planner', f'{PLANNER}:166 (latched, depth 1)', REL, TL),),
+        evidence=(
+            (
+                PLANNER,
+                "create_subscription(OccupancyGrid, '/global_costmap/costmap', "
+                'self._on_costmap, qos)',
+            ),
+        ),
+        note="Nav2's global costmap; the Planner subscribes only while a page has Costmap on",
     ),
     Row(
         '/speed_limit',
@@ -609,6 +661,21 @@ TABLE = (
         note=(
             'one goal per waypoint; the next preempts it. racecar nav cancel also cancels every '
             'goal through navigate_to_pose/_action/cancel_goal'
+        ),
+    ),
+    Row(
+        'compute_path_to_pose',
+        'nav2_msgs/action/ComputePathToPose',
+        publishers=(End('nav2 planner_server', f'{AUTONOMY} (server)', REL),),
+        subscribers=(End('Planner', f'{PLANNER}:121 (client)', REL),),
+        evidence=(
+            (PLANNER, "PREVIEW_ACTION = 'compute_path_to_pose'"),
+            (PLANNER, 'ActionClient(self.node, ComputePathToPose, PREVIEW_ACTION)'),
+        ),
+        kind='action',
+        note=(
+            "the Planner's path preview before Go, one goal per leg; Humble's result has no "
+            'error code, so a path of two points or more is the preview'
         ),
     ),
     # -- written by the library and the dashboards --

@@ -59,8 +59,8 @@ CORE = (
 )  # fmt: skip
 DRIVE = ('wallfollow', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop')
 LABS = ('camlabel', *DRIVE)
-# Installed, not enabled, started from the Terminal tile on the 8080 page.
-APPS = ('terminal',)
+# Installed, not enabled, started from their tiles on the 8080 page.
+APPS = ('terminal', 'planner')
 EVERY_UNIT = ' '.join(f'neoracer-{u}' for u in (*CORE, 'autonomy', *APPS, *LABS))
 
 SYSTEMCTL = r"""#!/bin/bash
@@ -386,8 +386,9 @@ class TestService:
         out = car.run('service', 'status').stdout
         for unit in (*CORE, 'autonomy', *APPS, *LABS):
             assert f'neoracer-{unit}' in out, unit
-        assert out.index('neoracer-autonomy') < out.index('terminal app')
+        assert out.index('neoracer-autonomy') < out.index('on-demand apps')
         assert out.index('neoracer-terminal') < out.index('lab dashboards')
+        assert out.index('neoracer-planner') < out.index('lab dashboards')
 
     def test_status_gives_the_address_of_a_page(self, car):
         (car.units / 'neoracer-mapview.service').write_text(
@@ -508,6 +509,21 @@ class TestService:
         car.run('service', 'start', 'camlabel', RC_ACTIVE='neoracer-wallfollow')
         assert car.calls() == ['sudo systemctl start neoracer-camlabel.service']
 
+    def test_planner_counts_as_a_unit_that_drives(self, car):
+        # The Planner drives the car through Nav2, so it and a driving lab
+        # dashboard run one at a time, as on the 8080 page.
+        car.run('service', 'start', 'planner', RC_ACTIVE='neoracer-wallfollow')
+        assert car.calls() == [
+            'sudo systemctl stop neoracer-wallfollow.service',
+            'sudo systemctl start neoracer-planner.service',
+        ]
+        car.log.write_text('')
+        car.run('service', 'start', 'linefollow', RC_ACTIVE='neoracer-planner')
+        assert car.calls() == [
+            'sudo systemctl stop neoracer-planner.service',
+            'sudo systemctl start neoracer-linefollow.service',
+        ]
+
     def test_terminal_runs_alongside_a_drive_dashboard(self, car):
         # The terminal app drives nothing, so it never stops a lab dashboard,
         # and no lab dashboard stops it.
@@ -542,6 +558,9 @@ class TestService:
         assert 'terminal (8091), installed but not enabled' in service_help
         assert 'terminal (8091), installed but not enabled' in top_help
         assert 'Terminal tile' in service_help and 'Terminal tile' in top_help
+        assert 'planner (8090), installed but not enabled' in service_help
+        assert 'planner (8090), installed but not enabled' in top_help
+        assert 'Planner tile' in service_help and 'Planner tile' in top_help
 
     def test_stopping_a_dashboard_stops_only_it(self, car):
         car.run('service', 'stop', 'pursuit', RC_ACTIVE='neoracer-pursuit neoracer-eps')

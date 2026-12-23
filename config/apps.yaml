@@ -19,8 +19,10 @@
 #               app whose unit is not started at boot (units.CORE).
 #   unit        systemd unit without .service; leave it out for a tile that
 #               opens nothing
-#   exclusive   publishes /drive: one runs at a time, and mapping or
-#               localization stops it
+#   exclusive   drives the car: one runs at a time. Mapping or localization
+#               stops the ones that publish /drive themselves (the manual
+#               driving apps); an Autonomy app drives through the autonomy
+#               service and stays open
 #   startable   8080 may start it (the sudoers drop-in grants start and stop)
 #   needs       a feature it needs on: camera, or inference, which turns the
 #               camera on too
@@ -183,3 +185,14 @@ apps:
     exclusive: false
     startable: false
     desc: Build and load maps
+
+  - id: planner
+    name: Planner
+    icon: navigate
+    port: 8090
+    path: planner
+    group: autonomy
+    unit: neoracer-planner
+    exclusive: true
+    startable: true
+    desc: Drive the car to a point on a map

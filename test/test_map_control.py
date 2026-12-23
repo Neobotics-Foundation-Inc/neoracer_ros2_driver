@@ -374,6 +374,16 @@ class TestChangeMode:
         assert systemd.states['neoracer-linefollow.service'] == 'inactive'
         assert mc.running_driving_apps() == []
 
+    def test_localizing_leaves_the_planner_open(self, mc, root, systemd):
+        # The Planner drives through the autonomy service, so loading a map
+        # from it leaves it running.
+        saved_map(root, 'room')
+        systemd.states['neoracer-planner.service'] = 'active'
+        assert mc.running_driving_apps() == []
+        assert mc.load('room', out=lambda line: None) == 0
+        assert systemd.states['neoracer-planner.service'] == 'active'
+        assert ('stop', 'neoracer-planner.service') not in systemd.calls
+
     @pytest.fixture
     def lease(self, mc, tmp_path, monkeypatch):
         from neoracer_ros2_driver import drive_lease
@@ -405,6 +415,20 @@ class TestChangeMode:
         with pytest.raises(mc.MapError) as err:
             mc.resume()
         assert str(err.value) == 'Mapper is driving.'
+
+    def test_the_planners_drive_panel_is_refused(self, mc, root, systemd, lease):
+        # The Planner drives through the autonomy service, so a load does not
+        # stop it, and its Drive panel holding the car refuses the load.
+        saved_map(root, 'room')
+        systemd.states['neoracer-planner.service'] = 'active'
+        panel = lease('planner', 'Planner')
+        panel.take()
+        with pytest.raises(mc.MapError) as err:
+            mc.load('room')
+        assert str(err.value) == 'Planner is driving.'
+        assert systemd.states['neoracer-planner.service'] == 'active'
+        panel.release()
+        assert mc.load('room', out=lambda line: None) == 0
 
     def test_a_driving_app_is_stopped_instead(self, mc, root, systemd, lease):
         systemd.states['neoracer-webteleop.service'] = 'active'
@@ -735,10 +759,12 @@ class TestNeoracerUnits:
         assert all(u.startswith('neoracer-') and u.endswith('.service') for u in units)
 
     def test_driving_apps_are_the_drive_publishers(self, mc):
-        # The registry's exclusive apps, by unit and tile name.
+        # The registry's exclusive apps outside the Autonomy group, by unit
+        # and tile name. The Planner drives through the autonomy service.
         assert mc.DRIVING_APPS == tuple(
-            (f"{a['unit']}.service", a['name']) for a in apps.driving_apps()
+            (f"{a['unit']}.service", a['name']) for a in apps.manual_driving_apps()
         )
+        assert 'Planner' not in [name for _, name in mc.DRIVING_APPS]
         assert [name for _, name in mc.DRIVING_APPS] == [
             'Wall Follow',
             'Pure Pursuit',
