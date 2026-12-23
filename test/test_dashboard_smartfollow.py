@@ -562,3 +562,25 @@ def test_every_slider_is_a_setting_the_app_takes():
     text = (sf.BASE / 'smartfollow.html').read_text()
     keys = set(re.findall(r"\{ key: '(\w+)'", text))
     assert keys == set(sf.TUNE_KEYS)
+
+
+def test_the_gate_is_built_for_this_app(node):
+    # One lease for every /drive publisher: taken as smartfollow, named as
+    # config/apps.yaml names the app, and held while the service runs.
+    assert node.drive_gate.lease.owner == 'smartfollow'
+    assert node.drive_gate.lease.name == 'Smart Follow'
+    assert node.drive_gate.keep
+
+
+def test_without_the_lease_nothing_is_published(node, params, monkeypatch):
+    # The gate is asked before every publish, with whether the command moves
+    # the car; refused, the message is not published.
+    asked = []
+    monkeypatch.setattr(node.drive_gate, 'allow', lambda moving: asked.append(moving) or False)
+    params['wall_speed'] = 1.0
+    node._wall_steer_cmd, node._wall_speed_cmd = 0.4, 0.3
+    node._actuate()
+    params['wall_speed'] = 0.0
+    node._actuate()
+    assert asked == [True, False]
+    assert node._pub.msgs == []

@@ -120,6 +120,7 @@ class PursuitNode(Node):
             cam_topic = _params['camera_topic']
             det_topic = _params['detections_topic']
         self._pub = self.create_publisher(AckermannDriveStamped, '/drive', 1)
+        self.drive_gate = labkit.drive_gate('pursuit')
         self.create_subscription(Image, cam_topic, self._image_cb, qos_profile_sensor_data)
         self.create_subscription(Detection2DArray, det_topic, self._det_cb, 10)
         # Keep-last actuation: whatever was last commanded goes out at a
@@ -214,9 +215,10 @@ class PursuitNode(Node):
         # A held command never outruns the slider, so a slider at 0 also stops
         # a car that has lost its target. At 0 the steering is 0 too, so the
         # servo holds still; the page keeps the controller's own command.
-        self._pub.publish(
-            labkit.drive_msg(min(self._speed_cmd, cap), self._steer_cmd, stopped=stopped)
-        )
+        if self.drive_gate.allow(self._speed_cmd != 0.0):
+            self._pub.publish(
+                labkit.drive_msg(min(self._speed_cmd, cap), self._steer_cmd, stopped=stopped)
+            )
 
     def _update_state(self, dets, target, error, area):
         with _lock:

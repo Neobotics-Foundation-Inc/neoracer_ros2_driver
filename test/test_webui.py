@@ -236,6 +236,9 @@ def test_driving_pages_show_who_drives(webui):
         'dashboards/webteleop/teleop.html': 'Web Teleop',
         'dashboards/linefollow/linefollow.html': 'Line Follow',
         'dashboards/wallfollow/wallfollow.html': 'Wall Follow',
+        'dashboards/pursuit/pursuit.html': 'Pure Pursuit',
+        'dashboards/smartfollow/smartfollow.html': 'Smart Follow',
+        'dashboards/eps/eps.html': 'Policy Search',
     }
     pages = sorted(str(p.relative_to(SCRIPTS)) for p in SCRIPTS.rglob('*.html'))
     assert set(driving) <= set(pages)

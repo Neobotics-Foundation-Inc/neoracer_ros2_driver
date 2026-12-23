@@ -25,9 +25,9 @@ the starting point writes the nominal block itself, which the kit's save does
 not reach.
 
 The car only drives during RUNNING; every other phase publishes zeros.
-Disable the wallfollow service while EPS runs: two gap followers on /drive
-starve each other at the mux. The handset's mode switch is the physical
-gate. Steering is negated on publish through labkit.drive_msg: wire positive
+The app publishes /drive only while it holds the drive lease
+(labkit.drive_gate). The handset's mode switch is the physical gate.
+Steering is negated on publish through labkit.drive_msg: wire positive
 turns this car left (REP-103). Scan angles turn by the car's calibrated lidar
 yaw, as in wallfollow; see LASER_YAW.
 """
@@ -422,6 +422,7 @@ class EpsNode(Node):
         with _lock:
             scan_topic = _cfg.get('scan_topic', '/scan')
         self._pub = self.create_publisher(AckermannDriveStamped, '/drive', 1)
+        self.drive_gate = labkit.drive_gate('eps')
         self.create_subscription(LaserScan, scan_topic, self._scan_cb, qos_profile_sensor_data)
         self.create_subscription(Odometry, '/odom', self._odom_cb, qos_profile_sensor_data)
         self.create_timer(1.0 / 15.0, self._actuate)
@@ -530,9 +531,9 @@ class EpsNode(Node):
         # steering sign. While a run holds the speed at 0 the steering stays
         # live, as before.
         running = self.session.phase == 'RUNNING'
-        self._pub.publish(
-            labkit.drive_msg(self._speed if running else 0.0, self._steer, stopped=not running)
-        )
+        speed = self._speed if running else 0.0
+        if self.drive_gate.allow(speed != 0.0):
+            self._pub.publish(labkit.drive_msg(speed, self._steer, stopped=not running))
 
 
 # Set by main(); the HTTP handler and the session read them.

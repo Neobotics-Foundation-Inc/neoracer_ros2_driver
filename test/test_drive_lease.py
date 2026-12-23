@@ -300,14 +300,11 @@ class TestEveryPublisher:
             f'{labs}/webteleop/teleop.py',
             f'{labs}/linefollow/linefollow.py',
             f'{labs}/wallfollow/wallfollow.py',
-        }
-        # The three NeoRacer-only dashboards take the lease in a later change.
-        pending = {
-            f'{labs}/eps/eps.py',
             f'{labs}/pursuit/pursuit.py',
             f'{labs}/smartfollow/smartfollow.py',
+            f'{labs}/eps/eps.py',
         }
-        assert found - retired == gated | pending
+        assert found - retired == gated
         for path in gated:
             text = (ROOT / path).read_text()
             assert 'DriveGate(' in text or 'drive_gate' in text or 'DriveLease(' in text, path

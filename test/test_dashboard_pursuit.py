@@ -286,3 +286,24 @@ def test_a_lowered_slider_caps_a_held_command(pp, node, params):
     params['speed'] = 0.1
     node._actuate()
     assert node._pub.msgs[-1].drive.speed == pytest.approx(0.1)
+
+
+def test_the_gate_is_built_for_this_app(node):
+    # One lease for every /drive publisher: taken as pursuit, named as
+    # config/apps.yaml names the app, and held while the service runs.
+    assert node.drive_gate.lease.owner == 'pursuit'
+    assert node.drive_gate.lease.name == 'Pure Pursuit'
+    assert node.drive_gate.keep
+
+
+def test_without_the_lease_nothing_is_published(node, params, monkeypatch):
+    # The gate is asked before every publish, with whether the command moves
+    # the car; refused, the message is not published.
+    asked = []
+    monkeypatch.setattr(node.drive_gate, 'allow', lambda moving: asked.append(moving) or False)
+    node._det_cb(detections(detection(320, 240, 4, 4)))
+    node._actuate()
+    params['speed'] = 0.0
+    node._actuate()
+    assert asked == [True, False]
+    assert node._pub.msgs == []

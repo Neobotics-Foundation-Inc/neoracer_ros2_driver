@@ -65,18 +65,19 @@ dashboard. In wallfollow, smartfollow, linefollow and pursuit the steering on
 `/drive` is 0 while the speed slider that governs the published speed is at
 0, so the servo holds still until the car is asked to move; the page's
 overlay, chart and log keep the controller's own command, so a car on a
-stand still shows its numbers. In webteleop, linefollow and wallfollow the
-cap, the sign and that rule live in `labkit.drive_msg` (`clamp_speed`,
-`MAX_SPEED`); webteleop passes `reverse=True` for its back button, the other
-two pass `stopped`. Webteleop, linefollow and wallfollow each build their gate
-once with `labkit.drive_gate(<id>)` and call its `allow(moving)` before every
-publish (`neoracer_ros2_driver/drive_lease.py`). One source publishes `/drive`
-at a time. The app takes the lease when it starts and holds it while it runs.
-Its page says "X is driving." (`scripts/web/driving.js`) while another source
-holds it. The NeoRacer mux forwards `/drive` with no software deadman; the
-handset's mode switch is the physical gate, and every shipped yaml has its
-speed at 0.0. With the handset off or out of range the ESP32 follows `/drive`
-too, so the handset stays on while a dashboard drives.
+stand still shows its numbers. In the six driving dashboards the cap, the
+sign and that rule live in `labkit.drive_msg` (`clamp_speed`, `MAX_SPEED`);
+webteleop passes `reverse=True` for its back button, the others pass
+`stopped`. Each of the six dashboards that publish `/drive`
+(webteleop, linefollow, wallfollow, pursuit, smartfollow and eps) builds its
+gate once with `labkit.drive_gate(<id>)` and calls its `allow(moving)` before
+every publish (`neoracer_ros2_driver/drive_lease.py`). One source publishes
+`/drive` at a time. The app takes the lease when it starts and holds it while
+it runs. Its page says "X is driving." (`scripts/web/driving.js`) while
+another source holds it. The NeoRacer mux forwards `/drive` with no software
+deadman; the handset's mode switch is the physical gate, and every shipped
+yaml has its speed at 0.0. With the handset off or out of range the ESP32
+follows `/drive` too, so the handset stays on while a dashboard drives.
 
 The handler is a `webui.AppHandler` and `main` ends in `webui.serve()`
 (`scripts/webui.py`, the same for every app): HTTP/1.1 keep-alive, the

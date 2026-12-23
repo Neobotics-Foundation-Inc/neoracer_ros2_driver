@@ -102,23 +102,23 @@ CAMERA_READERS = (
     End(LIB, 'library/real/camera_real.py:96 (depth 1, on the first read)', BE),
     _dash('camlabel', 'camlabel', 79),
     _dash('linefollow', 'linefollow', 181),
-    _dash('pursuit', 'pursuit', 123),
-    _dash('smartfollow', 'smartfollow', 296),
+    _dash('pursuit', 'pursuit', 124),
+    _dash('smartfollow', 'smartfollow', 297),
     _dash('webteleop', 'teleop', 213),
     End('inference_node', 'neoracer_ros2_driver/inference_node.py:281', BE),
     _overview(65),
 )
 ODOM_READERS = (
-    _dash('eps', 'eps', 426),
+    _dash('eps', 'eps', 427),
     _dash('linefollow', 'linefollow', 182),
-    _dash('smartfollow', 'smartfollow', 295),
+    _dash('smartfollow', 'smartfollow', 296),
     _dash('webteleop', 'teleop', 222),
     _dash('wallfollow', 'wallfollow', 105),
 )
 SCAN_READERS = (
     End(LIB, 'library/real/lidar_real.py:49 (qos_profile_sensor_data)', BE),
-    _dash('eps', 'eps', 425),
-    _dash('smartfollow', 'smartfollow', 294),
+    _dash('eps', 'eps', 426),
+    _dash('smartfollow', 'smartfollow', 295),
     _dash('webteleop', 'teleop', 221),
     _dash('wallfollow', 'wallfollow', 104),
     _overview(66),
@@ -318,8 +318,8 @@ TABLE = (
         publishers=(End('inference_node', 'neoracer_ros2_driver/inference_node.py:164', REL),),
         subscribers=(
             End(LIB, 'library/real/vision_real.py:39 (depth 10)', BE),
-            _dash('pursuit', 'pursuit', 124, 'depth 10', REL),
-            _dash('smartfollow', 'smartfollow', 297, 'depth 10', REL),
+            _dash('pursuit', 'pursuit', 125, 'depth 10', REL),
+            _dash('smartfollow', 'smartfollow', 298, 'depth 10', REL),
             _dash('webteleop', 'teleop', 218, 'qos_profile_sensor_data'),
         ),
         evidence=(
