@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="dark" data-app="Mapper">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
@@ -9,7 +9,11 @@
 <script src="ui/theme.js?v={{asset}}"></script>
 <script src="ui/ui.js?v={{asset}}"></script>
 <script src="ui/api.js?v={{asset}}"></script>
+<script src="ui/joystick.js?v={{asset}}"></script>
+<script src="ui/mapview_core.js?v={{asset}}"></script>
+<script src="ui/camera_panel.js?v={{asset}}"></script>
 <script src="ui/battery.js?v={{asset}}" defer></script>
+<script src="ui/driving.js?v={{asset}}" defer></script>
 <style>
 :root {
   /* Map colors, read by the script. They stay the same in both themes, as in
@@ -32,14 +36,15 @@ header.open #details { display: flex; flex-wrap: wrap; }
 #banner.warn { background: var(--nr-warn); color: var(--nr-ink-on-warn); }
 #banner.bad { background: var(--nr-red); color: var(--nr-ink-on-red); }
 #banner.info { background: var(--nr-ink); color: var(--nr-page); }
-main { position: relative; flex: 1; min-height: 0; }
+/* main is the size container the camera panel measures (cqh in neoracer.css). */
+main { position: relative; flex: 1; min-height: 0; container-type: size; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 /* The low-battery banner from /ui/battery.js lies over the top of the map, clear of the tool buttons; the hint moves under it. */
 main > .nr-banner { position: absolute; z-index: 1; top: var(--nr-space-3); left: var(--nr-space-3); right: calc(44px + 2 * var(--nr-space-3)); }
 main:has(> .nr-banner:not([hidden])) #hint { top: calc(var(--nr-space-3) + 56px); }
-#tools { position: absolute; right: var(--nr-space-3); top: var(--nr-space-3); display: flex; flex-direction: column; gap: var(--nr-space-2); }
+#tools { position: absolute; right: var(--nr-space-3); top: var(--nr-space-3); z-index: 4; display: flex; flex-direction: column; gap: var(--nr-space-2); }
 #tools .nr-btn { width: 44px; height: 44px; padding: 0; background: var(--nr-surface); border-color: var(--nr-edge); color: var(--nr-ink); }
-#hint { position: absolute; left: var(--nr-space-3); top: var(--nr-space-3); max-width: 70%; display: none; padding: var(--nr-space-2) var(--nr-space-3);
+#hint { position: absolute; left: var(--nr-space-3); top: var(--nr-space-3); max-width: 70%; z-index: 4; display: none; padding: var(--nr-space-2) var(--nr-space-3);
   background: var(--nr-surface); color: var(--nr-ink); border: 1px solid var(--nr-edge); border-radius: var(--nr-radius-md); }
 #hint.show { display: block; }
 footer { display: flex; flex-wrap: wrap; gap: var(--nr-space-2); padding: var(--nr-space-3) var(--nr-space-4); border-top: 1px solid var(--nr-edge);
@@ -69,9 +74,26 @@ main.maps-open #hint { left: calc(min(340px, 80%) + var(--nr-space-3)); }
 .map .info { flex: 1; min-width: 0; }
 .map .name { font-weight: 600; word-break: break-all; }
 .map .acts { display: flex; gap: var(--nr-space-2); flex-wrap: wrap; margin-top: var(--nr-space-2); }
+/* The Drive panel, bottom left; gray while the page may not drive. */
+#drivebox { position: absolute; left: var(--nr-space-3); bottom: var(--nr-space-3); z-index: 4; background: var(--nr-surface);
+            border: 1px solid var(--nr-edge); border-radius: var(--nr-radius-card); padding: var(--nr-space-2) var(--nr-space-3); }
+#drivebox .dhead { display: flex; align-items: center; gap: var(--nr-space-2); justify-content: space-between; }
+#drivebox.off #drivebody { opacity: 0.4; pointer-events: none; }
+#drivebox.folded #drivebody { display: none; }
+#dswitch { max-width: 200px; margin-top: var(--nr-space-2); }
+.dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 6px; justify-content: center; margin-top: var(--nr-space-2); touch-action: none; user-select: none; }
+.dpad button { font: 700 22px/1 var(--nr-font-sans); border-radius: var(--nr-radius-md); border: 2px solid var(--nr-edge); background: var(--nr-surface-2); color: var(--nr-ink); }
+.dpad button.down { background: var(--nr-red); border-color: var(--nr-red); color: var(--nr-ink-on-red); }
+.dpad[hidden], #djoy[hidden], #djoytoggle[hidden] { display: none; }
+#djoy { margin-top: var(--nr-space-2); }
+#checksheet .crow { display: grid; grid-template-columns: 56px 1fr; gap: 2px 8px; font-size: 14px; margin: 4px 0; }
+#checksheet .cmark { font: 700 13px/20px var(--nr-font-mono); }
+#checksheet .OK { color: var(--nr-ok); } #checksheet .WARN { color: var(--nr-warn-deep); } #checksheet .FAIL { color: var(--nr-red); }
+#checksheet .crepair { grid-column: 2; color: var(--nr-ink-2); }
 /* A phone: the title stays beside the logo, so the map keeps the height. */
 @media (max-width: 700px) {
   .nr-header .nr-title { order: 0; flex-basis: auto; }
+  .dpad { grid-template-columns: repeat(3, 48px); grid-template-rows: repeat(3, 48px); }
 }
 </style>
 </head>
@@ -95,15 +117,35 @@ main.maps-open #hint { left: calc(min(340px, 80%) + var(--nr-space-3)); }
     </div>
   </div>
 </header>
+<div id="driving-slot"></div>
 <div id="banner"></div>
 <main>
   <canvas id="view"></canvas>
   <div id="hint" class="nr-small"></div>
+  <div id="drivebox" class="off">
+    <div class="dhead"><b>Drive</b>
+      <label class="nr-small" id="djoytoggle"><input type="checkbox" id="djoymode"> Joystick</label>
+      <button class="nr-btn quiet small" id="dfold" aria-label="Show or hide the drive controls">Hide</button></div>
+    <div id="drivebody">
+      <div id="djoy" hidden></div>
+      <div class="dpad" id="dpad">
+        <div></div><button data-axis="fwd" data-val="1" aria-label="Forward (W)">&#9650;</button><div></div>
+        <button data-axis="turn" data-val="-1" aria-label="Left (A)">&#9664;</button><div></div>
+        <button data-axis="turn" data-val="1" aria-label="Right (D)">&#9654;</button>
+        <div></div><button data-axis="fwd" data-val="-1" aria-label="Back (S)">&#9660;</button><div></div>
+      </div>
+      <div class="nr-small nr-muted" id="dswitch">Flip the handset's mode switch DOWN (autonomy) to let the car drive. Flip it UP (manual) to stop it.</div>
+    </div>
+  </div>
+  <div id="camera"></div>
   <aside id="maps"><div class="top"><h2>Maps</h2><button class="nr-btn quiet small" id="mapsclose">Close</button></div><div id="maplist"></div></aside>
   <div id="tools">
     <button class="nr-btn" id="zin" title="Zoom in" aria-label="Zoom in"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#plus"/></svg></button>
     <button class="nr-btn" id="zout" title="Zoom out" aria-label="Zoom out"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#minus"/></svg></button>
     <button class="nr-btn" id="center" title="Center on the car" aria-label="Center on the car"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#target"/></svg></button>
+    <button class="nr-btn" id="rotl" title="Rotate the map left" aria-label="Rotate the map left"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#rotate-left"/></svg></button>
+    <button class="nr-btn" id="rotr" title="Rotate the map right" aria-label="Rotate the map right"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#rotate-right"/></svg></button>
+    <button class="nr-btn" id="carup" title="Keep the car pointing up" aria-label="Keep the car pointing up" aria-pressed="false"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#navigate"/></svg></button>
     <button class="nr-btn" id="cleartrail" title="Clear trail" aria-label="Clear trail"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#eraser"/></svg></button>
   </div>
 </main>
@@ -113,10 +155,17 @@ main.maps-open #hint { left: calc(min(340px, 80%) + var(--nr-space-3)); }
 
 <div class="sheet" id="startsheet"><div>
   <h2 id="starttitle">New map</h2>
-  <div class="nr-small nr-muted" id="startnote">Teleop must be running. Set the handset's speed switch UP (slow), then drive with the handset.</div>
+  <div class="nr-small nr-muted" id="startnote">Teleop must be running. Set the handset's speed switch UP (slow), then drive with the handset or from the Drive panel.</div>
   <div class="row"><input type="text" class="nr-input" id="newname" placeholder="Letters, digits, - and _"
     autocomplete="off" autocapitalize="off" spellcheck="false"></div>
   <div class="row"><button class="nr-btn primary" id="startgo">Start</button><button class="nr-btn quiet" id="startcancel">Cancel</button></div>
+</div></div>
+
+<div class="sheet" id="checksheet"><div>
+  <h2>Checks</h2>
+  <div class="nr-small nr-muted" id="checknote"></div>
+  <div id="checkrows"></div>
+  <div class="row"><button class="nr-btn quiet" id="checkclose">Close</button></div>
 </div></div>
 
 <div class="sheet" id="stopsheet"><div>
@@ -138,11 +187,15 @@ main.maps-open #hint { left: calc(min(340px, 80%) + var(--nr-space-3)); }
 'use strict';
 const { $, esc, icon, pill, setHtml } = NrUi;
 const canvas = $('view');
-const ctx = canvas.getContext('2d');
 const css = NrUi.token;
-
-// View: screen = (world - center) * scale, y up.
-const view = { cx: 0, cy: 0, scale: 40, fitted: false };
+// The car's outline from config/frames.yaml (footprint_*_mm), in meters from
+// base_link at the rear axle.
+const FOOTPRINT = { front: 0.403, rear: 0.080, half: 0.12 };
+// The map view (pan, zoom, rotate, car-up, the pose drag) is web/mapview_core.js.
+const mv = NrMapView.create(canvas, { draw: () => draw(), footprint: FOOTPRINT });
+const view = mv.view;
+const fit = mv.fit;
+const fetchGrid = mv.fetchGrid;
 let state = {};
 let grid = null;           // {info, image (offscreen canvas)}
 let gridVersion = -1;
@@ -150,197 +203,36 @@ let preview = null;        // saved map shown while picking an extend pose
 let trail = { id: -1, from: 0, points: [] };
 let renderKey = '';
 let mapsOpen = false;     // map list sidebar
-let poseTool = null;       // {purpose: 'set'|'extend', start: [x,y], end: [x,y]}
+let poseTool = null;       // {purpose: 'set'|'extend'}; the drag itself is mv.dragging()
 let pending = null;        // extend request waiting for a pose
 let busy = false;
 
-function resize() {
-  const r = canvas.getBoundingClientRect();
-  canvas.width = Math.round(r.width * devicePixelRatio);
-  canvas.height = Math.round(r.height * devicePixelRatio);
-  draw();
-}
-// The canvas area changes height when the footer, banner, hint, or command output
-// changes, not only with the window; a stale buffer would be drawn stretched.
-new ResizeObserver(resize).observe(canvas);
-
-function toScreen(x, y) {
-  const d = devicePixelRatio;
-  return [canvas.width / 2 + (x - view.cx) * view.scale * d, canvas.height / 2 - (y - view.cy) * view.scale * d];
-}
-function toWorld(px, py) {
-  return [view.cx + (px - canvas.clientWidth / 2) / view.scale, view.cy - (py - canvas.clientHeight / 2) / view.scale];
-}
-
-function buildImage(info, data) {
-  const off = document.createElement('canvas');
-  off.width = info.width; off.height = info.height;
-  const octx = off.getContext('2d');
-  const img = octx.createImageData(info.width, info.height);
-  const rgb = (c) => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
-  const free = rgb(css('--map-free')), wall = rgb(css('--map-wall')), unk = rgb(css('--map-unknown'));
-  for (let r = 0; r < info.height; r++) {
-    const dst = (info.height - 1 - r) * info.width;  // OccupancyGrid rows start at the bottom
-    for (let c = 0; c < info.width; c++) {
-      const v = data[r * info.width + c];
-      const col = v < 0 ? unk : (v >= 65 ? wall : free);
-      const i = (dst + c) * 4;
-      img.data[i] = col[0]; img.data[i + 1] = col[1]; img.data[i + 2] = col[2]; img.data[i + 3] = 255;
-    }
-  }
-  octx.putImageData(img, 0, 0);
-  return { info, image: off };
-}
-
-async function fetchGrid(url) {
-  const res = await fetch(url, { cache: 'no-store' });
-  if (res.status !== 200) return null;
-  const info = JSON.parse(res.headers.get('X-Map-Info'));
-  const data = new Int8Array(await res.arrayBuffer());
-  return buildImage(info, data);
-}
-
-function fit(g) {
-  const i = g.info;
-  view.cx = i.origin[0] + i.width * i.resolution / 2;
-  view.cy = i.origin[1] + i.height * i.resolution / 2;
-  view.scale = Math.max(5, Math.min(canvas.clientWidth / (i.width * i.resolution),
-    canvas.clientHeight / (i.height * i.resolution)) * 0.92);
-  view.fitted = true;
-}
-
-function drawGrid(g) {
-  const i = g.info, d = devicePixelRatio;
-  const [x0, y1] = toScreen(i.origin[0], i.origin[1] + i.height * i.resolution);
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(g.image, x0, y1, i.width * i.resolution * view.scale * d, i.height * i.resolution * view.scale * d);
-}
-
-// The car's outline from config/frames.yaml (footprint_*_mm), in meters from
-// base_link at the rear axle.
-const FOOTPRINT = { front: 0.403, rear: 0.080, half: 0.12 };
-function drawCar(x, y, yaw, color, alpha) {
-  const d = devicePixelRatio, s = view.scale * d;
-  const [px, py] = toScreen(x, y);
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.translate(px, py);
-  ctx.rotate(-yaw);
-  ctx.fillStyle = color;
-  ctx.strokeStyle = css('--map-outline');
-  ctx.lineWidth = 1.5 * d;
-  const w = Math.max(FOOTPRINT.half * s, 5 * d), front = Math.max(FOOTPRINT.front * s, 12 * d), rear = Math.max(FOOTPRINT.rear * s, 3 * d);
-  ctx.beginPath();
-  ctx.moveTo(-rear, -w); ctx.lineTo(front * 0.7, -w); ctx.lineTo(front, 0); ctx.lineTo(front * 0.7, w);
-  ctx.lineTo(-rear, w); ctx.closePath();
-  ctx.fill(); ctx.stroke();
-  ctx.restore();
-}
-
-function drawScale() {
-  const d = devicePixelRatio;
-  const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];
-  const m = steps.find((s) => s * view.scale >= 60) || 50;
-  // Clear of the map list when it is open on the left.
-  const left = mapsOpen ? $('maps').offsetWidth : 0;
-  const len = m * view.scale * d, x = (left + 14) * d, y = canvas.height - 16 * d;
-  ctx.strokeStyle = css('--map-label'); ctx.fillStyle = css('--map-label'); ctx.lineWidth = 2 * d;
-  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + len, y); ctx.moveTo(x, y - 5 * d); ctx.lineTo(x, y);
-  ctx.moveTo(x + len, y - 5 * d); ctx.lineTo(x + len, y); ctx.stroke();
-  ctx.font = `600 ${12 * d}px ${css('--nr-font-sans')}`;
-  ctx.fillText(m >= 1 ? `${m} m` : `${m * 100} cm`, x, y - 8 * d);
-}
-
-function drawOrigin() {
-  const d = devicePixelRatio, [ox, oy] = toScreen(0, 0), l = 18 * d;
-  ctx.lineWidth = 2 * d;
-  ctx.strokeStyle = css('--map-x'); ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + l, oy); ctx.stroke();
-  ctx.strokeStyle = css('--map-y'); ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox, oy - l); ctx.stroke();
-}
+// Clear of the map list when it is open on the left.
+mv.scaleLeft = () => (mapsOpen ? $('maps').offsetWidth : 0);
 
 function draw() {
-  const d = devicePixelRatio;
-  ctx.fillStyle = css('--map-unknown');
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const g = preview || grid;
-  if (g) drawGrid(g);
-  drawOrigin();
-  if (!preview) {
-    if (trail.points.length > 1) {
-      ctx.strokeStyle = css('--map-trail'); ctx.lineWidth = 2 * d; ctx.beginPath();
-      trail.points.forEach((p, i) => { const [x, y] = toScreen(p[0], p[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
-      ctx.stroke();
+  mv.carPose = state.pose || null;
+  mv.frame(() => {
+    const g = preview || grid;
+    if (g) mv.drawGrid(g);
+    mv.drawOrigin();
+    if (!preview) {
+      mv.drawLine(trail.points, css('--map-trail'), 2);
+      mv.drawDots(state.scan, css('--map-scan'));
+      if (state.pose) mv.drawCar(state.pose[0], state.pose[1], state.pose[2], css('--map-car'), localized() ? 1 : 0.45);
     }
-    ctx.fillStyle = css('--map-scan');
-    for (const p of state.scan || []) { const [x, y] = toScreen(p[0], p[1]); ctx.fillRect(x - d, y - d, 2 * d, 2 * d); }
-    if (state.pose) drawCar(state.pose[0], state.pose[1], state.pose[2], css('--map-car'), localized() ? 1 : 0.45);
-  }
-  if (poseTool && poseTool.end) {
-    const [a, b] = poseTool.start, [c, e] = poseTool.end;
-    drawCar(a, b, Math.atan2(e - b, c - a), css('--map-trail'), 0.9);
-  }
-  drawScale();
+    const d = mv.dragging();
+    if (poseTool && d && d.end) {
+      const [a, b] = d.start, [c, e] = d.end;
+      mv.drawCar(a, b, Math.atan2(e - b, c - a), css('--map-trail'), 0.9);
+    }
+  });
 }
 
 function localized() { return (state.status || {}).localized === 'true'; }
 
-// -- pan, zoom, pose tool --
-const pointers = new Map();
-let pinch = null;
-canvas.addEventListener('pointerdown', (e) => {
-  canvas.setPointerCapture(e.pointerId);
-  pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
-  if (poseTool && pointers.size === 1) {
-    poseTool.start = toWorld(e.offsetX, e.offsetY); poseTool.end = null; draw(); return;
-  }
-  if (pointers.size === 2) {
-    const [p, q] = [...pointers.values()];
-    pinch = { dist: Math.hypot(p[0] - q[0], p[1] - q[1]), scale: view.scale };
-  }
-});
-canvas.addEventListener('pointermove', (e) => {
-  if (!pointers.has(e.pointerId)) return;
-  const prev = pointers.get(e.pointerId);
-  pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
-  if (poseTool && poseTool.start && pointers.size === 1) {
-    const w = toWorld(e.offsetX, e.offsetY);
-    if (Math.hypot(w[0] - poseTool.start[0], w[1] - poseTool.start[1]) * view.scale > 12) poseTool.end = w;
-    draw(); return;
-  }
-  if (pointers.size === 2 && pinch) {
-    const [p, q] = [...pointers.values()];
-    view.scale = Math.max(2, Math.min(400, pinch.scale * Math.hypot(p[0] - q[0], p[1] - q[1]) / pinch.dist));
-  } else if (pointers.size === 1) {
-    view.cx -= (e.offsetX - prev[0]) / view.scale; view.cy += (e.offsetY - prev[1]) / view.scale;
-  }
-  draw();
-});
-function pointerEnd(e) {
-  pointers.delete(e.pointerId);
-  if (pointers.size < 2) pinch = null;
-  if (poseTool && poseTool.start && pointers.size === 0) {
-    if (!poseTool.end) { hint('Drag from where the car is toward the way it faces.'); return; }
-    const [a, b] = poseTool.start, [c, e2] = poseTool.end;
-    finishPose(a, b, Math.atan2(e2 - b, c - a));
-  }
-}
-canvas.addEventListener('pointerup', pointerEnd);
-canvas.addEventListener('pointercancel', pointerEnd);
-canvas.addEventListener('wheel', (e) => {
-  e.preventDefault();
-  const before = toWorld(e.offsetX, e.offsetY);
-  view.scale = Math.max(2, Math.min(400, view.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
-  const after = toWorld(e.offsetX, e.offsetY);
-  view.cx += before[0] - after[0]; view.cy += before[1] - after[1];
-  draw();
-}, { passive: false });
-$('zin').onclick = () => { view.scale = Math.min(400, view.scale * 1.3); draw(); };
-$('zout').onclick = () => { view.scale = Math.max(2, view.scale / 1.3); draw(); };
-$('center').onclick = () => {
-  if (state.pose) { view.cx = state.pose[0]; view.cy = state.pose[1]; } else if (grid) fit(grid);
-  draw();
-};
-
+mv.bindButtons({ zin: $('zin'), zout: $('zout'), center: $('center'), rotl: $('rotl'), rotr: $('rotr'), carup: $('carup') },
+  () => (state.pose ? [state.pose[0], state.pose[1]] : null), () => grid);
 $('cleartrail').onclick = async () => {
   try { await NrApi.post('api/trail/clear'); } catch (err) { /* the next poll shows it */ }
   trail = { id: -1, from: 0, points: [] };
@@ -350,25 +242,31 @@ $('cleartrail').onclick = async () => {
 function hint(text) { $('hint').textContent = text; $('hint').classList.toggle('show', !!text); }
 
 function startPoseTool(purpose) {
-  poseTool = { purpose, start: null, end: null };
+  poseTool = { purpose };
+  mv.tool = {
+    end: (a, b) => {
+      if (!b) { hint('Drag from where the car is toward the way it faces.'); return; }
+      finishPose(a[0], a[1], Math.atan2(b[1] - a[1], b[0] - a[0]));
+    },
+  };
   hint(purpose === 'set'
     ? 'Tap where the car is. Drag toward the way it faces.'
     : 'Tap where the car is on this map. Drag toward the way it faces.');
   render();
 }
-function cancelPoseTool() { poseTool = null; pending = null; preview = null; hint(''); render(); draw(); }
+function cancelPoseTool() { poseTool = null; mv.tool = null; pending = null; preview = null; hint(''); render(); draw(); }
 
 async function finishPose(x, y, yaw) {
   const purpose = poseTool.purpose;
   const text = `x ${x.toFixed(2)} m, y ${y.toFixed(2)} m, heading ${(yaw * 180 / Math.PI).toFixed(0)} deg`;
   if (purpose === 'set') {
-    if (!confirm(`Set the car's pose to ${text}?`)) { poseTool.start = poseTool.end = null; draw(); return; }
+    if (!confirm(`Set the car's pose to ${text}?`)) { draw(); return; }
     poseTool = null; hint('');
     report(await post('api/pose', { x, y, yaw }));
   } else {
     const req = pending;
     if (!confirm(`Start mapping "${req.name}" from "${req.source}" with the car at ${text}?`)) {
-      poseTool.start = poseTool.end = null; draw(); return;
+      draw(); return;
     }
     poseTool = null; pending = null; preview = null; hint(''); view.fitted = false; gridVersion = -1;
     await action({ action: 'start', name: req.name, source: req.source, pose: [x, y, yaw], replace: req.replace });
@@ -412,6 +310,8 @@ async function action(body) {
   return r;
 }
 
+const camera = NrCamera.mount($('camera'), { key: 'nr-mapper-camera' });
+
 // -- controls --
 function button(label, cls, onclick, disabled, glyph, small) {
   const b = document.createElement('button');
@@ -442,7 +342,11 @@ function render() {
     }, running || s.localizer !== 'amcl', 'target'));
     f.append(button('Stop', 'danger', () => { if (confirm('Stop localization?')) action({ action: 'stop' }); }, running, 'stop'));
   } else {
-    f.append(button('Start mapping', 'primary', () => openStart(null), running, 'play'));
+    const start = button('Start mapping', 'primary', () => openStart(null), running || !checks.passed, 'play');
+    if (!checks.passed) start.title = START_TIP;
+    f.append(start);
+    const busyChecks = !!(checks.job && checks.job.running);
+    f.append(button('Run checks', '', runChecks, running || busyChecks, 'check'));
   }
   f.append(button('Maps', mapsOpen ? 'on' : '', toggleMaps, false, 'layers'));
 }
@@ -451,7 +355,7 @@ function openStart(source) {
   $('starttitle').textContent = source ? `Extension of "${source}"` : 'New map';
   $('startnote').textContent = source
     ? 'Name for the extended map. Use the same name to extend it in place. The speed switch must be UP (slow).'
-    : "Teleop must be running. Set the handset's speed switch UP (slow), then drive with the handset.";
+    : "Teleop must be running. Set the handset's speed switch UP (slow), then drive with the handset or from the Drive panel.";
   $('newname').value = source || '';
   $('startsheet').dataset.source = source || '';
   $('startsheet').classList.add('show');
@@ -506,7 +410,9 @@ async function openMaps() {
     info.querySelector('.nr-muted').textContent = [m.state[0].toUpperCase() + m.state.slice(1), m.saved, m.size].join(' \u00b7 ');
     const acts = info.querySelector('.acts');
     acts.append(button('Load', 'primary', () => openLoad(m.name), running || m.state === 'unsaved', null, true));
-    acts.append(button('Extend', '', () => { closeMaps(); openStart(m.name); }, running, null, true));
+    const extend = button('Extend', '', () => { closeMaps(); openStart(m.name); }, running || !checks.passed, null, true);
+    if (!checks.passed) extend.title = START_TIP;
+    acts.append(extend);
     if (m.state !== 'saved') {
       acts.append(button('Keep', '', () => {
         if (confirm(`Keep the autosave of "${m.name}" as its saved map?`)) {
@@ -606,6 +512,107 @@ $('more').onclick = () => {
   $('more').textContent = open ? 'Hide' : 'Details';
 };
 
+// -- checks before mapping (racecar check) --
+const START_TIP = 'To start mapping, run checks first';
+const MARKS = { OK: '[ OK ]', WARN: '[WARN]', FAIL: '[FAIL]' };
+let checks = { passed: false, rows: [], job: {} };
+let showChecksWhenDone = false;
+async function loadChecks() {
+  try { checks = await (await fetch('api/checks', { cache: 'no-store' })).json(); } catch (e) { return; }
+  if (showChecksWhenDone && !(checks.job && checks.job.running)) { showChecksWhenDone = false; showChecks(); }
+}
+function showChecks() {
+  const rows = checks.rows || [];
+  $('checknote').textContent = checks.passed
+    ? `Passed ${checks.time.slice(0, 16)}`
+    : (checks.reason || 'The checks have not run.');
+  $('checkrows').innerHTML = rows.map((r) => {
+    const link = r.link ? NrRoute.app('profile', r.link) : '';
+    const repair = r.repair ? `<span class="crepair">${link ? `<a href="${esc(link)}" target="_blank">${esc(r.repair)}</a>` : esc(r.repair)}</span>` : '';
+    return `<div class="crow"><span class="cmark ${r.status}">${MARKS[r.status] || ''}</span><span>${esc(r.name)}: ${esc(r.detail)}</span>${repair}</div>`;
+  }).join('');
+  $('checksheet').classList.add('show');
+}
+async function runChecks() {
+  // The button grays out at once; the results open when the run ends.
+  checks = { ...checks, job: { running: true } };
+  renderKey = '';
+  render();
+  const r = await post('api/checks/run', {});
+  if (!r.ok) { report(r); await loadChecks(); renderKey = ''; return; }
+  showChecksWhenDone = true;
+}
+$('checkclose').onclick = () => $('checksheet').classList.remove('show');
+setInterval(async () => { const before = checks.passed; await loadChecks(); if (before !== checks.passed) renderKey = ''; }, 1500);
+loadChecks();
+
+// -- driving from the map: the Web Teleop joystick or pad --
+const drive = { held: new Set(), joy: { active: false, fwd: 0, turn: 0 }, last: '' };
+const DRIVE_KEYS = { KeyW: ['fwd', 1], ArrowUp: ['fwd', 1], KeyS: ['fwd', -1], ArrowDown: ['fwd', -1],
+  KeyA: ['turn', -1], ArrowLeft: ['turn', -1], KeyD: ['turn', 1], ArrowRight: ['turn', 1] };
+function canDrive() {
+  const mode = (state.status || {}).mode;
+  return mode === 'mapping' || mode === 'localization';
+}
+function driveCommand() {
+  if (drive.joy.active) return { fwd: +drive.joy.fwd.toFixed(3), turn: +drive.joy.turn.toFixed(3) };
+  const sum = (axis) => [...drive.held].filter((h) => h.startsWith(axis + ':')).reduce((a, h) => a + parseInt(h.split(':')[1]), 0);
+  return { fwd: Math.sign(sum('fwd')), turn: Math.sign(sum('turn')) };
+}
+function sendDrive(force) {
+  const c = driveCommand(), s = JSON.stringify(c);
+  if (s !== drive.last || force) { drive.last = s; post('cmd', c); }
+  for (const b of document.querySelectorAll('#dpad button')) b.classList.toggle('down', drive.held.has(`${b.dataset.axis}:${b.dataset.val}`));
+}
+function driveRelease() { drive.held.clear(); djoy.stop(); sendDrive(true); }
+setInterval(() => { if (drive.held.size || drive.joy.active) sendDrive(true); }, 100);
+const typingIn = (e) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName);
+document.addEventListener('keydown', (e) => {
+  if (e.repeat || !(e.code in DRIVE_KEYS) || typingIn(e) || !canDrive()) return;
+  e.preventDefault(); drive.held.add(DRIVE_KEYS[e.code].join(':')); sendDrive(false);
+});
+document.addEventListener('keyup', (e) => {
+  if (!(e.code in DRIVE_KEYS)) return;
+  drive.held.delete(DRIVE_KEYS[e.code].join(':')); sendDrive(false);
+});
+window.addEventListener('blur', () => driveRelease());
+document.addEventListener('visibilitychange', () => { if (document.hidden) driveRelease(); });
+for (const b of document.querySelectorAll('#dpad button')) {
+  const key = `${b.dataset.axis}:${b.dataset.val}`;
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); drive.held.add(key); sendDrive(false); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, () => { drive.held.delete(key); sendDrive(false); });
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+const djoy = NrJoystick.mount($('djoy'), {
+  size: window.matchMedia('(max-width: 700px)').matches ? 140 : 160,
+  onMove: (x, y) => { drive.joy.active = x !== 0 || y !== 0; drive.joy.fwd = y; drive.joy.turn = x; sendDrive(!drive.joy.active); },
+});
+// The browser remembers the pad or joystick choice and a folded panel (the kit's store).
+const DJOY_KEY = 'nr-mapper-joystick', DFOLD_KEY = 'nr-mapper-drive-folded';
+const store = NrUi.store;
+function setDriveJoystick(on) { driveRelease(); $('djoy').hidden = !on; $('dpad').hidden = on; store.set(DJOY_KEY, on ? '1' : '0'); }
+if (window.matchMedia('(pointer: coarse)').matches) {
+  $('djoytoggle').hidden = true; $('djoy').hidden = false; $('dpad').hidden = true;
+} else {
+  $('djoymode').checked = store.get(DJOY_KEY, '0') === '1';
+  setDriveJoystick($('djoymode').checked);
+  $('djoymode').addEventListener('change', () => setDriveJoystick($('djoymode').checked));
+}
+function setFolded(folded) {
+  $('drivebox').classList.toggle('folded', folded);
+  $('dfold').textContent = folded ? 'Show' : 'Hide';
+  store.set(DFOLD_KEY, folded ? '1' : '0');
+  if (folded) driveRelease();
+}
+$('dfold').onclick = () => setFolded(!$('drivebox').classList.contains('folded'));
+setFolded(store.get(DFOLD_KEY, '0') === '1');
+// The panel is live while mapping or localization runs and no other source holds the drive lease.
+function showDrive() {
+  const on = canDrive() && !(window.NrDriving && NrDriving.blocked());
+  if (!on && !$('drivebox').classList.contains('off')) driveRelease();
+  $('drivebox').classList.toggle('off', !on);
+}
+
 async function poll() {
   if (busy) return;
   busy = true;
@@ -625,9 +632,11 @@ async function poll() {
       if (g) { grid = g; if (!view.fitted && !preview) fit(grid); }
     }
     if (!s.map_version) grid = null;
-    showStatus(); showJob();
+    showStatus(); showJob(); showDrive();
+    camera.setEnabled((s.sys || {}).camera !== false);
     // Rebuild the controls only when what they depend on changes.
-    const key = [(s.status || {}).mode, (s.status || {}).localizer, !!(s.job && s.job.running), !!poseTool].join('|');
+    const key = [(s.status || {}).mode, (s.status || {}).localizer, !!(s.job && s.job.running), !!poseTool,
+      checks.passed, !!(checks.job && checks.job.running)].join('|');
     if (key !== renderKey) {
       // A command just finished: the open map list may show a stale state.
       if (mapsOpen && renderKey.split('|')[2] === 'true' && !(s.job && s.job.running)) openMaps();
@@ -639,7 +648,6 @@ async function poll() {
   } finally { busy = false; }
 }
 
-resize();
 render();
 poll();
 setInterval(poll, 100);

@@ -297,6 +297,7 @@ class TestEveryPublisher:
         retired = {p for p in found if re.match(rf'{labs}/(\.migrated|\w+_dashboard)/', p)}
         gated = {
             'scripts/calibration/calibrate_dynamics.py',
+            'scripts/mapview.py',
             f'{labs}/webteleop/teleop.py',
             f'{labs}/linefollow/linefollow.py',
             f'{labs}/wallfollow/wallfollow.py',

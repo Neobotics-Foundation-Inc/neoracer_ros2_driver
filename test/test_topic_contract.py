@@ -106,7 +106,7 @@ CAMERA_READERS = (
     _dash('smartfollow', 'smartfollow', 297),
     _dash('webteleop', 'teleop', 213),
     End('inference_node', 'neoracer_ros2_driver/inference_node.py:281', BE),
-    _overview(65),
+    _overview(69),
 )
 ODOM_READERS = (
     _dash('eps', 'eps', 427),
@@ -121,7 +121,7 @@ SCAN_READERS = (
     _dash('smartfollow', 'smartfollow', 295),
     _dash('webteleop', 'teleop', 221),
     _dash('wallfollow', 'wallfollow', 104),
-    _overview(66),
+    _overview(70),
     End(
         'racecar health shake and poke',
         'scripts/health_watch.py:250 (qos_profile_sensor_data)',
@@ -130,18 +130,22 @@ SCAN_READERS = (
     End('autonomy_node', f'{AUTONOMY_NODE}:185 (raw)', BE),
     End('slam_toolbox', 'launch/autonomy.launch.py (sensor data QoS)', BE),
     End('AMCL', 'launch/autonomy.launch.py localizer:=amcl (sensor data QoS)', BE),
-    _viewer(400, 'qos_profile_sensor_data', BE),
+    _viewer(449, 'qos_profile_sensor_data', BE),
 )
-DRIVE_WRITERS = (End(LIB, 'library/real/drive_real.py:27 (depth 1)', REL),) + tuple(
-    _dash(name, script, line, 'depth 1', REL)
-    for name, script, line in (
-        ('eps', 'eps', 424),
-        ('linefollow', 'linefollow', 179),
-        ('pursuit', 'pursuit', 122),
-        ('smartfollow', 'smartfollow', 293),
-        ('webteleop', 'teleop', 211),
-        ('wallfollow', 'wallfollow', 102),
-    )
+DRIVE_WRITERS = (
+    End(LIB, 'library/real/drive_real.py:27 (depth 1)', REL),
+    *(
+        _dash(name, script, line, 'depth 1', REL)
+        for name, script, line in (
+            ('eps', 'eps', 424),
+            ('linefollow', 'linefollow', 179),
+            ('pursuit', 'pursuit', 122),
+            ('smartfollow', 'smartfollow', 293),
+            ('webteleop', 'teleop', 211),
+            ('wallfollow', 'wallfollow', 102),
+        )
+    ),
+    _viewer(415, 'depth 1'),
 )
 CONTROLLER = 'neoracer_ros2_driver/controller.py'
 PHYSICS = 'library/real/physics_real.py:59 (depth 1)'
@@ -219,7 +223,7 @@ TABLE = (
         publishers=(End('controller_node', f'{CONTROLLER}:271', REL),),
         subscribers=(
             End(LIB, PHYSICS, BE),
-            _overview(67),
+            _overview(71),
             _dash('webteleop', 'teleop', 224, 'qos_profile_sensor_data, raw'),
             End(
                 'racecar health shake and poke',
@@ -254,7 +258,7 @@ TABLE = (
         '/encoder/speed',
         'std_msgs/msg/Float32',
         publishers=(End('controller_node', f'{CONTROLLER}:286', BE),),
-        subscribers=(End(LIB, PHYSICS, BE), _overview(68)),
+        subscribers=(End(LIB, PHYSICS, BE), _overview(72)),
         evidence=(
             (CONTROLLER, "create_publisher(Float32, '/encoder/speed', qos_profile_sensor_data)"),
         ),
@@ -411,7 +415,7 @@ TABLE = (
             End(LIB, 'library/real/slam_real.py:50 (latched)', REL, TL),
             End('throttle_node', 'neoracer_ros2_driver/throttle_node.py:73 (latched)', REL, TL),
             End('8080 dashboard', 'scripts/dashboard.py:185 (latched)', REL, TL),
-            _viewer(397, 'latched', REL, TL),
+            _viewer(446, 'latched', REL, TL),
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:176 (latched)', REL, TL),
         ),
         evidence=(
@@ -444,7 +448,7 @@ TABLE = (
         publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:197', REL),),
         subscribers=(
             End(LIB, 'library/real/slam_real.py:53 (depth 10)', REL),
-            _viewer(398, 'depth 10'),
+            _viewer(447, 'depth 10'),
         ),
         evidence=(
             (AUTONOMY_NODE, "create_publisher(PoseWithCovarianceStamped, '/autonomy/pose', 10)"),
@@ -462,7 +466,7 @@ TABLE = (
         subscribers=(
             End(LIB, 'library/real/slam_real.py:56 (latched)', REL, TL),
             End('autonomy_node', f'{AUTONOMY_NODE}:194 (latched, localization)', REL, TL),
-            _viewer(399, 'latched', REL, TL),
+            _viewer(448, 'latched', REL, TL),
         ),
         evidence=(SLAM_NODE, SLAM_LOCALIZER, MAP_SERVER, ('config/amcl.yaml', 'topic_name: map')),
         note=f'{SLAM}; slam_toolbox and map_server publish it latched, as upstream',
@@ -486,7 +490,7 @@ TABLE = (
         '/autonomy/global_localization',
         'std_srvs/srv/Trigger',
         publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:206 (server)', REL),),
-        subscribers=(_viewer(399, 'client'),),
+        subscribers=(_viewer(452, 'client'),),
         evidence=(
             (
                 AUTONOMY_NODE,

@@ -157,13 +157,27 @@ def test_cameras_open_only_when_frames_are_requested(ov):
     feed.touch()
     topics = {s.topic for s in node.subs}
     assert '/camera/color' not in topics and '/scan' in topics
-    feed.touch_cameras()
+    for name in ov.CAMERAS:
+        feed.touch_camera(name)
     assert '/camera/color' in {s.topic for s in node.subs}
-    feed.cameras.last -= ov.CAMERA_IDLE_SEC + 1
+    feed.cameras['color'].last -= ov.CAMERA_IDLE_SEC + 1
     with feed._lock:
-        assert feed.gate.check() and not feed.cameras.check()
+        assert feed.gate.check() and not feed.cameras['color'].check()
     topics = {s.topic for s in node.subs}
     assert '/camera/color' not in topics and '/scan' in topics
+
+
+def test_a_color_panel_opens_only_the_color_camera(ov):
+    node = FakeNode()
+    feed = ov.Overview(node, deserialize=lambda data, cls: data, config_dir=None)
+    feed.touch_camera('color')
+    assert [s.topic for s in node.subs] == ['/camera/color'] and not feed.active
+    # The Overview section closing leaves the panel's feed open.
+    feed.touch()
+    feed.gate.last -= ov.IDLE_SEC + 1
+    with feed._lock:
+        feed.gate.check()
+    assert [s.topic for s in node.subs] == ['/camera/color']
 
 
 # -- the NeoRacer's feeds --
@@ -197,7 +211,7 @@ def test_a_jpeg_frame_is_served_as_a_preview(ov):
     node = FakeNode()
     feed = ov.Overview(node, deserialize=lambda data, cls: _frame('jpeg', data), config_dir=None)
     assert feed.jpeg('color') is None
-    feed.touch_cameras()
+    feed.touch_camera('color')
     _cb(node, '/camera/color')(frame)
     out = feed.jpeg('color')
     assert out[:2] == b'\xff\xd8' and len(out) < len(frame)
@@ -224,10 +238,10 @@ def test_without_opencv_the_jpeg_goes_as_it_arrived(ov, monkeypatch):
 def test_a_stopped_camera_is_not_served_its_last_frame(ov):
     node = FakeNode()
     feed = ov.Overview(node, deserialize=lambda data, cls: _frame('jpeg', data), config_dir=None)
-    feed.touch_cameras()
+    feed.touch_camera('color')
     _cb(node, '/camera/color')(JPEG)
     data, arrived = feed._latest['color']
-    feed._latest['color'] = (data, arrived - ov.FRAME_STALE_SEC - 0.1)
+    feed._latest['color'] = (data, arrived - ov.STALE_SEC - 0.1)
     feed._jpeg.clear()
     assert feed.jpeg('color') is None
 
@@ -235,7 +249,7 @@ def test_a_stopped_camera_is_not_served_its_last_frame(ov):
 def test_a_jpeg_frame_without_the_jpeg_marker_is_not_served(ov):
     node = FakeNode()
     feed = ov.Overview(node, deserialize=lambda data, cls: _frame('jpeg', data), config_dir=None)
-    feed.touch_cameras()
+    feed.touch_camera('color')
     _cb(node, '/camera/color')(b'not a jpeg')
     assert feed.jpeg('color') is None
 
@@ -249,10 +263,32 @@ def test_a_raw_frame_is_scaled_and_encoded(ov):
         deserialize=lambda data, cls: _frame('bgr8', data, height=48, width=64, step=192),
         config_dir=None,
     )
-    feed.touch_cameras()
+    feed.touch_camera('color')
     _cb(node, '/camera/color')(raw)
     img = cv2.imdecode(np.frombuffer(feed.jpeg('color'), np.uint8), cv2.IMREAD_COLOR)
     assert img.shape[1] == ov.PREVIEW_WIDTH
+
+
+def test_jpeg_by_width_and_never_stale(ov):
+    cv2 = pytest.importorskip('cv2')
+    frame = _camera_jpeg(cv2)
+    node = FakeNode()
+    feed = ov.Overview(node, deserialize=lambda data, cls: _frame('jpeg', data), config_dir=None)
+    assert feed.jpeg('color') is None
+    feed.touch_camera('color')
+    _cb(node, '/camera/color')(frame)
+    small, large = feed.jpeg('color'), feed.panel_jpeg()
+    assert small[:2] == large[:2] == b'\xff\xd8'
+    panel = cv2.imdecode(np.frombuffer(large, np.uint8), cv2.IMREAD_COLOR)
+    assert panel.shape[:2] == (360, ov.PANEL_WIDTH)
+    assert set(feed._jpeg) == {('color', ov.PREVIEW_WIDTH), ('color', ov.PANEL_WIDTH)}
+    data, at = feed._latest['color']
+    feed._latest['color'] = (data, at - ov.STALE_SEC - 0.1)
+    assert feed.jpeg('color') is None and feed.panel_jpeg() is None
+    feed.cameras['color'].last -= ov.CAMERA_IDLE_SEC + 1
+    with feed._lock:
+        feed.cameras['color'].check()
+    assert feed._jpeg == {} and node.subs == []
 
 
 def test_the_lidar_mount_and_the_car_outline_come_from_frames_yaml(ov):
@@ -303,8 +339,9 @@ def test_a_non_finite_sample_is_left_out_of_the_graphs(ov):
 def test_sampling_closes_the_camera_first_and_everything_when_idle(ov):
     node = FakeNode()
     feed = ov.Overview(node, deserialize=fake_message, config_dir=None)
-    feed.touch_cameras()
-    feed.cameras.last -= ov.CAMERA_IDLE_SEC + 1
+    feed.touch()
+    feed.touch_camera('color')
+    feed.cameras['color'].last -= ov.CAMERA_IDLE_SEC + 1
     feed.sample_once()
     topics = {s.topic for s in node.subs}
     assert '/camera/color' not in topics and '/imu/fused' in topics
@@ -386,7 +423,7 @@ def test_frame_route_serves_the_camera_jpeg(dash, ov, server, monkeypatch):
     node = FakeNode()
     feed = ov.Overview(node, deserialize=lambda data, cls: _frame('jpeg', data), config_dir=None)
     monkeypatch.setattr(dash, '_overview', feed)
-    monkeypatch.setattr(ov, 'preview_jpeg', lambda data: data)
+    monkeypatch.setattr(ov, 'preview_jpeg', lambda data, width=0: data)
     assert _get(server + '/api/overview/color.jpg')[0] == 404
     _cb(node, '/camera/color')(JPEG)
     assert _get(server + '/api/overview/color.jpg?t=1') == (200, 'image/jpeg', JPEG)

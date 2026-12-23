@@ -3,10 +3,11 @@ Live sensor feeds for the 8080 server's System Health page, and its history.
 
 Subscriptions open on the first request and close IDLE_SEC after the last, so
 the server costs nothing extra while nobody watches. The camera feed, a 60 Hz
-stream, opens only while the page asks for frames and closes CAMERA_IDLE_SEC
-after the last one. Callbacks keep only the latest serialized message;
-decoding happens when the page asks, at the page's rate rather than the
-sensor's.
+stream, opens by itself, only while a page asks for its frames, and closes
+CAMERA_IDLE_SEC after the last one. Callbacks keep only the latest serialized
+message; decoding happens when a page asks, at the page's rate rather than
+the sensor's. The color frame also goes to the camera panel of the map page
+(web/camera_panel.js), so it needs no subscription of its own.
 
 The NeoRacer's camera node publishes the camera's own MJPG frames on
 /camera/color (encoding 'jpeg'). The page gets upstream's preview instead of
@@ -38,13 +39,16 @@ from webui import IdleGate  # noqa: E402
 
 IDLE_SEC = 10.0
 CAMERA_IDLE_SEC = 3.0
-# A camera frame older than this is not served, so a stopped camera shows No reading.
-FRAME_STALE_SEC = 1.0
 CAMERAS = ('color',)
 GRAPH_SEC = 30.0
 GRAPH_HZ = 10.0
 # Every camera frame is scaled to this width and encoded for the page.
 PREVIEW_WIDTH = 320
+PANEL_WIDTH = 480
+PANEL_MAX_AGE_SEC = 0.1
+# A frame older than this is not served: the camera has stopped. With STALE_MS in
+# web/camera_panel.js the panel grays out within a second of the last frame.
+STALE_SEC = 0.3
 JPEG_QUALITY = 60
 SCAN_MAX_M = 8.0
 SCAN_STRIDE = 3
@@ -109,9 +113,9 @@ def footprint_from_config(config_dir: Path | None) -> dict[str, float] | None:
     return {side: round(f[k] / 1000.0, 3) for side, k in FOOTPRINT_KEYS.items()}
 
 
-def preview_jpeg(data: bytes) -> bytes | None:
+def preview_jpeg(data: bytes, width: int = PREVIEW_WIDTH) -> bytes | None:
     """
-    Return a camera JPEG scaled down to PREVIEW_WIDTH, or None if it cannot be read.
+    Return a camera JPEG scaled down to `width`, or None if it cannot be read.
 
     libjpeg decodes at half size (IMREAD_REDUCED_COLOR_2), which costs less
     than a full decode; a frame too small for that is decoded at full size.
@@ -123,15 +127,15 @@ def preview_jpeg(data: bytes) -> bytes | None:
         return data
     buf = np.frombuffer(data, np.uint8)
     img = cv2.imdecode(buf, cv2.IMREAD_REDUCED_COLOR_2)
-    if img is not None and img.shape[1] < PREVIEW_WIDTH:
+    if img is not None and img.shape[1] < width:
         img = cv2.imdecode(buf, cv2.IMREAD_COLOR)
     if img is None:
         return None
-    if img.shape[1] > PREVIEW_WIDTH:
-        scale = PREVIEW_WIDTH / img.shape[1]
+    if img.shape[1] > width:
+        scale = width / img.shape[1]
         img = cv2.resize(
             img,
-            (PREVIEW_WIDTH, max(1, int(img.shape[0] * scale))),
+            (width, max(1, int(img.shape[0] * scale))),
             interpolation=cv2.INTER_AREA,
         )
     ok, out = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
@@ -217,15 +221,12 @@ class Overview:
         self._lock = threading.Lock()
         self._handles: dict[str, Any] = {}
         self._latest: dict[str, tuple[bytes, float]] = {}
-        self._jpeg: dict[str, tuple[bytes, float]] = {}
+        self._jpeg: dict[tuple[str, int], tuple[bytes, float]] = {}  # by feed and width
         self.imu: deque[list[float]] = deque(maxlen=int(GRAPH_SEC * GRAPH_HZ))
         self.speed: deque[list[float]] = deque(maxlen=int(GRAPH_SEC * GRAPH_HZ))
         others = [n for n in FEEDS if n not in CAMERAS]
-        cameras = [n for n in CAMERAS if n in FEEDS]
         self.gate = IdleGate(IDLE_SEC, lambda: self._open(others), self._close)
-        self.cameras = IdleGate(
-            CAMERA_IDLE_SEC, lambda: self._open(cameras), lambda: self._drop(cameras)
-        )
+        self.cameras = {name: self._camera_gate(name) for name in CAMERAS}
         # When the feeds last opened, for the page's open_s.
         self.opened = 0.0
         from neoracer_ros2_driver import frames
@@ -238,6 +239,9 @@ class Overview:
 
     # -- subscriptions --
 
+    def _camera_gate(self, name: str) -> IdleGate:
+        return IdleGate(CAMERA_IDLE_SEC, lambda: self._open([name]), lambda: self._drop([name]))
+
     @property
     def active(self) -> bool:
         return self.gate.open
@@ -247,11 +251,9 @@ class Overview:
             if self.gate.touch():
                 self.opened = self.gate.last
 
-    def touch_cameras(self) -> None:
+    def touch_camera(self, name: str) -> None:
         with self._lock:
-            if self.gate.touch():
-                self.opened = self.gate.last
-            self.cameras.touch()
+            self.cameras[name].touch()
 
     def _open(self, names: list[str]) -> None:
         from rclpy.qos import qos_profile_sensor_data
@@ -272,15 +274,13 @@ class Overview:
             if h is not None:
                 self.node.destroy_subscription(h)
             self._latest.pop(name, None)
-            self._jpeg.pop(name, None)
+            for key in [k for k in self._jpeg if k[0] == name]:
+                del self._jpeg[key]
 
     def _close(self) -> None:
-        self._drop(list(self._handles))
-        self._latest.clear()
-        self._jpeg.clear()
+        self._drop([n for n in self._handles if n not in CAMERAS])
         self.imu.clear()
         self.speed.clear()
-        self.cameras.open = False
 
     def _store(self, name: str) -> Callable[[bytes], None]:
         def cb(data: bytes) -> None:
@@ -304,9 +304,10 @@ class Overview:
     def sample_once(self) -> None:
         """Close idle feeds, then add one IMU and one speed sample to the graphs."""
         with self._lock:
+            for gate in self.cameras.values():
+                gate.check()
             if not self.gate.check():
                 return
-            self.cameras.check()
             now = time.time()
             imu = self._decode('imu')
             if imu is not None:
@@ -354,27 +355,31 @@ class Overview:
                 'graph_sec': GRAPH_SEC,
             }
 
-    def jpeg(self, name: str, max_age: float = 0.25) -> bytes | None:
+    def jpeg(self, name: str, max_age: float = 0.25, width: int = PREVIEW_WIDTH) -> bytes | None:
         """
         Return a JPEG of the latest frame from camera `name`; cached for max_age s.
 
-        A JPEG frame, which is what the NeoRacer's camera node publishes, goes
+        None without a frame, or when the last one is over STALE_SEC old. A
+        JPEG frame, which is what the NeoRacer's camera node publishes, goes
         through preview_jpeg. A raw frame (rgb8, bgr8, mono8) is decoded by
-        imaging.bgr, scaled to PREVIEW_WIDTH and encoded, as upstream does.
+        imaging.bgr, scaled to `width` and encoded, as upstream does.
         """
         with self._lock:
-            cached = self._jpeg.get(name)
+            item = self._latest.get(name)
+            if item is None or time.monotonic() - item[1] > STALE_SEC:
+                return None
+            cached = self._jpeg.get((name, width))
             if cached and time.monotonic() - cached[1] < max_age:
                 return cached[0]
             decoded = self._decode(name)
-        if decoded is None or time.monotonic() - decoded[1] > FRAME_STALE_SEC:
+        if decoded is None:
             return None
         msg = decoded[0]
         if msg.encoding == 'jpeg':
             data = bytes(msg.data)
             if data[:2] != b'\xff\xd8':
                 return None
-            preview = preview_jpeg(data)
+            preview = preview_jpeg(data, width)
             if preview is None:
                 return None
             data = preview
@@ -384,7 +389,11 @@ class Overview:
             img = imaging.bgr(msg)
             if img is None:
                 return None
-            data = imaging.jpeg(imaging.fit_width(img, PREVIEW_WIDTH), JPEG_QUALITY)
+            data = imaging.jpeg(imaging.fit_width(img, width), JPEG_QUALITY)
         with self._lock:
-            self._jpeg[name] = (data, time.monotonic())
+            self._jpeg[name, width] = (data, time.monotonic())
         return data
+
+    def panel_jpeg(self) -> bytes | None:
+        """Return the color frame for the camera panel (web/camera_panel.js)."""
+        return self.jpeg('color', PANEL_MAX_AGE_SEC, PANEL_WIDTH)

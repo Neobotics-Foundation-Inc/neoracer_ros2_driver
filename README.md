@@ -234,7 +234,7 @@ racecar service start camlabel   # a lab dashboard, for this session
 racecar service stop terminal    # the terminal app, and every terminal in it
 racecar service logs teleop # journalctl -u neoracer-teleop -f
 
-racecar map start <name>    # build a map; the handset's speed switch UP
+racecar map start <name>    # build a map after the parked checks; the handset's speed switch UP
 racecar map save            # save the map being built
 racecar map load <name>     # localize on a saved map
 racecar map stop            # stop mapping or localization
@@ -333,6 +333,8 @@ racecar launch autonomy mode:=localization map:=room pose:=global   # AMCL searc
 
 `racecar map start`, a mapping `racecar map resume`, and `racecar service start autonomy` or `restart autonomy` with a mapping run in the mode file read the handset's speed switch (radio Ch8) and start mapping only with it UP (slow). With the mode switch UP the sticks drive through the firmware, where the driver's caps do not apply and the speed switch's 15 percent cap is the only limit. The switch is read once, before the run starts, so keep it UP until the run ends.
 
+`racecar map start` also runs the parked checks of `racecar check` first, unless a pass stands from this boot and this teleop start with no calibration written since. A failed check stops the start, and the command says so. `--skip-checks` starts without them.
+
 While mapping, the throttle node holds the car to `mapping_speed_cap` (`config/throttle.yaml`). `neoracer-autonomy.service` runs the same launch from the mode file `~/.config/racecar/autonomy.conf` and resumes a mapping run from its autosave after a crash. Setup installs it, and it starts only on demand. Per-car values go in the car profile, `params/slam_mapping.yaml`, `params/amcl.yaml` and so on. Navigation comes with a later upstream release. The vendor SLAM and Nav2 stack stays in `~/osracer_ws` for OSRBOT's own tools (`racecar ws osracer`).
 
 Autonomy commands enter through the same mux as other `/drive` commands, so the handset's mode switch still selects whether the car follows them.
@@ -354,7 +356,7 @@ The layout shows a top-down 3D view of the map, the scan and the pose, following
 
 ### Mapper
 
-The Mapper is a web page for mapping and localization. It shows the map the car is building or using, the car on it, the path the car has driven, and the live lidar scan. Its buttons run the same `racecar map` commands as the shell. The page never drives the car: it publishes no `/drive`, and you drive with the handset as usual.
+The Mapper is a web page for mapping and localization. It shows the map the car is building or using, the car on it, the path the car has driven, and the live lidar scan. Its buttons run the same `racecar map` commands as the shell. The page also drives the car: its Drive panel publishes `/drive` while mapping or localization runs, under the [drive lease](#web-dashboard). You can also drive with the handset.
 
 On the map, walls are white, free space is grey and unexplored space is dark. The car is a yellow arrow. It is faded while the car is not localized. The trail is a gold line and the scan is red dots. A short red line and a green line mark the x and y axes at the map's origin. A scale bar sits at the bottom left.
 
@@ -369,21 +371,30 @@ The top bar shows the mode (Mapping or Localization), the map's name, and Locali
 
 | Button | What it does |
 |---|---|
-| Start mapping | Asks for a map name, then runs `racecar map start NAME`. Teleop must be running and the handset's speed switch UP (slow). |
+| Run checks | Runs `racecar check`: the parked checks, about 5 seconds, with the car still. The rows open in a panel with their repairs. |
+| Start mapping | Asks for a map name, then runs `racecar map start NAME`. Teleop must be running and the handset's speed switch UP (slow). Gray until the checks pass. |
 | Save | While mapping, runs `racecar map save`. |
 | Stop | Runs `racecar map stop`. While mapping, it offers Save and stop, or Stop without saving. A mapping run is autosaved either way. |
 | Maps | Opens the list of maps, each with a thumbnail, its state, when it was saved and its size. Each map has Load and Extend, and Keep when it has unsaved changes. |
 | Load | Runs `racecar map load NAME`. Choose to start from the car's last saved position on the map, or to search the whole map while you drive (`--global`). |
-| Extend | Shows the saved map. Drag on it from where the car is toward the way it faces. The page then runs `racecar map start NEW --from NAME --pose x,y,yaw`. Give the same name to extend the map in place. As for Start mapping, teleop must be running and the speed switch UP (slow). |
+| Extend | Shows the saved map. Drag on it from where the car is toward the way it faces. The page then runs `racecar map start NEW --from NAME --pose x,y,yaw`. Give the same name to extend the map in place. As for Start mapping, teleop must be running and the speed switch UP (slow), and the button is gray until the checks pass. |
 | Keep | Runs `racecar map recover NAME`: the autosave of a run that was never saved becomes the saved map. |
 | Set pose | While localizing, drag on the map from where the car is toward the way it faces. The page publishes that pose on `/initialpose`, with the spread `racecar map load` uses. |
 | Find me | While localizing with AMCL, calls `/autonomy/global_localization`. AMCL then searches the whole map. Drive slowly until the bar shows Localized. |
 | Clear trail | Clears the car's drawn path on every open map page. |
 | Zoom in, Zoom out, Center on the car | Change the view only. You can also drag to pan, and pinch or scroll to zoom. |
+| Rotate the map left, Rotate the map right | Turn the view 15 degrees per press; hold to keep turning. Two fingers turning on a touch screen turn it too. |
+| Keep the car pointing up | Locks the view to the car: it stays in the center with its heading up. Press again, or turn the map, to unlock. |
+
+Start mapping and Extend stay gray until the parked checks pass. A pass (a WARN counts) lasts until a reboot, a teleop restart, or a calibration written since; a pass from the Car Profile app's Checks page counts too. `racecar map start` runs the same checks first unless a pass stands.
+
+The Drive panel (bottom left) drives the car while mapping or localization runs, and is gray otherwise: the on-screen joystick on a touch screen; the pad, W A S D or the arrow keys on a laptop, with a Joystick toggle, as Web Teleop. It publishes `/drive` at 15 Hz with full speed and steering while a key is held. While mapping, the throttle's mapping cap holds the car to about 0.5 m/s. During localization only the car profile's throttle caps limit it, and they are off by default. A command older than 0.5 s drives zero; 0.5 s later the panel publishes nothing, so an idle panel sends no `/drive` while another source drives. Releasing the key, a lost focus or a hidden page stops the car. The panel holds the drive lease only while it drives, and it is gray while another source holds it; the page then says who. Flip the handset's mode switch DOWN (autonomy) to let the car drive. Flip it UP (manual) to stop it.
+
+The Camera panel (bottom right) shows the webcam's picture. Show and Hide open and close it, and the browser remembers the choice; a tap on the picture enlarges it. The frames come from the 8080 server (`/api/camera.jpg`, the color frame at 480 px, about 8 a second while the panel is open). The picture grays out when the last frame is over a second old, and the panel when the camera feature is off.
 
 The commands run one at a time, and the page shows each one's output. A failed command's output stays until the next command. Save and Clear trail act at once. Every other button that runs a command or sets the pose asks you to confirm first. Start and Load stop the current autonomy run. They also stop a lab app that drives the car, after a confirmation that names it.
 
-With no browser open, the viewer holds no ROS subscriptions. It subscribes to `/autonomy/status`, `/autonomy/pose`, `/map` and `/scan` at the first request and drops them 10 s after the last one. The map list and the thumbnails come from the map folder, `~/neoracer_data/maps`.
+With no browser open, the viewer holds no ROS subscriptions and publishes nothing. It subscribes to `/autonomy/status`, `/autonomy/pose`, `/map` and `/scan` at the first request and drops them 10 s after the last one. The map list and the thumbnails come from the map folder, `~/neoracer_data/maps`.
 
 `neoracer-mapview.service` runs the viewer as the racecar user, independent of teleop. Setup installs it and enables it at boot. `racecar service stop mapview` stops it until the next boot, and `racecar service disable mapview` keeps it off.
 
@@ -411,7 +422,7 @@ The names come from the `path` field of `config/apps.yaml`. Run
 - **Clock and network**: the bar shows the car's own time and time zone on a window at least 1200 px wide. The network pill names the network the car is on: the name of a WiFi network the car has joined, Ethernet when a wired link is up, Access point when only the hotspot is, or No network. It is green while a link other than the hotspot is up. A click on it lists every Ethernet and WiFi interface with its state and address: the WiFi interface (`wlP1p1s0`, with the hotspot's name), the router link (`nr_eth0`, the board's USB-Ethernet bridge), the lidar link (`usb0`) and the Jetson's RJ45 port, which reads No cable with nothing plugged in. The page reads NetworkManager and `ip` for the pill every 15 s while it is open, and once when a page opens after a quiet spell. On a phone the bar puts the title beside the logo and the badges and buttons on a row under it, on every page the car serves.
 - **System Health** (`/health`): the camera, lidar, IMU and encoder panels, the Jetson's load, temperatures and power, and the battery history.
 
-**Driving.** One Jetson source drives the car at a time: a lab dashboard, a calibration run or a student program (`neoracer_ros2_driver/drive_lease.py`). The header shows which ("Driving: Web Teleop"), and `racecar status` has a `driving` row. The Web Teleop, Line Follow, Wall Follow, Pure Pursuit, Smart Follow and Policy Search pages show "X is driving." while another source drives. The 8080 page does not open a driving app while a program or a calibration drives. A student program holds the car from its start to its end, moving or not. A notebook holds it until its kernel is shut down. A program started while something else holds the car does not move it: the mux drops its commands. The handset's mode switch stays the hardware gate. The Jetson drives the car only with the switch DOWN (autonomy), whoever holds the lease.
+**Driving.** One Jetson source drives the car at a time: a lab dashboard, the Mapper's Drive panel, a calibration run or a student program (`neoracer_ros2_driver/drive_lease.py`). The header shows which ("Driving: Web Teleop"), and `racecar status` has a `driving` row. The Web Teleop, Line Follow, Wall Follow, Pure Pursuit, Smart Follow, Policy Search and Mapper pages show "X is driving." while another source drives, and the Mapper's Drive panel grays out. The Drive panel holds the car while a key is held and for about a second after. The 8080 page does not open a driving app while a program or a calibration drives. A student program holds the car from its start to its end, moving or not. A notebook holds it until its kernel is shut down. A program started while something else holds the car does not move it: the mux drops its commands. The handset's mode switch stays the hardware gate. The Jetson drives the car only with the switch DOWN (autonomy), whoever holds the lease.
 
 The page starts and stops services with `sudo -n systemctl`, so it needs the sudoers drop-in `/etc/sudoers.d/neoracer`, which lets the `racecar` user start, stop and restart each `neoracer-*` unit with no password. Setup installs it from `scripts/sudoers.d-neoracer` once `visudo -c` passes. Without it, the page shows "Could not start" and the app's name, and `racecar service logs dashboard` names the missing permission.
 

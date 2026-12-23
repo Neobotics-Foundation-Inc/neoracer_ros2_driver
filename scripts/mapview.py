@@ -3,15 +3,21 @@
 Web map viewer on port 8088 for a phone or laptop browser.
 
 The live map with the car on it, and the controls of `racecar map`. The page
-never drives the car.
+drives the car too: its Drive panel posts /cmd while a key, a pad button or
+the joystick is held, and a thread publishes /drive at DRIVE_HZ under the
+drive lease while mapping or localization runs. The board follows /drive only
+with the handset's mode switch DOWN.
 
 ROS subscriptions open on the first browser request and close IDLE_SEC after
 the last one, so with no browser connected the viewer costs no ROS traffic.
 The map list, thumbnails, and saved maps are read from the map folder without
 ROS. Start, save, stop, load, and keep run `racecar map`
 (scripts/neoracer_map.py) as a child process, one at a time, and the page shows
-its output. Set pose publishes /initialpose with the spread `racecar map load`
-uses; Find me calls /autonomy/global_localization.
+its output. Run checks runs `racecar check` (scripts/neoracer_check.py) the
+same way, and Start mapping and Extend stay gray until its parked checks pass.
+Set pose publishes /initialpose with the spread `racecar map load` uses; Find
+me calls /autonomy/global_localization. The camera panel reads its frames from
+the 8080 server (api/camera.jpg).
 
 Run by scripts/neoracer-mapview.service. The page is scripts/mapview.html.
 """
@@ -32,8 +38,11 @@ import time
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+import features
+import labkit
 import map_control as mc
 from neoracer_ros2_driver import apps, autonomy as au, frames
+from neoracer_ros2_driver.check_words import check_row
 from neoracer_ros2_driver.geometry import yaw_of
 from neoracer_ros2_driver.maps import map_root, valid_name
 import numpy as np
@@ -45,6 +54,16 @@ PORT = apps.port('mapview')
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / 'mapview.html'
 RACECAR_MAP = HERE / 'neoracer_map.py'
+RACECAR_CHECK = HERE / 'neoracer_check.py'
+# Driving from the page: /drive at this rate while a command is fresh, the
+# same timeout as Web Teleop, and full speed and angle (throttle_node's
+# mapping caps still apply while mapping; the mode switch stays the hardware gate).
+DRIVE_HZ = 15.0
+CMD_TIMEOUT_SEC = 0.5
+# After the page's last command goes stale: zeros this long, then nothing, so
+# an open but idle Drive panel never fights another /drive source.
+STOP_SEC = 0.5
+DRIVE_MODES = ('mapping', 'localization')
 IDLE_SEC = 10.0
 SCAN_PERIOD_SEC = 0.2
 SCAN_POINTS = 360
@@ -234,11 +253,30 @@ def action_argv(req: dict[str, Any]) -> list[str]:
     return argv
 
 
+def axis(value: Any) -> float:
+    """Clamp a page's drive value to -1..1; anything that is not a number reads 0."""
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return max(-1.0, min(1.0, f)) if math.isfinite(f) else 0.0
+
+
+def checks_view() -> dict[str, Any]:
+    """Return the mapping gate and the parked check rows from neoracer_check.py's last results."""
+    import neoracer_check as rc
+
+    last = rc.read_last()
+    rows = [r for r in (last or {}).get('rows', []) if r.get('group') in rc.PARKED]
+    return {**rc.gate(last), 'rows': [check_row(r) for r in rows]}
+
+
 class Job:
     """One `racecar map` child at a time; its output lines and exit code for the page."""
 
-    def __init__(self, program: Sequence[str]) -> None:
+    def __init__(self, program: Sequence[str], name: str = 'racecar map') -> None:
         self._program = list(program)
+        self.name = name
         self._lock = threading.Lock()
         self.argv: list[str] = []
         self.lines: list[str] = []
@@ -274,7 +312,7 @@ class Job:
         with self._lock:
             self.code, self.running = code, False
             last = self.lines[-1] if self.lines else ''
-        print(f'mapview: racecar map {" ".join(argv)}: exit {code}: {last}', flush=True)
+        print(f'mapview: {" ".join([self.name, *argv])}: exit {code}: {last}', flush=True)
 
     def state(self) -> dict[str, Any]:
         with self._lock:
@@ -334,18 +372,23 @@ class HostReadings:
         }
 
 
+def sys_view(host: HostReadings) -> dict[str, Any]:
+    """Return the page's host line, and whether the camera feature is on (the camera panel)."""
+    return {**host.read(), 'camera': features.read()['camera']}
+
+
 # -- ROS --
 
 
 class Viewer:
     """rclpy node whose subscriptions exist only while a browser is polling."""
 
-    def __init__(self) -> None:
+    def __init__(self, name: str = 'mapview') -> None:
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
 
         self._rclpy = rclpy
-        self.node = rclpy.create_node('mapview')
+        self.node = rclpy.create_node(name)
         self._executor = SingleThreadedExecutor()
         self._executor.add_node(self.node)
         self._spinner = threading.Thread(target=self._spin, daemon=True)
@@ -367,7 +410,13 @@ class Viewer:
         self.sys: dict[str, Any] = {}
         self._host = HostReadings()
         self._laser = frames.laser_mount(mc.current_frames())
+        from ackermann_msgs.msg import AckermannDriveStamped
+
+        self._drive_pub = self.node.create_publisher(AckermannDriveStamped, '/drive', 1)
+        self.drive_gate = labkit.drive_gate(name, panel=True)
+        self.cmd = {'fwd': 0.0, 'turn': 0.0, 'stamp': 0.0}
         threading.Thread(target=self._watch, daemon=True).start()
+        threading.Thread(target=self._drive_loop, daemon=True).start()
 
     def _spin(self) -> None:
         webui.spin_until_stopped(
@@ -421,9 +470,49 @@ class Viewer:
             with self._lock:
                 active = self.gate.check()
             if active:
-                info = self._host.read()
+                info = sys_view(self._host)
                 with self._lock:
                     self.sys = info
+
+    def can_drive(self) -> bool:
+        """Driving from the page works only while mapping or localization runs."""
+        with self._lock:
+            return self.status.get('mode') in DRIVE_MODES
+
+    def set_cmd(self, fwd: Any, turn: Any, now: float | None = None) -> None:
+        with self._lock:
+            self.cmd = {'fwd': axis(fwd), 'turn': axis(turn),
+                        'stamp': time.monotonic() if now is None else now}  # fmt: skip
+
+    def drive_command(self, now: float) -> tuple[float, float] | None:
+        """
+        Return (speed, steer) to publish now, or None when the page is not driving.
+
+        The page posts only while a key or the joystick is held; once that
+        stops, STOP_SEC of zeros, then silence.
+        """
+        with self._lock:
+            cmd, mode = dict(self.cmd), self.status.get('mode')
+            open_ = self.gate.open
+        if not open_ or mode not in DRIVE_MODES:
+            return None
+        age = now - cmd['stamp']
+        if age > CMD_TIMEOUT_SEC + STOP_SEC:
+            return None
+        if age > CMD_TIMEOUT_SEC:
+            return 0.0, 0.0
+        return labkit.clamp_speed(cmd['fwd'], reverse=True), max(-1.0, min(1.0, cmd['turn']))
+
+    def _drive_loop(self) -> None:
+        # Publishes only while the page drives and briefly after, so an idle
+        # Drive panel sends no /drive.
+        while True:
+            time.sleep(1.0 / DRIVE_HZ)
+            command = self.drive_command(time.monotonic())
+            if command is None:
+                self.drive_gate.idle()
+            elif self.drive_gate.allow(command != (0.0, 0.0)):
+                self._drive_pub.publish(labkit.drive_msg(*command, reverse=True))
 
     def _on_status(self, msg: Any) -> None:
         values = mc.status_dict(msg)
@@ -535,6 +624,7 @@ class Viewer:
 class Handler(webui.AppHandler):
     viewer: Viewer
     job: Job
+    checks: Job
     cache = 'no-store'
 
     def do_GET(self) -> None:  # noqa: N802
@@ -556,6 +646,8 @@ class Handler(webui.AppHandler):
                 self.send(204, b'', 'application/octet-stream')
             else:
                 self._grid(*payload)
+        elif url.path == '/api/checks':
+            self.send_json({**checks_view(), 'job': self.checks.state()})
         elif url.path == '/api/driving':
             self.send_json({'apps': mc.running_driving_apps()})
         elif url.path == '/api/maps':
@@ -609,6 +701,15 @@ class Handler(webui.AppHandler):
                 x, y, yaw = (float(body[k]) for k in ('x', 'y', 'yaw'))
                 self.viewer.set_pose(x, y, yaw)
                 self.send_json({'ok': True})
+            elif path == '/api/checks/run':
+                if not self.checks.start([]):
+                    self.send_json({'ok': False, 'message': 'The checks are running.'}, 409)
+                    return
+                self.send_json({'ok': True})
+            elif path == '/cmd':
+                self.viewer.touch()
+                self.viewer.set_cmd(body.get('fwd', 0), body.get('turn', 0))
+                self.send_json({'ok': True, 'drive': self.viewer.can_drive()})
             elif path == '/api/trail/clear':
                 self.viewer.clear_trail()
                 self.send_json({'ok': True})
@@ -630,6 +731,7 @@ def main() -> int:
     rclpy.init()
     Handler.viewer = Viewer()
     Handler.job = Job([sys.executable, str(RACECAR_MAP)])
+    Handler.checks = Job([sys.executable, str(RACECAR_CHECK)], 'racecar check')
     print(f'mapview: http://0.0.0.0:{PORT}', flush=True)
     webui.serve(PORT, Handler, cleanup=Handler.viewer.shutdown)
     return 0

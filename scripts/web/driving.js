@@ -5,7 +5,8 @@
    another source holds it. The page's own name is its <html data-app>.
    NrDriving.blocked() is true meanwhile, so a Drive panel can gray out; a
    car held for the operator (a paused mission) leaves it free. On a page
-   with a #driver pill (8080) the pill shows the holder instead. */
+   with a #driver pill (8080) the pill shows the holder instead. A page whose
+   main is covered (a map) gives the banner its place with #driving-slot. */
 (function () {
   'use strict';
   const PERIOD_MS = 1000;
@@ -25,8 +26,9 @@
     banner.setAttribute('role', 'status');
     banner.hidden = true;
     banner.innerHTML = '<svg class="nr-icon" aria-hidden="true"><use href="ui/icons.svg?v={{asset}}#alert"/></svg><span></span>';
+    const slot = document.getElementById('driving-slot');
     const main = document.querySelector('main');
-    if (main) main.prepend(banner); else document.body.prepend(banner);
+    if (slot) slot.append(banner); else if (main) main.prepend(banner); else document.body.prepend(banner);
   }
 
   async function poll() {

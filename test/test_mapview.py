@@ -25,8 +25,10 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture(scope='module')
 def mv():
     load_script('sysinfo')
+    load_script('features')
     load_script('map_control')
     load_script('webui')
+    load_script('labkit')
     return load_script('mapview')
 
 
@@ -217,6 +219,12 @@ class TestJetsonReadings:
         assert 'sys.temp_c >= sys.hot_c' in page and 'sys.throttled_this_run' in page
         assert 'Pi ' not in page and '>= 78' not in page
 
+    def test_sys_view_carries_the_camera_feature(self, mv, monkeypatch):
+        # The camera panel grays out while the camera feature is off.
+        host = SimpleNamespace(read=lambda: {'cpu': 12.0, 'temp_c': 50.0})
+        monkeypatch.setattr(mv.features, 'read', lambda: {'camera': False, 'detections': False})
+        assert mv.sys_view(host) == {'cpu': 12.0, 'temp_c': 50.0, 'camera': False}
+
     def test_a_new_session_restarts_the_trail_and_the_run(self, mv):
         restarts = []
         viewer = SimpleNamespace(
@@ -327,6 +335,12 @@ class FakeViewer:
     def find_me(self):
         return True, 'searching the whole map; drive slowly'
 
+    def set_cmd(self, fwd, turn):
+        self.cmd = (fwd, turn)
+
+    def can_drive(self):
+        return False
+
 
 class BusyJob:
     def start(self, argv):
@@ -341,6 +355,7 @@ class BusyJob:
 def server(mv, root):
     mv.Handler.viewer = FakeViewer()
     mv.Handler.job = BusyJob()
+    mv.Handler.checks = BusyJob()
     srv = ThreadingHTTPServer(('127.0.0.1', 0), mv.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv
@@ -426,8 +441,134 @@ class TestHttp:
         assert request(server, 'POST', '/nope', {})[0].status == 404
 
 
+class TestDriveAndChecks:
+    def test_axis(self, mv):
+        assert mv.axis(0.5) == 0.5 and mv.axis(7) == 1.0 and mv.axis(-3) == -1.0
+        assert mv.axis('x') == 0.0 and mv.axis(float('nan')) == 0.0
+
+    def test_drive_command(self, mv, monkeypatch):
+        viewer = mv.Viewer.__new__(mv.Viewer)
+        viewer._lock = threading.Lock()
+        viewer.gate = mv.webui.IdleGate(10.0)
+        viewer.status = {'mode': 'off'}
+        viewer.cmd = {'fwd': 0.0, 'turn': 0.0, 'stamp': 0.0}
+        viewer.set_cmd(0.5, -0.25, now=100.0)
+        assert viewer.drive_command(100.1) is None  # no page open
+        viewer.gate.touch()
+        assert viewer.drive_command(100.1) is None  # not mapping
+        viewer.status = {'mode': 'mapping'}
+        assert viewer.drive_command(100.1) == (0.5, -0.25)
+        assert viewer.drive_command(100.0 + mv.CMD_TIMEOUT_SEC + 0.1) == (0.0, 0.0)
+        # An open page that stopped driving goes quiet, leaving /drive to another source.
+        assert viewer.drive_command(100.0 + mv.CMD_TIMEOUT_SEC + mv.STOP_SEC + 0.1) is None
+        assert viewer.can_drive()
+
+    def test_idle_page_never_publishes(self, mv):
+        viewer = mv.Viewer.__new__(mv.Viewer)
+        viewer._lock = threading.Lock()
+        viewer.gate = mv.webui.IdleGate(10.0)
+        viewer.gate.touch()
+        viewer.status = {'mode': 'localization'}
+        viewer.cmd = {'fwd': 0.0, 'turn': 0.0, 'stamp': 0.0}
+        assert viewer.drive_command(500.0) is None
+
+    @pytest.mark.parametrize('allowed', [True, False])
+    def test_drive_loop_publishes_through_the_gate_then_idles(self, mv, monkeypatch, allowed):
+        # A moving command, a stop, then silence, which gives the lease back.
+        class Stop(Exception):
+            pass
+
+        commands = [(0.5, -0.25), (0.0, 0.0), None]
+        sleeps, calls, sent = [], [], []
+
+        def sleep(sec):
+            if len(sleeps) == len(commands):
+                raise Stop
+            sleeps.append(sec)
+
+        class Gate:
+            def allow(self, moving):
+                calls.append(moving)
+                return allowed
+
+            def idle(self):
+                calls.append('idle')
+
+        viewer = mv.Viewer.__new__(mv.Viewer)
+        viewer.drive_command = lambda now: commands[len(sleeps) - 1]
+        viewer.drive_gate = Gate()
+        viewer._drive_pub = SimpleNamespace(publish=sent.append)
+        monkeypatch.setattr(mv, 'time', SimpleNamespace(sleep=sleep, monotonic=lambda: 0.0))
+        monkeypatch.setattr(mv.labkit, 'drive_msg', lambda speed, steer, reverse: (speed, steer))
+        with pytest.raises(Stop):
+            viewer._drive_loop()
+        assert sleeps == [1.0 / mv.DRIVE_HZ] * 3
+        assert calls == [True, False, 'idle']
+        assert sent == ([(0.5, -0.25), (0.0, 0.0)] if allowed else [])
+
+    def test_cmd_route_and_origin(self, mv, server):
+        foreign = {'Origin': 'http://evil.example'}
+        res, _ = request(server, 'POST', '/cmd', {'fwd': 1, 'turn': 0}, foreign)
+        assert res.status == 403
+        res, data = request(server, 'POST', '/cmd', {'fwd': 0.3, 'turn': 0.1})
+        assert res.status == 200 and json.loads(data) == {'ok': True, 'drive': False}
+        assert mv.Handler.viewer.cmd == (0.3, 0.1)
+
+    def test_checks_routes(self, mv, server, monkeypatch):
+        monkeypatch.setattr(mv, 'checks_view', lambda: {'passed': True, 'rows': []})
+
+        class Checks:
+            started = 0
+
+            def start(self, argv):
+                self.started += 1
+                return True
+
+            def state(self):
+                return {'running': False}
+
+        monkeypatch.setattr(mv.Handler, 'checks', Checks())
+        res, data = request(server, 'GET', '/api/checks')
+        assert json.loads(data)['passed'] is True
+        res, data = request(server, 'POST', '/api/checks/run', {})
+        assert res.status == 200 and mv.Handler.checks.started == 1
+
+    def test_checks_view_keeps_the_parked_rows_only(self, mv, monkeypatch):
+        rc = load_script('neoracer_check')
+        row = {'status': 'OK', 'detail': 'fine', 'repair': '', 'link': ''}
+        last = {
+            'time': '2026-12-22T10:00',
+            'rows': [{**row, 'group': 'lidar', 'name': 'lidar'},
+                     {**row, 'group': 'power', 'name': 'power', 'status': 'FAIL'}],  # fmt: skip
+        }
+        monkeypatch.setattr(rc, 'read_last', lambda: last)
+        monkeypatch.setattr(rc, 'gate', lambda found: {'passed': True, 'reason': '', 'time': 't'})
+        view = mv.checks_view()
+        assert view['passed'] is True and [r['group'] for r in view['rows']] == ['lidar']
+
+    def test_page_has_the_gate_and_drive_panel(self, page):
+        assert "'To start mapping, run checks first'" in page
+        assert "key: 'nr-mapper-camera'" in page and 'id="driving-slot"' in page
+        assert 'Run checks' in page and 'id="drivebox"' in page and 'ui/joystick.js' in page
+        assert 'drivenote' not in page
+
+
 class TestNeoRacerPage:
     """The page in the NeoRacer look, and the NeoRacer's outline on the map."""
+
+    def test_drives_with_the_mode_switch_and_no_override(self, page):
+        # The Drive panel drives under the drive lease; the handset's mode
+        # switch is the hardware gate, so there is no override and no stall.
+        phrase = (
+            "Flip the handset's mode switch DOWN (autonomy) to let the car drive. "
+            'Flip it UP (manual) to stop it.'
+        )
+        assert phrase in page and 'data-app="Mapper"' in page
+        assert 'ui/driving.js?v={{asset}}' in page and 'NrDriving.blocked()' in page
+        for gone in ('override', 'stall.js', 'gamepad', 'controller button', 'localStorage'):
+            assert gone not in page, gone
+        # The browser remembers the panel's choices through the kit's store.
+        assert 'const store = NrUi.store;' in page and "'nr-mapper-joystick'" in page
 
     def test_has_no_upstream_brand(self, page):
         lower = page.lower()
@@ -451,7 +592,11 @@ class TestNeoRacerPage:
         assert {'plus', 'check', 'save', 'target', 'layers'} <= used
         assert used <= ids, used - ids
 
-    def test_draws_the_neoracer_outline(self, page):
+    def test_draws_the_neoracer_outline(self, mv, page):
+        # The shared map view draws the outline the page gives it, not upstream's car.
+        assert 'NrMapView.create(canvas, { draw: () => draw(), footprint: FOOTPRINT })' in page
+        core = (mv.webui.WEB_DIR / 'mapview_core.js').read_text()
+        assert 'opts.footprint' in core and '0.105' not in core and '0.29' not in core
         frames = yaml.safe_load((ROOT / 'config' / 'frames.yaml').read_text())
         number = r'([\d.]+)'
         found = re.search(

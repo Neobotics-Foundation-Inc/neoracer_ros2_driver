@@ -846,7 +846,8 @@ class TestSpeedSwitch:
             mc.start('room')
         assert handset.reads == 0
 
-    def test_cli_prints_the_reason(self, cli, mc, root, systemd, handset, capsys):
+    def test_cli_prints_the_reason(self, cli, mc, root, systemd, handset, capsys, monkeypatch):
+        monkeypatch.setattr(cli, 'checks_pass', lambda: True)
         handset.link = False
         assert cli.main(['start', 'room']) == 1
         assert 'racecar map: the handset is not linked' in capsys.readouterr().err
@@ -973,3 +974,18 @@ class TestReadRc:
         monkeypatch.setattr(mc, 'ros_node', lambda: nullcontext(node))
         monkeypatch.setattr(rclpy, 'spin_once', lambda n, timeout_sec=None: None)
         assert handset.real(timeout=0.2) == (None, None)
+
+
+class TestChecksBeforeMapping:
+    def test_start_refused_on_a_failed_check(self, cli, root, monkeypatch, capsys):
+        monkeypatch.setattr(cli, 'checks_pass', lambda: False)
+        started = []
+        monkeypatch.setattr(cli.mc, 'start', lambda *a, **k: started.append(a) or 0)
+        assert cli.main(['start', 'room']) == 1
+        assert started == [] and 'a check failed' in capsys.readouterr().out
+        assert cli.main(['start', 'room', '--skip-checks']) == 0 and started
+
+    def test_passing_checks_start(self, cli, root, monkeypatch):
+        monkeypatch.setattr(cli, 'checks_pass', lambda: True)
+        monkeypatch.setattr(cli.mc, 'start', lambda *a, **k: 0)
+        assert cli.main(['start', 'room']) == 0

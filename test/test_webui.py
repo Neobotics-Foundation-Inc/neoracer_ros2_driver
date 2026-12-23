@@ -136,6 +136,8 @@ SHARED = (
     'logs.js',
     'joystick.js',
     'driving.js',
+    'mapview_core.js',
+    'camera_panel.js',
 )
 
 
@@ -175,6 +177,8 @@ def test_pages_link_shared_files_with_the_asset_version(webui):
         ('joystick.js', 'NrJoystick'),
         ('route.js', 'NrRoute'),
         ('driving.js', 'NrDriving'),
+        ('mapview_core.js', 'NrMapView'),
+        ('camera_panel.js', 'NrCamera'),
         ('profile_nav.js', 'NrProfileNav'),
     ],
 )
@@ -239,6 +243,7 @@ def test_driving_pages_show_who_drives(webui):
         'dashboards/pursuit/pursuit.html': 'Pure Pursuit',
         'dashboards/smartfollow/smartfollow.html': 'Smart Follow',
         'dashboards/eps/eps.html': 'Policy Search',
+        'mapview.html': 'Mapper',
     }
     pages = sorted(str(p.relative_to(SCRIPTS)) for p in SCRIPTS.rglob('*.html'))
     assert set(driving) <= set(pages)

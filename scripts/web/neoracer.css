@@ -177,7 +177,8 @@ code, pre, .nr-mono { font-family: var(--nr-font-mono); }
   font: inherit; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; white-space: nowrap;
   user-select: none; -webkit-user-select: none; touch-action: manipulation; -webkit-touch-callout: none; text-decoration: none;
   transition: filter 120ms ease, transform 80ms ease; }
-.nr-btn:hover { filter: brightness(1.12); }
+/* Hover only where a pointer hovers: a touch screen would keep it after a tap. */
+@media (hover: hover) { .nr-btn:hover { filter: brightness(1.12); } }
 .nr-btn:active { transform: translateY(1px); }
 .nr-btn.primary { background: var(--nr-red); border-color: var(--nr-red); color: var(--nr-ink-on-red); }
 .nr-btn.danger { background: var(--nr-red); border-color: var(--nr-red); color: var(--nr-ink-on-red); }
@@ -214,6 +215,25 @@ code, pre, .nr-mono { font-family: var(--nr-font-mono); }
   padding: 10px 14px; border-radius: 14px; text-shadow: none; }
 .nr-banner.warn { background: var(--nr-warn); color: var(--nr-ink-on-warn); }
 .nr-banner span { flex: 1; min-width: 180px; }
+/* Above a map the banner spans the page, under the header (the map page's #driving-slot). */
+#driving-slot .nr-banner { border-radius: 0; margin-bottom: 0; }
+
+/* Camera panel beside a map (web/camera_panel.js), left of the map tools, and no taller than the
+   map: main is the size container (cqh). On a phone it is at the top, clear of the Drive panel. */
+.nr-camera { position: absolute; right: calc(44px + 2 * var(--nr-space-3)); bottom: var(--nr-space-3); width: min(360px, calc((100cqh - 90px) * 4 / 3)); z-index: 3;
+  background: var(--nr-surface); border: 1px solid var(--nr-edge); border-radius: var(--nr-radius-card); padding: var(--nr-space-2) var(--nr-space-3); }
+.nr-camera .chead { display: flex; align-items: center; justify-content: space-between; gap: var(--nr-space-2); }
+.nr-camera .cpic { margin-top: var(--nr-space-2); aspect-ratio: 4 / 3; background: var(--nr-well); border-radius: var(--nr-radius-md); overflow: hidden; cursor: pointer; }
+.nr-camera .cpic img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.nr-camera.folded { width: auto; }
+.nr-camera.folded .cpic { display: none; }
+.nr-camera.stale .cpic img { opacity: 0.25; filter: grayscale(1); }
+.nr-camera.off { opacity: 0.4; }
+.nr-camera.off .cpic { pointer-events: none; }
+.nr-camera.big { width: min(720px, calc(100% - 44px - 3 * var(--nr-space-3)), calc((100cqh - 90px) * 4 / 3)); }
+@media (max-width: 700px) {
+  .nr-camera { top: var(--nr-space-3); bottom: auto; width: min(45vw, calc((100cqh - 90px) * 4 / 3)); }
+}
 /* tags and badges: opaque pills, never a tint */
 .nr-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
   padding: 5px 11px; border-radius: var(--nr-radius-pill); white-space: nowrap; background: var(--nr-ink); color: var(--nr-page); }
