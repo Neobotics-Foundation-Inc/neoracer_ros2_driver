@@ -2,7 +2,7 @@
 """
 `racecar map`: build, save, and load maps with SLAM on top of teleop.
 
-    racecar map start NAME [--from SAVED [--pose x,y,yaw]] [--force]
+    racecar map start NAME [--from SAVED [--pose x,y,yaw]] [--force] [--skip-checks]
     racecar map save
     racecar map stop
     racecar map resume
@@ -13,8 +13,10 @@
     racecar map info NAME
     racecar map foxglove on|off
 
-The work is in scripts/map_control.py. Exit codes: 0 ready, 1 failed, 2
-usage.
+The work is in scripts/map_control.py. A start runs the parked checks of
+`racecar check` (scripts/neoracer_check.py) first unless a pass stands, and
+a failed check stops it; --skip-checks starts anyway. Exit codes: 0 ready, 1
+failed, 2 usage.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import argparse
 import sys
 
 import map_control as mc
+from neoracer_ros2_driver.maps import valid_name
 
 POSE_HELP = 'x,y,yaw in the map frame: meters, meters, radians (e.g. 1.5,-0.4,1.57)'
 
@@ -54,6 +57,11 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument('--pose', help=f'with --from: where the car is on SAVED, {POSE_HELP}')
     s.add_argument(
         '--force', action='store_true', help='replace an existing NAME (the old one is kept)'
+    )
+    s.add_argument(
+        '--skip-checks',
+        action='store_true',
+        help='start without the parked checks (racecar check)',
     )
 
     sub.add_parser('save', help='save the map being built')
@@ -88,9 +96,20 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def checks_pass() -> bool:
+    """Return whether the parked checks pass (neoracer_check.py; run now unless a pass stands)."""
+    import neoracer_check
+
+    return neoracer_check.require_pass()
+
+
 def run(args: argparse.Namespace) -> int:
     action = args.action
     if action == 'start':
+        # A bad name fails first, without the checks' 5 seconds.
+        if valid_name(args.name) and not args.skip_checks and not checks_pass():
+            print('Mapping not started: a check failed. Repair it, then start again.')
+            return 1
         return mc.start(args.name, args.source, args.pose, args.force)
     if action == 'load':
         return mc.load(args.name, args.pose, args.search, args.localizer)

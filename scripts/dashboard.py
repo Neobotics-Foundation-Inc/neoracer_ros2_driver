@@ -720,7 +720,8 @@ def lab_origin(origin: str | None, host: str | None) -> str | None:
     """
     Return `origin` when an app page on this car (its own port) may read this server's JSON.
 
-    /api/battery, /api/about and /api/driver answer such a page with the CORS header.
+    /api/battery, /api/about, /api/driver and /api/camera.jpg answer such a page with the
+    CORS header.
     """
     return webui.sibling_origin(origin, host, (a['port'] for a in APPS))
 
@@ -1383,8 +1384,8 @@ class DashboardHandler(webui.AppHandler):
 
     GET: /, /launch and /health are HTML; /api/status, /api/ready, /api/host,
     /api/battery, /api/about, /api/driver, /api/overview and /api/history are JSON;
-    /api/overview/color.jpg is the camera frame. POST: /api/open, /api/feature, /api/clear-apps and
-    /api/clear-log.
+    /api/overview/color.jpg is the camera frame and /api/camera.jpg the camera panel's. POST:
+    /api/open, /api/feature, /api/clear-apps and /api/clear-log.
     """
 
     cache = 'no-store'
@@ -1442,7 +1443,12 @@ class DashboardHandler(webui.AppHandler):
         elif route == '/api/overview':
             self._serve_overview()
         elif route == '/api/overview/color.jpg':
-            self._serve_frame('color')
+            self._camera('color')
+        elif route == '/api/camera.jpg':
+            # The camera panel of the map page, on its own port or name path.
+            origin = lab_origin(self.headers.get('Origin'), self.headers.get('Host'))
+            cors = {'Access-Control-Allow-Origin': origin, 'Vary': 'Origin'} if origin else {}
+            self._camera('color', panel=True, headers=cors)
         elif route == '/api/history':
             data = overview.history_state(_battery_history, _system_history, time.time())
             self.send_json(data)
@@ -1463,15 +1469,17 @@ class DashboardHandler(webui.AppHandler):
         feeds.touch()
         self.send_json(feeds.state())
 
-    def _serve_frame(self, name: str) -> None:
-        feeds = _overview
-        if feeds is not None:
-            feeds.touch_cameras()
-        frame = feeds.jpeg(name) if feeds is not None else None
+    def _camera(
+        self, name: str, panel: bool = False, headers: dict[str, str] | None = None
+    ) -> None:
+        frame = None
+        if _overview is not None:
+            _overview.touch_camera(name)
+            frame = _overview.panel_jpeg() if panel else _overview.jpeg(name)
         if frame is None:
             self.send_error(404)
-            return
-        self.send(200, frame, 'image/jpeg', cache='no-store')
+        else:
+            self.send(200, frame, 'image/jpeg', cache='no-store', headers=headers)
 
     def do_POST(self) -> None:  # noqa: N802
         if self.refuse_cross_site():

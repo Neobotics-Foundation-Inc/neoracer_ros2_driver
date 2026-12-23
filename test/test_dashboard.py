@@ -1725,3 +1725,45 @@ class TestDriver:
         s._watch_program()
         assert s._program.ticks == [True, False]
         assert dashboard.PROGRAM_TICK_SEC == dashboard.drive_lease.REFRESH_SEC
+
+
+def test_camera_routes(dashboard, monkeypatch):
+    class Feed:
+        def __init__(self):
+            self.touched, self.frame = [], b'jpeg'
+
+        def touch_camera(self, name):
+            self.touched.append(name)
+
+        def jpeg(self, name):
+            return self.frame
+
+        def panel_jpeg(self):
+            return self.frame
+
+    feed = Feed()
+    monkeypatch.setattr(dashboard, '_overview', feed)
+    srv = ThreadingHTTPServer(('127.0.0.1', 0), dashboard.DashboardHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def get(path, headers=None):
+        conn = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=5)
+        conn.request('GET', path, headers=headers or {})
+        res = conn.getresponse()
+        out = res.status, res.read(), res.getheader('Access-Control-Allow-Origin')
+        conn.close()
+        return out
+
+    try:
+        assert get('/api/camera.jpg?t=1') == (200, b'jpeg', None) and feed.touched == ['color']
+        assert get('/api/overview/color.jpg')[:2] == (200, b'jpeg')
+        assert feed.touched == ['color', 'color']
+        # The map page on its own port reads the panel's frame, as it reads /api/battery.
+        mapper = {'Origin': 'http://127.0.0.1:8088'}
+        assert get('/api/camera.jpg', mapper)[2] == 'http://127.0.0.1:8088'
+        assert get('/api/camera.jpg', {'Origin': 'http://127.0.0.1:8099'})[2] is None
+        feed.frame = None
+        assert get('/api/camera.jpg')[0] == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()
