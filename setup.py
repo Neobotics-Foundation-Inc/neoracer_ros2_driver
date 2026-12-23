@@ -48,6 +48,7 @@ setup(
             'gamepad_node = neoracer_ros2_driver.gamepad_node:main',
             'mux_node = neoracer_ros2_driver.mux_node:main',
             'nav_bridge_node = neoracer_ros2_driver.nav_bridge_node:main',
+            'nav_server_node = neoracer_ros2_driver.nav_server_node:main',
             'throttle_node = neoracer_ros2_driver.throttle_node:main',
             'led_matrix = neoracer_ros2_driver.led_matrix_node:main',
             'autonomy_node = neoracer_ros2_driver.autonomy_node:main',
