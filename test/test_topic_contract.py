@@ -43,6 +43,8 @@ VOL, TL = 'volatile', 'transient_local'
 
 LIB = 'library v0.9.2-neobotics'
 AUTONOMY_NODE = 'neoracer_ros2_driver/autonomy_node.py'
+NAV_NODE = 'neoracer_ros2_driver/nav_server_node.py'
+NAV_LINK = 'neoracer_ros2_driver/nav_link.py'
 DASH = 'dashboard'
 
 
@@ -409,6 +411,10 @@ TABLE = (
             'no Teensy, and the board reports no stall protection state; a stalled link shows '
             'as the gap values and the level of the controller: esp32 link report on /diagnostics'
         ),
+        note=(
+            "nav_server_node subscribes to it as upstream's navigator does; with no publisher "
+            'the stall pause never happens'
+        ),
     ),
     Row(
         '/autonomy/status',
@@ -508,7 +514,7 @@ TABLE = (
         '/nav/cmd_vel',
         'geometry_msgs/msg/Twist',
         publishers=(
-            End('nav2 controller_server', f'{AUTONOMY}:161 (cmd_vel remapped, depth 1)', REL),
+            End('nav2 controller_server', f'{AUTONOMY}:162 (cmd_vel remapped, depth 1)', REL),
         ),
         subscribers=(
             End('nav_bridge_node', 'neoracer_ros2_driver/nav_bridge_node.py:115 (depth 10)', REL),
@@ -523,6 +529,86 @@ TABLE = (
         note=(
             'live while localization runs with nav:=true and a steering table; the bridge '
             'turns it into /drive under the drive lease'
+        ),
+    ),
+    Row(
+        '/nav/command',
+        'std_msgs/msg/String',
+        publishers=(End('racecar nav (NavLink)', f'{NAV_LINK}:73 (depth 10)', REL),),
+        subscribers=(End('nav_server_node', f'{NAV_NODE}:62 (depth 10)', REL),),
+        evidence=(
+            (NAV_LINK, "COMMAND_TOPIC = '/nav/command'"),
+            (
+                NAV_NODE,
+                'create_subscription(String, nav_link.COMMAND_TOPIC, self._on_command, 10)',
+            ),
+        ),
+        note=(
+            'JSON commands with an id, the verbs of nav_runner.py; live while localization runs '
+            'with Nav2'
+        ),
+    ),
+    Row(
+        '/nav/state',
+        'std_msgs/msg/String',
+        publishers=(End('nav_server_node', f'{NAV_NODE}:57 (latched)', REL, TL),),
+        subscribers=(End('racecar nav (NavLink)', f'{NAV_LINK}:74 (latched)', REL, TL),),
+        evidence=(
+            (NAV_LINK, "STATE_TOPIC = '/nav/state'"),
+            (NAV_NODE, 'create_publisher(String, nav_link.STATE_TOPIC, LATCHED)'),
+        ),
+        note='the mission state and the answers to the last commands by id, five times a second',
+    ),
+    Row(
+        '/nav/mission',
+        'std_msgs/msg/String',
+        publishers=(End('nav_server_node', f'{NAV_NODE}:58 (latched)', REL, TL),),
+        subscribers=(End('racecar nav (NavLink)', f'{NAV_LINK}:75 (latched)', REL, TL),),
+        evidence=(
+            (NAV_LINK, "MISSION_TOPIC = '/nav/mission'"),
+            (NAV_NODE, 'create_publisher(String, nav_link.MISSION_TOPIC, LATCHED)'),
+        ),
+        note='the mission and its version, when it changes',
+    ),
+    Row(
+        '/nav/event',
+        'std_msgs/msg/String',
+        publishers=(
+            End('nav_server_node', f'{NAV_NODE}:59 (transient local, depth 200)', REL, TL),
+        ),
+        evidence=(
+            (NAV_LINK, "EVENT_TOPIC = '/nav/event'"),
+            (NAV_NODE, 'create_publisher(String, nav_link.EVENT_TOPIC, nav_link.event_qos())'),
+        ),
+        note='what happened, kept for a recorder that subscribes late; no driver reader yet',
+    ),
+    Row(
+        '/speed_limit',
+        'nav2_msgs/msg/SpeedLimit',
+        publishers=(End('nav_server_node', f'{NAV_NODE}:60 (depth 1)', REL),),
+        subscribers=(
+            End(
+                'nav2 controller_server',
+                f'{AUTONOMY} (speed_limit_topic, the Humble default)',
+                REL,
+            ),
+        ),
+        evidence=((NAV_NODE, "create_publisher(SpeedLimit, '/speed_limit', 1)"),),
+        note='absolute m/s for a waypoint with a speed; 0 lifts the limit at the end of a mission',
+    ),
+    Row(
+        'navigate_to_pose',
+        'nav2_msgs/action/NavigateToPose',
+        publishers=(End('nav2 bt_navigator', f'{AUTONOMY} (server)', REL),),
+        subscribers=(End('nav_server_node', f'{NAV_NODE}:61 (client)', REL),),
+        evidence=(
+            (NAV_NODE, "ACTION = 'navigate_to_pose'"),
+            (NAV_NODE, 'ActionClient(self, NavigateToPose, ACTION)'),
+        ),
+        kind='action',
+        note=(
+            'one goal per waypoint; the next preempts it. racecar nav cancel also cancels every '
+            'goal through navigate_to_pose/_action/cancel_goal'
         ),
     ),
     # -- written by the library and the dashboards --
