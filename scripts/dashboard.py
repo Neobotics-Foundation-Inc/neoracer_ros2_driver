@@ -720,8 +720,7 @@ def lab_origin(origin: str | None, host: str | None) -> str | None:
     """
     Return `origin` when an app page on this car (its own port) may read this server's JSON.
 
-    /api/battery, /api/about, /api/driver and /api/camera.jpg answer such a page with the
-    CORS header.
+    /api/battery, /api/about and /api/driver answer such a page with the CORS header.
     """
     return webui.sibling_origin(origin, host, (a['port'] for a in APPS))
 
@@ -1445,10 +1444,8 @@ class DashboardHandler(webui.AppHandler):
         elif route == '/api/overview/color.jpg':
             self._camera('color')
         elif route == '/api/camera.jpg':
-            # The camera panel of the map page, on its own port or name path.
-            origin = lab_origin(self.headers.get('Origin'), self.headers.get('Host'))
-            cors = {'Access-Control-Allow-Origin': origin, 'Vary': 'Origin'} if origin else {}
-            self._camera('color', panel=True, headers=cors)
+            # The camera panel of the map page.
+            self._camera('color', panel=True)
         elif route == '/api/history':
             data = overview.history_state(_battery_history, _system_history, time.time())
             self.send_json(data)
@@ -1469,9 +1466,7 @@ class DashboardHandler(webui.AppHandler):
         feeds.touch()
         self.send_json(feeds.state())
 
-    def _camera(
-        self, name: str, panel: bool = False, headers: dict[str, str] | None = None
-    ) -> None:
+    def _camera(self, name: str, panel: bool = False) -> None:
         frame = None
         if _overview is not None:
             _overview.touch_camera(name)
@@ -1479,7 +1474,7 @@ class DashboardHandler(webui.AppHandler):
         if frame is None:
             self.send_error(404)
         else:
-            self.send(200, frame, 'image/jpeg', cache='no-store', headers=headers)
+            self.send(200, frame, 'image/jpeg', cache='no-store')
 
     def do_POST(self) -> None:  # noqa: N802
         if self.refuse_cross_site():

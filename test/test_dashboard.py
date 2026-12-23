@@ -1758,10 +1758,8 @@ def test_camera_routes(dashboard, monkeypatch):
         assert get('/api/camera.jpg?t=1') == (200, b'jpeg', None) and feed.touched == ['color']
         assert get('/api/overview/color.jpg')[:2] == (200, b'jpeg')
         assert feed.touched == ['color', 'color']
-        # The map page on its own port reads the panel's frame, as it reads /api/battery.
-        mapper = {'Origin': 'http://127.0.0.1:8088'}
-        assert get('/api/camera.jpg', mapper)[2] == 'http://127.0.0.1:8088'
-        assert get('/api/camera.jpg', {'Origin': 'http://127.0.0.1:8099'})[2] is None
+        # No CORS header: the panel loads the frame with an img element, as upstream's does.
+        assert get('/api/camera.jpg', {'Origin': 'http://127.0.0.1:8088'})[2] is None
         feed.frame = None
         assert get('/api/camera.jpg')[0] == 404
     finally:

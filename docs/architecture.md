@@ -291,8 +291,8 @@ every publish (Web Teleop, Line Follow and Wall Follow, through
 `labkit.drive_gate`); dynamics calibration uses `DriveLease`. The Mapper's
 Drive panel takes it as a panel (`labkit.drive_gate('mapview', panel=True)`):
 only while a command is fresh, with zeros for 0.5 s after the last one and
-nothing after, so an idle panel never fights another source, and it may move
-a car whose holder waits for the operator. The first to take
+nothing after, so an idle panel sends no `/drive` while another source
+drives. The first to take
 it holds it; the second is refused with the holder's name. A source refused or
 cut off while moving stays off until its command is zero. Without the folder
 nothing is enforced; `neoracer-data.service` makes it (`RuntimeDirectory`).
@@ -355,7 +355,7 @@ until the estimate carries minutes and power, which needs a current reading.
 The map page's Camera panel (`scripts/web/camera_panel.js`) asks `GET
 /api/camera.jpg` on 8080 every 120 ms while it is open: the webcam's JPEG
 frame scaled to 480 px (`overview.Overview.panel_jpeg`), none when the last
-frame is over 0.3 s old, with the same CORS header. The request opens the
+frame is over 0.3 s old. The request opens the
 camera feed alone; the other feeds stay closed until the System Health page
 asks for them.
 

@@ -472,6 +472,40 @@ class TestDriveAndChecks:
         viewer.cmd = {'fwd': 0.0, 'turn': 0.0, 'stamp': 0.0}
         assert viewer.drive_command(500.0) is None
 
+    @pytest.mark.parametrize('allowed', [True, False])
+    def test_drive_loop_publishes_through_the_gate_then_idles(self, mv, monkeypatch, allowed):
+        # A moving command, a stop, then silence, which gives the lease back.
+        class Stop(Exception):
+            pass
+
+        commands = [(0.5, -0.25), (0.0, 0.0), None]
+        sleeps, calls, sent = [], [], []
+
+        def sleep(sec):
+            if len(sleeps) == len(commands):
+                raise Stop
+            sleeps.append(sec)
+
+        class Gate:
+            def allow(self, moving):
+                calls.append(moving)
+                return allowed
+
+            def idle(self):
+                calls.append('idle')
+
+        viewer = mv.Viewer.__new__(mv.Viewer)
+        viewer.drive_command = lambda now: commands[len(sleeps) - 1]
+        viewer.drive_gate = Gate()
+        viewer._drive_pub = SimpleNamespace(publish=sent.append)
+        monkeypatch.setattr(mv, 'time', SimpleNamespace(sleep=sleep, monotonic=lambda: 0.0))
+        monkeypatch.setattr(mv.labkit, 'drive_msg', lambda speed, steer, reverse: (speed, steer))
+        with pytest.raises(Stop):
+            viewer._drive_loop()
+        assert sleeps == [1.0 / mv.DRIVE_HZ] * 3
+        assert calls == [True, False, 'idle']
+        assert sent == ([(0.5, -0.25), (0.0, 0.0)] if allowed else [])
+
     def test_cmd_route_and_origin(self, mv, server):
         foreign = {'Origin': 'http://evil.example'}
         res, _ = request(server, 'POST', '/cmd', {'fwd': 1, 'turn': 0}, foreign)

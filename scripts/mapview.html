@@ -289,7 +289,7 @@ function showBanner() {
   else if (lostContact) msg = { text: NrApi.LOST, kind: 'bad' };
   // The Jetson's over-current counters rose during this run (the supply sagged under load).
   else if (sys.throttled_this_run && sys.throttled_this_run.length) msg = { text: 'Over-current throttling during this run. Check the battery and its connector. This run is not valid.', kind: 'bad' };
-  else if (sys.temp_c != null && sys.hot_c != null && sys.temp_c >= sys.hot_c) msg = { text: `Jetson is hot (${sys.temp_c.toFixed(0)} °C).`, kind: 'warn' };
+  else if (sys.temp_c != null && sys.hot_c != null && sys.temp_c >= sys.hot_c) msg = { text: `Jetson is hot (${sys.temp_c.toFixed(0)} \u00b0C).`, kind: 'warn' };
   // With the mode switch UP the sticks drive through the firmware, whose only cap is the speed switch's.
   else if (s.mode === 'mapping') msg = { text: 'Keep the speed switch UP (slow). Turn gently.', kind: 'warn' };
   else if (s.mode === 'localization' && !localized()) msg = { text: 'Drive slowly until localized.', kind: 'warn' };
@@ -407,7 +407,7 @@ async function openMaps() {
     const info = document.createElement('div'); info.className = 'info';
     info.innerHTML = '<div class="name"></div><div class="nr-small nr-muted"></div><div class="acts"></div>';
     info.querySelector('.name').textContent = m.name + (m.note ? ` (${m.note})` : '');
-    info.querySelector('.nr-muted').textContent = [m.state[0].toUpperCase() + m.state.slice(1), m.saved, m.size].join(' · ');
+    info.querySelector('.nr-muted').textContent = [m.state[0].toUpperCase() + m.state.slice(1), m.saved, m.size].join(' \u00b7 ');
     const acts = info.querySelector('.acts');
     acts.append(button('Load', 'primary', () => openLoad(m.name), running || m.state === 'unsaved', null, true));
     const extend = button('Extend', '', () => { closeMaps(); openStart(m.name); }, running || !checks.passed, null, true);
@@ -459,7 +459,7 @@ function showStatus() {
   $('detail').textContent = parts.join(' | ');
   const sys = state.sys || {}, bits = [];
   if (sys.cpu != null) bits.push(`CPU ${sys.cpu.toFixed(0)}%`);
-  if (sys.temp_c != null) bits.push(`${sys.temp_c.toFixed(0)} °C`);
+  if (sys.temp_c != null) bits.push(`${sys.temp_c.toFixed(0)} \u00b0C`);
   $('sys').textContent = bits.join('  ');
   showBanner();
 }

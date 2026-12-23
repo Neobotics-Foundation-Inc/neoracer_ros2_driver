@@ -2,7 +2,7 @@
 Live sensor feeds for the 8080 server's System Health page, and its history.
 
 Subscriptions open on the first request and close IDLE_SEC after the last, so
-the server costs nothing extra while nobody watches. The camera feed, a 30 Hz
+the server costs nothing extra while nobody watches. The camera feed, a 60 Hz
 stream, opens by itself, only while a page asks for its frames, and closes
 CAMERA_IDLE_SEC after the last one. Callbacks keep only the latest serialized
 message; decoding happens when a page asks, at the page's rate rather than
