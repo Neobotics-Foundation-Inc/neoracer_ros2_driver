@@ -1,0 +1,22 @@
+# Nav2 drive bridge (neoracer_ros2_driver/nav_bridge_node.py): cmd_vel to /drive.
+#
+# The bridge's speed limits, in m/s. The drive board takes a speed target in
+# m/s (controller.yaml max_speed_mps for /motor 1.0, scaled by throttle.yaml's
+# caps), so the bridge converts Nav2's m/s with those two files and holds the
+# result inside these limits. The floor is the slowest speed measured steady
+# on the floor under load (a 0.30 m/s target drove 0.32 m/s on the test car);
+# under it the bridge sends a stop. The forward ceiling is the throttle node's
+# default forward cap as m/s (0.17 of 6.0 m/s). The reverse ceiling stays at
+# or below the forward one: the lidar's live window faces forward, so the
+# costmap knows the space behind the car only from the map and earlier scans.
+
+nav_bridge_node:
+  ros__parameters:
+    floor_mps: 0.3
+    ceiling_mps: 1.02
+    ceiling_reverse_mps: 0.6
+    # No command for this long: stop, then go quiet.
+    command_timeout_sec: 0.5
+    # Zeros sent after the commands stop, so the car stops even if one is lost.
+    stop_messages: 5
+    rate_hz: 20.0

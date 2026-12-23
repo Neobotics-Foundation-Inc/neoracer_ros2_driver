@@ -296,6 +296,7 @@ class TestEveryPublisher:
         # checkouts of their old repositories (test_flake8.py): other code.
         retired = {p for p in found if re.match(rf'{labs}/(\.migrated|\w+_dashboard)/', p)}
         gated = {
+            'neoracer_ros2_driver/nav_bridge_node.py',
             'scripts/calibration/calibrate_dynamics.py',
             'scripts/mapview.py',
             f'{labs}/webteleop/teleop.py',
