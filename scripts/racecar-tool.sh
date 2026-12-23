@@ -284,6 +284,11 @@ racecar() {
             python3 "${RACECAR_MAP_SCRIPT:-$pkg_dir/scripts/neoracer_map.py}" "$@"
             ;;
 
+        nav)
+            # Nav2 goals on the loaded map; see scripts/neoracer_nav.py.
+            python3 "${RACECAR_NAV_SCRIPT:-$pkg_dir/scripts/neoracer_nav.py}" "$@"
+            ;;
+
         update)
             # One-command field update: repo to latest main, full setup, and
             # a service restart. The git reset runs BEFORE setup_all so the
@@ -1268,6 +1273,7 @@ Commands:
                           foxglove on|off     foxglove_bridge (port 8765) at the
                                               next start or load
                         Poses are in the map frame: meters, meters, radians.
+    nav <action>        Drive to a pose on the loaded map with Nav2 (goal, cancel, status).
     update [--labs]     Field update in one command: repo to latest origin/main
                         (discards local repo edits), full `setup all`, restart
                         the enabled services, then the on-demand units that
@@ -1425,7 +1431,7 @@ _racecar_complete() {
     local sub="${COMP_WORDS[1]:-}"
 
     if [[ $COMP_CWORD -eq 1 ]]; then
-        COMPREPLY=( $(compgen -W "build test profile data log calibrate lint source ws cd teleop map launch compile clear udev watchdog service setup update library cleanup selftest status health check handbook help" -- "$cur") )
+        COMPREPLY=( $(compgen -W "build test profile data log calibrate lint source ws cd teleop map launch compile clear udev watchdog service setup update library cleanup selftest status health check handbook nav help" -- "$cur") )
         return
     fi
 
