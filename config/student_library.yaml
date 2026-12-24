@@ -8,8 +8,8 @@
 
 library:
   repo: https://github.com/Neobotics-Foundation-Inc/racecar-neo-library
-  tag: v0.9.2-neobotics
+  tag: v0.9.3-neobotics
 
 labs:
   repo: https://github.com/Neobotics-Foundation-Inc/neoracer-labs
-  tag: v0.9.2-neobotics
+  tag: v0.9.3-neobotics

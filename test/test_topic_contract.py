@@ -1,9 +1,9 @@
 """
 Topic contract: what the student library and the lab dashboards read and write.
 
-The student library at tag v0.9.2-neobotics (Neobotics-Foundation-Inc/
-racecar-neo-library: upstream's v0.9.2-bot with the NeoRacer's changes, the
-version setup_jupyter.sh installs), and the seven NeoRacer lab dashboards
+The student library at tag v0.9.3-neobotics (Neobotics-Foundation-Inc/
+racecar-neo-library: upstream's v0.9.3-bot with the NeoRacer's changes, the
+version racecar library install installs), and the seven NeoRacer lab dashboards
 (camlabel, eps, linefollow, pursuit, smartfollow, wallfollow, webteleop; in
 scripts/dashboards/ since F33, so their references are checked like the
 driver's) reach the car only through the topics,
@@ -41,7 +41,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BE, REL = 'best_effort', 'reliable'
 VOL, TL = 'volatile', 'transient_local'
 
-LIB = 'library v0.9.2-neobotics'
+LIB = 'library v0.9.3-neobotics'
 AUTONOMY_NODE = 'neoracer_ros2_driver/autonomy_node.py'
 NAV_NODE = 'neoracer_ros2_driver/nav_server_node.py'
 NAV_LINK = 'neoracer_ros2_driver/nav_link.py'
@@ -136,7 +136,7 @@ SCAN_READERS = (
     _viewer(449, 'qos_profile_sensor_data', BE),
 )
 DRIVE_WRITERS = (
-    End(LIB, 'library/real/drive_real.py:27 (depth 1)', REL),
+    End(LIB, 'library/real/drive_real.py:47 (depth 1)', REL),
     *(
         _dash(name, script, line, 'depth 1', REL)
         for name, script, line in (
@@ -540,6 +540,7 @@ TABLE = (
         publishers=(
             End('racecar nav (NavLink)', f'{NAV_LINK}:73 (depth 10)', REL),
             End('Planner (NavLink)', f'{NAV_LINK}:73 (depth 10)', REL),
+            End(LIB, 'library/real/nav_real.py:88 (NavLink, depth 10)', REL),
         ),
         subscribers=(End('nav_server_node', f'{NAV_NODE}:62 (depth 10)', REL),),
         evidence=(
@@ -561,6 +562,7 @@ TABLE = (
         subscribers=(
             End('racecar nav (NavLink)', f'{NAV_LINK}:74 (latched)', REL, TL),
             End('Planner (NavLink)', f'{NAV_LINK}:74 (latched)', REL, TL),
+            End(LIB, 'library/real/nav_real.py:88 (NavLink, latched)', REL, TL),
         ),
         evidence=(
             (NAV_LINK, "STATE_TOPIC = '/nav/state'"),
@@ -575,6 +577,7 @@ TABLE = (
         subscribers=(
             End('racecar nav (NavLink)', f'{NAV_LINK}:75 (latched)', REL, TL),
             End('Planner (NavLink)', f'{NAV_LINK}:75 (latched)', REL, TL),
+            End(LIB, 'library/real/nav_real.py:88 (NavLink, latched)', REL, TL),
         ),
         evidence=(
             (NAV_LINK, "MISSION_TOPIC = '/nav/mission'"),
@@ -610,6 +613,7 @@ TABLE = (
         subscribers=(
             End('Planner', f'{PLANNER}:142 (depth 10)', REL),
             End('Planner (recording)', f'{PLANNER}:300 (depth 10)', REL),
+            End(LIB, 'library/real/nav_real.py:91 (depth 10)', REL),
         ),
         evidence=(
             (PLANNER, "create_subscription(PathMsg, '/plan', self._on_path, 10)"),
@@ -1111,6 +1115,7 @@ def test_every_library_read_is_covered():
         '/camera/color', '/joy', '/scan', '/imu/fused', '/mag',
         '/encoder/speed', '/battery/state', '/rc/channels', '/edgetpu/inference',
         '/diagnostics', '/autonomy/status', '/autonomy/pose', '/map', '/autonomy/save_map',
+        '/nav/state', '/nav/mission', '/plan',
         'TF base_link -> laser',
     }  # fmt: skip
     rows = {r.name: r for r in TABLE}
@@ -1125,7 +1130,7 @@ def test_every_library_read_is_covered():
 
 
 def test_every_library_write_reaches_the_driver():
-    library_writes = {'/drive', '/dotmatrix/text'}
+    library_writes = {'/drive', '/dotmatrix/text', '/nav/command'}
     rows = {r.name: r for r in TABLE}
     for name in library_writes:
         row = rows[name]

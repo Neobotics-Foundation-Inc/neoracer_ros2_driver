@@ -77,9 +77,9 @@ class FakeRun:
 
 PIN = {
     'library_repo': 'https://github.com/Neobotics-Foundation-Inc/racecar-neo-library',
-    'tag': 'v0.9.2-neobotics',
+    'tag': 'v0.9.3-neobotics',
     'labs_repo': 'https://github.com/Neobotics-Foundation-Inc/neoracer-labs',
-    'labs_tag': 'v0.9.2-neobotics',
+    'labs_tag': 'v0.9.3-neobotics',
 }
 
 
@@ -116,9 +116,9 @@ class TestInstall:
     def test_library_cloned_read_only_and_linked(self, sl, tmp_path):
         run, root, jws = FakeRun(), tmp_path / 'opt', tmp_path / 'jws'
         lib = sl.install_library(PIN, root, run, quiet)
-        assert lib == root / 'library-v0.9.2-neobotics' / 'library'
+        assert lib == root / 'library-v0.9.3-neobotics' / 'library'
         clone = [c for c in run.calls if 'clone' in c][0]
-        assert clone[0] == 'sudo' and '--branch' in clone and 'v0.9.2-neobotics' in clone
+        assert clone[0] == 'sudo' and '--branch' in clone and 'v0.9.3-neobotics' in clone
         assert any('compileall' in c for c in run.calls)
         sl.link_library(lib, jws, tmp_path / 'backups', 0, run, quiet)
         assert (jws / 'library').is_symlink() and (jws / 'library').resolve() == lib
@@ -132,7 +132,7 @@ class TestInstall:
 
     def test_leftover_temp_is_refused_not_deleted(self, sl, tmp_path):
         root = tmp_path / 'opt'
-        (root / '.library-v0.9.2-neobotics.new').mkdir(parents=True)
+        (root / '.library-v0.9.3-neobotics.new').mkdir(parents=True)
         with pytest.raises(RuntimeError, match='left from an earlier run'):
             sl.install_library(PIN, root, FakeRun(), quiet)
 
@@ -160,7 +160,7 @@ class TestInstall:
         assert sl.describe(jws / 'labs', run) == 'v0.9.0-neobotics-3-gabc123'
         assert not (jws / '.labs.new').exists() and not run.archive.exists()
         archive = [c for c in run.calls if 'archive' in c][0]
-        assert archive[-1] == 'v0.9.2-neobotics'
+        assert archive[-1] == 'v0.9.3-neobotics'
 
     def test_the_whole_tree_is_the_labs(self, sl, tmp_path):
         # neoracer-labs has no labs/ folder: lab_a, template.py and the rest
@@ -172,9 +172,9 @@ class TestInstall:
         assert archive[-3:-1] == ['-o', str(run.archive)]
         assert (jws / 'labs' / 'template.py').is_file()
         stamp = (jws / 'labs' / sl.VERSION_FILE).read_text().splitlines()
-        assert stamp == ['v0.9.0-neobotics', 'abc1234', f'{PIN["labs_repo"]} v0.9.2-neobotics']
+        assert stamp == ['v0.9.0-neobotics', 'abc1234', f'{PIN["labs_repo"]} v0.9.3-neobotics']
         rev_parse = [c for c in run.calls if 'rev-parse' in c][0]
-        assert rev_parse[-1] == 'v0.9.2-neobotics^{commit}'
+        assert rev_parse[-1] == 'v0.9.3-neobotics^{commit}'
 
     def test_second_install_fetches_the_cache(self, sl, tmp_path):
         jws, cache, run = tmp_path / 'jws', tmp_path / 'cache', FakeRun()
@@ -236,9 +236,9 @@ class TestCommand:
         assert sl.cmd_install(self._args(), FakeRun()) == 0
         jws = tmp_path / 'jupyter_ws' / 'neoracer-os'
         lines = sl.status_lines(sl.load_pin(), tmp_path / 'opt', jws, FakeRun())
-        assert lines[0] == 'pinned    library v0.9.2-neobotics, labs v0.9.2-neobotics'
-        assert 'installed v0.9.2-neobotics' in lines[1]
-        assert lines[2].endswith('library-v0.9.2-neobotics/library')
+        assert lines[0] == 'pinned    library v0.9.3-neobotics, labs v0.9.3-neobotics'
+        assert 'installed v0.9.3-neobotics' in lines[1]
+        assert lines[2].endswith('library-v0.9.3-neobotics/library')
         assert (tmp_path / 'site' / 'racecar_student.pth').is_file()
 
     def test_a_car_set_up_by_0_9_2_keeps_its_labs_and_its_selection(
@@ -274,7 +274,7 @@ class TestDriverLookup:
 
         monkeypatch.setattr(paths, 'config_dir', lambda: ROOT / 'config')
 
-        folder = tmp_path / 'library-v0.9.2-neobotics' / 'library'
+        folder = tmp_path / 'library-v0.9.3-neobotics' / 'library'
         folder.mkdir(parents=True)
         assert paths.student_library(tmp_path) is None
         (folder / 'racecar_core.py').write_text('')
