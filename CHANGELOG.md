@@ -5,6 +5,8 @@ All notable changes to this project. Format: Keep a Changelog
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-24
+
 This release adds navigation on a loaded map: Nav2 plans and follows paths, a navigator runs goals and missions, `racecar nav` drives to a pose or a distance from the command line, and the Planner app sets goals, edits and saves missions, runs them and records them. One source drives at a time: the pages, the Mapper's Drive panel, the calibration tools, the navigator and a student program share one drive lease, shown on the 8080 page and in `racecar status`. The Car Profile app lists the car's parts with their live rates and serves the Setup, Calibration and Checks pages and the handbook; `racecar setup car` guides the first setup of a car; `racecar check` runs the parked checks; `racecar calibrate steering` measures the steering table that navigation reads. The Files app browses the workspace, every app answers at its name on port 80, and the apps answer only to the car's own addresses. The Mapper gains a Drive panel, the parked checks, map rotation and a camera panel, and Web Teleop drives from an on-screen joystick on a phone. `racecar library install` installs the student library and the labs at `v0.9.3-neobotics`, where the library gains `rc.nav`. The lines the car prints follow one wording standard, apart from the lines written for the NeoRacer's own hardware. The nodes and the tools share one module for each helper they carried a copy of.
 
 ### Upgrade
