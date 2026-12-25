@@ -15,7 +15,10 @@ two connect (a RELIABLE subscriber hears nothing from a BEST_EFFORT
 publisher; a TRANSIENT_LOCAL subscriber needs a TRANSIENT_LOCAL publisher).
 The library refs are lines in that tag. The library raises
 NotImplementedError for the depth camera, the dot matrix pixels and the LED
-strip instead of using a topic, so those rows have no library end.
+strip instead of using a topic, so those rows have no library end. The
+driver's own readers of these topics (the 8080 page, the map viewer, the Car
+Profile app, racecar check, racecar health, the navigator and the Planner) are
+listed as well, so a QoS change on a publisher is checked against each reader listed.
 
 Evidence is matched against code only: comments, docstrings and YAML or
 XML comments are stripped first, so a commented-out publisher does not count.
@@ -46,6 +49,8 @@ AUTONOMY_NODE = 'neoracer_ros2_driver/autonomy_node.py'
 NAV_NODE = 'neoracer_ros2_driver/nav_server_node.py'
 NAV_LINK = 'neoracer_ros2_driver/nav_link.py'
 PLANNER = 'scripts/planner_app.py'
+PROFILE = 'scripts/profile_app.py'
+CHECK = 'scripts/neoracer_check.py'
 DASH = 'dashboard'
 
 
@@ -110,6 +115,7 @@ CAMERA_READERS = (
     _dash('webteleop', 'teleop', 213),
     End('inference_node', 'neoracer_ros2_driver/inference_node.py:281', BE),
     _overview(69),
+    End('racecar check', f'{CHECK}:172 (qos_profile_sensor_data, raw)', BE),
 )
 ODOM_READERS = (
     _dash('eps', 'eps', 427),
@@ -131,6 +137,7 @@ SCAN_READERS = (
         BE,
     ),
     End('autonomy_node', f'{AUTONOMY_NODE}:185 (raw)', BE),
+    End('racecar check', f'{CHECK}:168 (qos_profile_sensor_data)', BE),
     End('slam_toolbox', 'launch/autonomy.launch.py (sensor data QoS)', BE),
     End('AMCL', 'launch/autonomy.launch.py localizer:=amcl (sensor data QoS)', BE),
     _viewer(449, 'qos_profile_sensor_data', BE),
@@ -150,6 +157,12 @@ DRIVE_WRITERS = (
     ),
     _viewer(415, 'depth 1'),
     End('nav_bridge_node', 'neoracer_ros2_driver/nav_bridge_node.py:113 (SENSOR_LATEST)', BE),
+    # The steering step drives through the dynamics step's publisher.
+    End(
+        'calibrate_dynamics and calibrate_steering',
+        'scripts/calibration/calibrate_dynamics.py:776 (depth 10)',
+        REL,
+    ),
 )
 # Driver-side writers added since the baseline bag; it could not record their QoS.
 SINCE_BASELINE = ('nav_bridge_node',)
@@ -236,6 +249,7 @@ TABLE = (
                 'scripts/health_watch.py:249 (qos_profile_sensor_data)',
                 BE,
             ),
+            End('racecar check', f'{CHECK}:166 (qos_profile_sensor_data)', BE),
         ),
         evidence=(
             (CONTROLLER, "create_publisher(Imu, '/imu/fused', 10)"),
@@ -358,6 +372,8 @@ TABLE = (
             End('8080 dashboard', 'scripts/dashboard.py:179 (depth 10)', REL),
             End('racecar health', 'scripts/health.py:336 (depth 10)', REL),
             End('racecar health shake and poke', 'scripts/health_watch.py:256 (depth 10)', REL),
+            End('racecar check', f'{CHECK}:169 (depth 10)', REL),
+            End('Car Profile app', f'{PROFILE}:468 (depth 10)', REL),
         ),
         evidence=(
             (
@@ -373,17 +389,26 @@ TABLE = (
                 'scripts/health_watch.py',
                 "create_subscription(DiagnosticArray, '/diagnostics', on_diagnostics, 10)",
             ),
+            (CHECK, "create_subscription(DiagnosticArray, '/diagnostics', on_diag, 10)"),
+            (
+                PROFILE,
+                "create_subscription(DiagnosticArray, '/diagnostics', self._on_diagnostics, 10)",
+            ),
         ),
         note=(
             'the controller publishes its ESP32 link report once a second (0.9.1 F03); '
-            'racecar status and the 8080 page read the 200 Hz board rates from it'
+            'racecar status, the 8080 page and the Car Profile app read the 200 Hz board '
+            'rates from it, and racecar check reads the link rate'
         ),
     ),
     Row(
         '/controller/firmware',
         'std_msgs/msg/String',
         publishers=(End('controller_node', f'{CONTROLLER}:1119 (latched)', REL, TL),),
-        subscribers=(End('8080 dashboard', 'scripts/dashboard.py:204 (latched)', REL, TL),),
+        subscribers=(
+            End('8080 dashboard', 'scripts/dashboard.py:204 (latched)', REL, TL),
+            End('Car Profile app', f'{PROFILE}:438 (latched)', REL, TL),
+        ),
         evidence=(
             (CONTROLLER, "create_publisher(String, '/controller/firmware', latched)"),
             (
@@ -391,10 +416,13 @@ TABLE = (
                 "create_subscription(String, '/controller/firmware', self._record_firmware, "
                 'latched)',
             ),
+            (PROFILE, "FIRMWARE_TOPIC = '/controller/firmware'"),
+            (PROFILE, 'create_subscription(String, FIRMWARE_TOPIC, self._on_firmware, LATCHED)'),
         ),
         note=(
             "the board's answer to `fw version`, read once after the port opens and after "
-            'each reopen; the 8080 page latches it for /api/about and the footer on every page'
+            'each reopen; the 8080 page latches it for /api/about and the footer on every '
+            "page, and the Car Profile app shows it on the drive board's part"
         ),
     ),
     Row(
@@ -428,9 +456,15 @@ TABLE = (
             _viewer(446, 'latched', REL, TL),
             End('inference_node', 'neoracer_ros2_driver/inference_node.py:176 (latched)', REL, TL),
             End('Planner', f'{PLANNER}:130 (latched)', REL, TL),
+            End('nav_server_node', f'{NAV_NODE}:63 (latched)', REL, TL),
         ),
         evidence=(
             (AUTONOMY_NODE, "create_publisher(DiagnosticStatus, '/autonomy/status', latched)"),
+            (
+                NAV_NODE,
+                "create_subscription(DiagnosticStatus, '/autonomy/status', self._on_status, "
+                'LATCHED)',
+            ),
             (
                 'neoracer_ros2_driver/throttle_node.py',
                 "create_subscription(DiagnosticStatus, '/autonomy/status', self._status_cb, "
@@ -449,8 +483,9 @@ TABLE = (
         ),
         note=(
             'added by F23; the throttle node reads it for the mapping caps (F14), the '
-            'inference node for its pause while mapping (F27) and the 8080 page for its '
-            'Autonomy card (F32)'
+            'inference node for its pause while mapping (F27), the 8080 page for its '
+            'Autonomy card (F32), the navigator for whether the car is localized and '
+            "the Planner for the loaded map's name"
         ),
     ),
     Row(
@@ -461,11 +496,20 @@ TABLE = (
             End(LIB, 'library/real/slam_real.py:53 (depth 10)', REL),
             _viewer(447, 'depth 10'),
             End('Planner', f'{PLANNER}:133 (depth 10)', REL),
+            End('nav_server_node', f'{NAV_NODE}:65 (depth 10)', REL),
         ),
         evidence=(
             (AUTONOMY_NODE, "create_publisher(PoseWithCovarianceStamped, '/autonomy/pose', 10)"),
+            (
+                NAV_NODE,
+                "create_subscription(PoseWithCovarianceStamped, '/autonomy/pose', "
+                'self._on_pose, 10)',
+            ),
         ),
-        note='added by F23',
+        note=(
+            'added by F23; the navigator reads it to tell when the car reaches a waypoint '
+            "and to stamp its events, and the Planner measures a recording's distance from it"
+        ),
     ),
     Row(
         '/map',
@@ -486,7 +530,7 @@ TABLE = (
     Row(
         '/autonomy/save_map',
         'std_srvs/srv/Trigger',
-        publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:206 (server)', REL),),
+        publishers=(End('autonomy_node', f'{AUTONOMY_NODE}:200 (server)', REL),),
         subscribers=(End(LIB, 'library/real/slam_real.py:59 (client)', REL),),
         evidence=(
             (
@@ -694,6 +738,16 @@ TABLE = (
                 "create_subscription(AckermannDriveStamped, '/drive', self._auto_cb, qos)",
             ),
             ('neoracer_ros2_driver/mux_node.py', 'qos = SENSOR_LATEST'),
+            ('neoracer_ros2_driver/mux_node.py', 'self._programs = ProgramFilter()'),
+            (
+                'neoracer_ros2_driver/mux_node.py',
+                'if not self._programs.allows(msg.header.frame_id):',
+            ),
+        ),
+        note=(
+            'the drive lease (drive_lease.py, a record in /run/racecar, no topic) lets one '
+            "Jetson source publish at a time; the mux drops a student program's commands "
+            '(frame base_link) while another source holds it'
         ),
     ),
     Row(
@@ -885,6 +939,7 @@ TABLE = (
                 'scripts/calibration/calibrate_odom.py:492',
                 BE,
             ),
+            End('racecar check', f'{CHECK}:167 (qos_profile_sensor_data)', BE),
         ),
         evidence=(
             (CONTROLLER, 'create_publisher(Odometry, topic, qos_profile_sensor_data)'),
@@ -892,8 +947,8 @@ TABLE = (
             ('launch/controller.launch.py', "('odom_config', 'odom.yaml')"),
         ),
         note=(
-            'added by F09; read by calibrate_odom (F37), calibrate_dynamics (F39) '
-            'and analyze_odom (F40)'
+            'added by F09; read by calibrate_odom (F37), calibrate_dynamics (F39), '
+            'analyze_odom (F40) and racecar check (the odometry holding still)'
         ),
     ),
     Row(
@@ -929,7 +984,10 @@ TABLE = (
                 REL,
             ),
         ),
-        subscribers=(End('lookup_transform (autonomy_node)', f'{AUTONOMY_NODE}:338', REL),),
+        subscribers=(
+            End('lookup_transform (autonomy_node)', f'{AUTONOMY_NODE}:338', REL),
+            End('lookup_transform (racecar nav move)', 'scripts/neoracer_nav.py:257', REL),
+        ),
         evidence=(
             (CONTROLLER, 'self._odom_tf = TransformBroadcaster(self)'),
             ('config/odom.yaml', 'odometry.publish_tf: true'),
@@ -940,7 +998,10 @@ TABLE = (
             ('config/amcl.yaml', 'tf_broadcast: true'),
         ),
         kind='frame',
-        note=f'{SLAM}; autonomy_node turns it into /autonomy/pose, which the library reads',
+        note=(
+            f'{SLAM}; autonomy_node turns it into /autonomy/pose, which the library reads; '
+            'racecar nav move reads it for the pose its goal is set from'
+        ),
     ),
     Row(
         '/slam_toolbox/serialize_map',
@@ -981,6 +1042,12 @@ FEATURE_MAP_ROWS = {
     '/autonomy/status', '/autonomy/pose', '/map', '/autonomy/save_map',
     '/autonomy/global_localization',
 }  # fmt: skip
+
+# Topics a Planner mission records (config/mission_data.yaml) that have no
+# row. /tf and /tf_static carry the two TF rows. /local_costmap/costmap and
+# /particle_cloud are Nav2's and AMCL's own. /amcl_pose is AMCL's, and
+# autonomy_node also reads it in localization.
+RECORDED_ONLY = {'/tf', '/tf_static', '/local_costmap/costmap', '/particle_cloud', '/amcl_pose'}
 
 LIVE = [r for r in TABLE if not r.pending and not r.absent]
 
@@ -1189,11 +1256,26 @@ def test_line_references_point_at_the_topic(row, end, path, line):
     if window.rstrip().endswith('('):
         window = ' '.join(lines[first:last])
     needles = {row.name, row.msg_type.rsplit('/', 1)[-1], end.who.split()[0]}
+    if row.kind == 'service':
+        # Services of one type sit side by side, so only the name counts.
+        needles = {row.name}
     assert any(n in window for n in needles), f'{path}:{line} for {row.name} ({end.who})'
 
 
 def test_the_table_covers_the_feature_map():
     assert FEATURE_MAP_ROWS <= {r.name for r in TABLE}
+
+
+def test_the_table_covers_what_a_mission_records():
+    # Every topic a mission's recording groups name is a row here or in
+    # RECORDED_ONLY, so a group that gains a topic is seen.
+    import yaml
+
+    groups = yaml.safe_load((ROOT / 'config/mission_data.yaml').read_text())
+    recorded = {t for g in groups['mission_data']['groups'].values() for t in g['topics']}
+    live = {r.name for r in LIVE}
+    assert recorded <= live | RECORDED_ONLY, sorted(recorded - live - RECORDED_ONLY)
+    assert not RECORDED_ONLY & {r.name for r in TABLE}
 
 
 def test_names_are_unique():
