@@ -1656,7 +1656,7 @@ class TestBatteryPillsFresh:
 
 class TestSetupNote:
     def test_every_row_stays_open_whatever_car_yaml_holds(self, dashboard, car_profile_dir):
-        # D10 (c): upstream's page keeps the apps outside Core closed until
+        # No setup lock: upstream's page keeps the apps outside Core closed until
         # racecar setup car is done. The NeoRacer's page shows how many are open
         # and opens every row (apps-core, apps-tools, apps-autonomy) regardless.
         car_profile_dir.mkdir(parents=True, exist_ok=True)

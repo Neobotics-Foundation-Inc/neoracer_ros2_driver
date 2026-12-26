@@ -49,7 +49,7 @@ class FakeCar:
 
 
 def test_steps_are_the_neoracer_list(cs):
-    # D10: upstream's nvme and esc steps have no NeoRacer counterpart; the
+    # Upstream's nvme and esc steps have no NeoRacer counterpart; the
     # camera firmware half of extras has none either.
     assert cs.STEP_KEYS == [
         'identity', 'hardware', 'access_point', 'reboot', 'firmware', 'extras',

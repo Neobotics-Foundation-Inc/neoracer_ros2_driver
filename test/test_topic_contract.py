@@ -156,6 +156,8 @@ DRIVE_WRITERS = (
         )
     ),
     _viewer(415, 'depth 1'),
+    # The Planner's Drive panel is the map viewer's code in the Planner's process.
+    End('Planner (Drive panel)', 'scripts/mapview.py:415 (depth 1)', REL),
     End('nav_bridge_node', 'neoracer_ros2_driver/nav_bridge_node.py:113 (SENSOR_LATEST)', BE),
     # The steering step drives through the dynamics step's publisher.
     End(
