@@ -47,7 +47,7 @@ import threading
 import time
 from typing import Any
 
-from neoracer_ros2_driver import car_profile, fileio
+from neoracer_ros2_driver import car_profile, fileio, units
 import numpy as np
 import yaml
 
@@ -62,7 +62,7 @@ import slam_eval  # noqa: E402
 import sysinfo  # noqa: E402
 
 SESSIONS = slam_eval.EVAL_DIR / 'sessions'
-TELEOP_UNIT = 'neoracer-teleop.service'
+TELEOP_UNIT = units.service(units.TELEOP)
 FOXGLOVE_PARAMS = HERE / 'foxglove_validation.yaml'
 FOXGLOVE_PORT = 8765
 BAG_TOPICS = ('/scan', '/tf', '/tf_static', '/odom/integrated', '/pose', '/amcl_pose', '/map')
@@ -703,7 +703,7 @@ class Session:
 
     def in_background(self, fn: Any, *a: Any) -> None:
         if self.saving:
-            self.say(f'Busy ({self.saving}); try again when it finishes.')
+            self.say(f'Busy ({self.saving}). Try again when it finishes.')
             return
         threading.Thread(target=fn, args=a, daemon=True).start()
 
@@ -738,9 +738,9 @@ class Session:
         if dead:
             parts.append('STOPPED: ' + ','.join(dead))
         keys = (
-            'm mark, e event, s save, t timed save, q quit'
+            'm to mark, e to log an event, s to save, t for a timed save, q to stop'
             if self.mode == 'mapping'
-            else 'm mark, e event, g global search, q quit'
+            else 'm to mark, e to log an event, g for a global search, q to stop'
         )
         return '  '.join(parts) + f'  [{keys}]'
 
@@ -763,12 +763,14 @@ class Session:
                 return
             if k == 'm':
                 print()
-                label = term.line('Mark label (letters and digits, Enter cancels): ')
+                label = term.line(
+                    'Type the mark label (letters and digits), or press Enter to cancel: '
+                )
                 if re.fullmatch(r'[A-Za-z0-9_-]+', label):
                     self.in_background(self.mark, label)
             elif k == 'e':
                 print()
-                note = term.line('Event (Enter cancels): ').strip()
+                note = term.line('Type the event, or press Enter to cancel: ').strip()
                 if note:
                     self.event(note.replace(',', ';'))
             elif k == 'g' and self.mode == 'localization':
@@ -797,7 +799,7 @@ class Session:
         self.save_calibration()
         print(f'Session folder: {self.dir}')
         print('Place the car on the start mark (cross O), pointing along the same arm as before.')
-        if ask('Press Enter when the car is in place, or q to cancel: ') == 'q':
+        if ask('Press Enter when the car is in place, and q to stop: ') == 'q':
             return 1
         if not self.stop_teleop_service():
             print('Could not stop the teleop service.')
@@ -829,7 +831,7 @@ class Session:
                 return code
             print(f'Lichtblick: connect to ws://{hostname_ip()}:{FOXGLOVE_PORT}')
             if self.mode == 'localization':
-                print('Drive at least 0.5 m before the first mark so the localizer updates.')
+                print('Drive at least 0.5 m before the first mark.')
             # With the mode switch UP the ESP32 drives from the sticks, so the
             # Jetson's mapping caps do not apply. The firmware caps the sticks at
             # 15 percent only with the speed switch UP, so every session keeps it UP.
@@ -929,17 +931,12 @@ def read_bag(
     bag: Path,
 ) -> tuple[list[tuple[float, float, float, float]], list[tuple[float, float, float]]]:
     """Return map -> odom (t, x, y, yaw) and /odom/integrated (t, x, y) from a bag."""
-    import rosbag2_py
-    from rclpy.serialization import deserialize_message
     from nav_msgs.msg import Odometry
+    from neoracer_ros2_driver.bags import open_reader
+    from rclpy.serialization import deserialize_message
     from tf2_msgs.msg import TFMessage
 
-    reader = rosbag2_py.SequentialReader()
-    reader.open(
-        rosbag2_py.StorageOptions(uri=str(bag), storage_id='mcap'),
-        rosbag2_py.ConverterOptions('cdr', 'cdr'),
-    )
-    reader.set_filter(rosbag2_py.StorageFilter(topics=['/tf', '/odom/integrated']))
+    reader, _ = open_reader(bag, ['/tf', '/odom/integrated'])
     map_odom, odom = [], []
     while reader.has_next():
         topic, data, t = reader.read_next()
@@ -1472,7 +1469,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         '--autonomy',
         action='store_true',
-        help='also run autonomy_node (its requests change the localizer; off for tuning)',
+        help='also run autonomy_node',
     )
     args = parser.parse_args(argv)
 

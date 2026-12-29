@@ -2,7 +2,7 @@
 """
 `racecar profile`: this car's settings, kept outside the driver folder.
 
-    racecar profile               path, car name, and each file with its date
+    racecar profile               path, car name and nickname, and each file with its date
     racecar profile path          the profile folder only (for scripts)
     racecar profile migrate       move config/*.local.yaml and dashboard tuning in
     racecar profile export FILE   write the profile to FILE (.tar.gz)
@@ -28,9 +28,10 @@ PACKAGE_ROOT = HERE.parent
 def show() -> int:
     root = car_profile.profile_dir()
     print(f'Car profile: {root}')
-    print(f'Car name: {car_profile.car_info()["name"]}')
+    info = car_profile.car_info()
+    print(f'Car name: {info["name"]}' + (f' ({info["nickname"]})' if info.get('nickname') else ''))
     if not root.is_dir():
-        print('No profile yet. Calibrating the car, or racecar profile migrate, creates it.')
+        print('No profile yet. Run racecar calibrate or racecar profile migrate.')
         return 0
     files = sorted(
         p for p in root.rglob('*') if p.is_file() and 'history' not in p.relative_to(root).parts
@@ -40,7 +41,7 @@ def show() -> int:
         print(f'  {stamp}  {path.relative_to(root)}')
     left = car_profile.unmigrated(PACKAGE_ROOT / 'config', HERE / 'dashboards')
     if left:
-        print('Not in the profile, so not used (run racecar profile migrate):')
+        print('Not used. Run racecar profile migrate:')
         for path in left:
             print(f'  {path}')
     return 0

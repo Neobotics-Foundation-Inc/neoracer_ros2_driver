@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Handbook · NeoRacer</title>
+<link rel="icon" href="ui/brand/n-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/neoracer.css?v={{asset}}">
+<script src="ui/theme.js?v={{asset}}"></script>
+<script src="ui/ui.js?v={{asset}}"></script>
+<script src="ui/profile_nav.js?v={{asset}}"></script>
+<script src="ui/battery.js?v={{asset}}" defer></script>
+<style>
+main { overflow-x: hidden; }
+main > .nr-banner { margin: var(--nr-space-3) var(--nr-space-3) 0; }
+article { max-width: 860px; margin: 0 auto; padding: var(--nr-space-4); }
+article h1 { font: 700 28px/36px var(--nr-font-title); margin: var(--nr-space-2) 0 var(--nr-space-4); }
+article h2 { font-size: 22px; line-height: 30px; margin: var(--nr-space-8) 0 var(--nr-space-2); }
+article h3 { font: 600 18px/26px var(--nr-font-sans); margin: var(--nr-space-6) 0 var(--nr-space-2); }
+article h4 { font: 600 16px/24px var(--nr-font-sans); margin: var(--nr-space-4) 0 var(--nr-space-1); }
+article p, article li { line-height: 1.55; }
+article ul, article ol { padding-left: var(--nr-space-6); }
+article li { margin: var(--nr-space-1) 0; }
+article a { color: var(--nr-red); }
+article table { border-collapse: collapse; display: block; overflow-x: auto; margin: var(--nr-space-3) 0; }
+article th, article td { border: 1px solid var(--nr-edge); padding: 6px 10px; text-align: left; vertical-align: top; }
+article th { background: var(--nr-surface); }
+article code { font-family: var(--nr-font-mono); font-size: 0.92em; background: var(--nr-well); padding: 1px 4px; border-radius: var(--nr-radius-sm); }
+article pre { background: var(--nr-well); color: var(--nr-ink); padding: var(--nr-space-3); border-radius: var(--nr-radius-md); overflow-x: auto; }
+article pre code { background: none; padding: 0; }
+article img { max-width: 100%; }
+article :target { scroll-margin-top: var(--nr-space-4); }
+</style>
+</head>
+<body>
+<header class="nr-header">
+  <a class="nr-logo" href="/" aria-label="NeoRacer, the apps page">
+    <img class="for-dark" src="ui/brand/neoracer-logo-reversed.svg" alt="">
+    <img class="for-light" src="ui/brand/neoracer-logo.svg" alt="">
+  </a>
+  <span class="nr-divider"></span>
+  <h1 class="nr-title">Handbook</h1>
+  <div class="nr-meta">
+    <div class="nr-seg" role="group" aria-label="Theme">
+      <button type="button" data-theme-pick="dark">Dark</button>
+      <button type="button" data-theme-pick="light">Light</button>
+    </div>
+  </div>
+</header>
+<main><article id="page"></article></main>
+<script>
+'use strict';
+const name = decodeURIComponent(location.pathname.split('/handbook/').pop()) || 'index';
+NrProfileNav.mount('handbook', name);
+fetch(`api/handbook/${encodeURIComponent(name)}`).then((r) => r.json()).then((page) => {
+  document.title = `${page.title} · NeoRacer handbook`;
+  // Rendered on the car from docs/handbook/ (scripts/handbook.py), text escaped there.
+  document.getElementById('page').innerHTML = page.html;
+  if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+}).catch(() => { document.getElementById('page').textContent = 'This page did not load.'; });
+</script>
+</body>
+</html>

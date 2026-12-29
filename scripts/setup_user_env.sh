@@ -4,8 +4,9 @@
 set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-USER_NAME="${SUDO_USER:-$USER}"
-USER_HOME="$(getent passwd "$USER_NAME" | cut -d: -f6)"
+source "$SCRIPT_DIR/setup_lib.sh"
+USER_NAME="$TARGET_USER"
+USER_HOME="$TARGET_HOME"
 
 # Groups: dialout (the ESP32 + LED-matrix USB-serial ports) and video (the USB
 # camera). All Neoracer peripherals are USB, so no i2c/spi/gpio groups needed.
@@ -27,12 +28,7 @@ done
 # failure.
 PAM_SRC="${SCRIPT_DIR}/pam.d-neoracer-terminal"
 PAM_DST="/etc/pam.d/neoracer-terminal"
-if sudo cmp -s "$PAM_SRC" "$PAM_DST" 2>/dev/null; then
-    echo "  $PAM_DST already up to date"
-else
-    sudo install -m 0644 -o root -g root "$PAM_SRC" "$PAM_DST"
-    echo "  installed $PAM_DST"
-fi
+install_if_changed "$PAM_SRC" "$PAM_DST" 0644 root
 
 BASHRC="$USER_HOME/.bashrc"
 

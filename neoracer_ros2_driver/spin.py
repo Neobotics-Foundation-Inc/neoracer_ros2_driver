@@ -12,8 +12,14 @@ take the EventsExecutor on a later release without edits.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import TypeVar
+
 import rclpy
 from rclpy.node import Node
+
+# Python 3.10 has no `def run_node[N: Node]`, so the node type is a TypeVar.
+N = TypeVar('N', bound=Node)
 
 
 def spin(node: Node) -> None:
@@ -28,3 +34,32 @@ def spin(node: Node) -> None:
         executor.spin()
     finally:
         executor.shutdown()
+
+
+def run_node(
+    factory: Callable[[], N],
+    args: list[str] | None = None,
+    *,
+    spinner: Callable[[Node], None] = spin,
+    before_destroy: Callable[[N], None] | None = None,
+) -> None:
+    """
+    Run a node's process: start rclpy, build the node, spin until Ctrl-C or shutdown.
+
+    `before_destroy` runs on the node first on the way out, for what
+    destroy_node does not close (upstream's board node closes its serial link
+    there).
+    """
+    from rclpy.executors import ExternalShutdownException
+
+    rclpy.init(args=args)
+    node = factory()
+    try:
+        spinner(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        if before_destroy is not None:
+            before_destroy(node)
+        node.destroy_node()
+        rclpy.try_shutdown()

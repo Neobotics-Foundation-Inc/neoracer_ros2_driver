@@ -1,0 +1,20 @@
+# Expected range of each calibration value (scripts/calibration/expected.py).
+#
+# A value outside `fail` is not written: the tool stores nothing and names
+# the value. A list value is checked per element. The keys are the ones the
+# NeoRacer's tools write. The ranges come from the driver's own limits and
+# from what a sound calibration gives; they are a judgment until test-car
+# runs exist, so there is no `warn` band (nothing warns) and no `spread`
+# (how much repeated calibrations of one car differ) yet.
+
+# Lidar yaw (calibrate_lidar.py): the LakiBeam1 faces forward, 0 deg.
+laser_yaw_deg: {fail: [-5.0, 5.0]}
+
+# Odometry (calibrate_odom.py).
+odometry.speed_scale: {fail: [0.9, 1.1]}
+odometry.yaw_rate_scale: {fail: [0.9, 1.1]}
+
+# Steering trim (calibrate_steering.py), in degrees on the drive board: the
+# board's own range is -5 to 5 deg (neoracer_ros2_driver/controller_lib.py,
+# TRIM_RANGE_DEFAULT), and the tool writes nothing beyond it.
+trim_deg: {fail: [-5.0, 5.0]}

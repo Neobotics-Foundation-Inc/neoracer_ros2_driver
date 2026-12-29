@@ -15,14 +15,13 @@ if [ -z "${RACECAR_DATA_DIR:-}" ]; then
     export RACECAR_DATA_DIR
 fi
 
-# Core stack, enabled at boot by setup_services.sh. neoracer-autonomy is not
-# here: setup installs it, but it rides on teleop and `racecar map` or the map
-# viewer starts it on demand.
-_RC_CORE_UNITS=(neoracer-teleop neoracer-watchdog neoracer-dashboard
-                neoracer-jupyter neoracer-mapview neoracer-battery-guard)
-
-# The on-demand units come from config/apps.yaml. _rc_load_app_units fills
-# these three arrays once per racecar command, before anything reads them.
+# The core stack, enabled at boot by setup_services.sh, comes from
+# neoracer_ros2_driver/units.py (`units.py core`). neoracer-autonomy is not in
+# it: setup installs it, but it rides on teleop and `racecar map` or the map
+# viewer starts it on demand. The on-demand units come from config/apps.yaml.
+# _rc_load_app_units fills these four arrays once per racecar command, before
+# anything reads them.
+# _RC_CORE_UNITS: the core stack.
 # _RC_DASH_UNITS: the lab dashboards, installed disabled and started per
 # session. Each holds the camera or the GPU for its whole run, so they are
 # opt-in rather than part of the stack that comes up on boot.
@@ -30,14 +29,18 @@ _RC_CORE_UNITS=(neoracer-teleop neoracer-watchdog neoracer-dashboard
 # scripts/map_control.py. Two of them running would both send commands to the
 # mux, so starting or restarting one stops the others first. camlabel runs
 # alongside them.
-# _RC_APP_UNITS: apps that drive nothing and run alongside every other unit.
-# The terminal app (port 8091) is installed but not enabled: the Terminal tile
-# on the 8080 page starts it, and stopping it ends every terminal in it.
+# _RC_APP_UNITS: the on-demand apps that are not lab dashboards, installed but
+# not enabled. The terminal app (port 8091) drives nothing and runs alongside
+# every other unit: the Terminal tile on the 8080 page starts it, and stopping
+# it ends every terminal in it. The Planner (port 8090) drives the car through
+# Nav2, so it is in _RC_DRIVE_UNITS too: the Planner tile and `racecar nav
+# mission run` start it.
 _rc_load_app_units() {
     [[ "${_rc_app_units_loaded:-0}" == 1 ]] && return 0
     # apps.py has no package imports, so it runs before the workspace is built.
     # pkg_dir is racecar()'s local; every caller runs inside it.
     local apps_py="$pkg_dir/neoracer_ros2_driver/apps.py"
+    mapfile -t _RC_CORE_UNITS < <(python3 "$pkg_dir/neoracer_ros2_driver/units.py" core)
     mapfile -t _RC_DASH_UNITS < <(python3 "$apps_py" list --where dir --fields unit)
     mapfile -t _RC_DRIVE_UNITS < <(python3 "$apps_py" list --where exclusive=true --fields unit)
     mapfile -t _RC_APP_UNITS < <(python3 "$apps_py" list --where startable=true \
@@ -84,7 +87,7 @@ _rc_enabled_units() {
 }
 
 # Units started on demand that are running now and not enabled: the terminal
-# app, a lab dashboard, or a core unit this car has disabled. `racecar update`
+# app, the Planner, a lab dashboard, or a core unit this car has disabled. `racecar update`
 # restarts these after the enabled ones, so a unit left running does not keep
 # the old code until someone stops it. neoracer-autonomy is not listed: it is
 # PartOf teleop, so teleop's restart restarts it.
@@ -112,19 +115,17 @@ _rc_systemctl() {
     done
 }
 
-# One status line. An absent unit reports as such rather than passing
-# systemd's "Failed to get unit file state" through to the column. A unit
-# whose description names a port gets the page's address.
+# One status line for UNIT, with the page's address when PORT (from
+# config/apps.yaml) is given. An absent unit reports as such rather than
+# passing systemd's "Failed to get unit file state" through to the column.
 _rc_unit_status_line() {
-    local u="$1" state enabled port
+    local u="$1" port="${2:-}" state enabled
     if ! _rc_unit_installed "$u"; then
         printf "  %-22s  not installed\n" "$u"
         return
     fi
     state=$(systemctl is-active "$u" 2>&1 || true)
     enabled=$(systemctl is-enabled "$u" 2>&1 || true)
-    port=$(sed -n 's/^Description=.*(port \([0-9]*\)).*/\1/p' \
-        "${RACECAR_SYSTEMD_DIR:-/etc/systemd/system}/$u.service" 2>/dev/null | head -1)
     printf "  %-22s  active=%-12s enabled=%-10s %s\n" "$u" "$state" "$enabled" \
         "${port:+http://$(hostname).local:$port}"
 }
@@ -136,7 +137,7 @@ racecar() {
     local cmd="${1:-help}"
     shift || true
     # The registry's unit lists, read once per command by _rc_load_app_units.
-    local -a _RC_DASH_UNITS=() _RC_DRIVE_UNITS=() _RC_APP_UNITS=()
+    local -a _RC_CORE_UNITS=() _RC_DASH_UNITS=() _RC_DRIVE_UNITS=() _RC_APP_UNITS=()
     local _rc_app_units_loaded=0
 
     case "$cmd" in
@@ -168,7 +169,7 @@ racecar() {
             local -a failed=()
             for tool in ruff black mypy; do
                 if [[ ! -x "$lint_bin/$tool" ]]; then
-                    echo "racecar lint: $lint_bin/$tool not found; run scripts/setup_dev_tools.sh" >&2
+                    echo "racecar lint: $lint_bin/$tool not found. Run scripts/setup_dev_tools.sh" >&2
                     return 3
                 fi
             done
@@ -286,6 +287,11 @@ racecar() {
             python3 "${RACECAR_MAP_SCRIPT:-$pkg_dir/scripts/neoracer_map.py}" "$@"
             ;;
 
+        nav)
+            # Nav2 goals on the loaded map; see scripts/neoracer_nav.py.
+            python3 "${RACECAR_NAV_SCRIPT:-$pkg_dir/scripts/neoracer_nav.py}" "$@"
+            ;;
+
         update)
             # One-command field update: repo to latest main, full setup, and
             # a service restart. The git reset runs BEFORE setup_all so the
@@ -294,8 +300,9 @@ racecar() {
             # reset --hard discards local edits in the driver repo.
             # setup_jupyter.sh leaves the labs as they are unless --labs is
             # given. RACECAR_LABS_REFRESH carries the choice through
-            # setup_all.sh. It is set on every update, so a value exported in
-            # the shell never refreshes the labs without --labs.
+            # setup_all.sh to the labs install (scripts/student_library.py).
+            # It is set on every update, so a value exported in the shell
+            # never replaces the labs without --labs.
             local labs=0 arg
             for arg in "$@"; do
                 case "$arg" in
@@ -526,7 +533,7 @@ __RC_COMPILE__
                             for u in "${_RC_DRIVE_UNITS[@]}"; do
                                 [[ "$u" == "$unit" ]] && continue
                                 if _rc_unit_running "$u"; then
-                                    echo "  stopping $u (only one /drive publisher)"
+                                    echo "  stopping $u"
                                     if ! _rc_systemctl stop "$u"; then
                                         echo "racecar service: $u did not stop, so $unit was not ${action}ed." >&2
                                         return 1
@@ -577,19 +584,24 @@ __RC_COMPILE__
                     sudo journalctl -u "neoracer-${unit%.service}" -f
                     ;;
                 status|"")
-                    local u
+                    # Page ports from config/apps.yaml (apps, then the home page).
+                    local apps_py="$pkg_dir/neoracer_ros2_driver/apps.py" u p
+                    local -A port_of=()
+                    while IFS=$'\t' read -r u p; do
+                        [[ -n "$u" ]] && port_of[$u]="$p"
+                    done < <(python3 "$apps_py" list --fields unit,port; python3 "$apps_py" home)
                     for u in "${_RC_CORE_UNITS[@]}"; do
-                        _rc_unit_status_line "$u"
+                        _rc_unit_status_line "$u" "${port_of[$u]:-}"
                     done
                     echo "  -- autonomy (started by racecar map or the map viewer) --"
                     _rc_unit_status_line neoracer-autonomy
-                    echo "  -- terminal app (started from the Terminal tile on port 8080) --"
+                    echo "  -- on-demand apps (the terminal app and the Planner, started from their tiles on port 8080) --"
                     for u in "${_RC_APP_UNITS[@]}"; do
-                        _rc_unit_status_line "$u"
+                        _rc_unit_status_line "$u" "${port_of[$u]:-}"
                     done
                     echo "  -- lab dashboards (off unless started) --"
                     for u in "${_RC_DASH_UNITS[@]}"; do
-                        _rc_unit_status_line "$u"
+                        _rc_unit_status_line "$u" "${port_of[$u]:-}"
                     done
                     ;;
                 -h|--help|help)
@@ -597,7 +609,8 @@ __RC_COMPILE__
 usage: racecar service <action> [unit]
 actions:
   install        Install units: core stack enabled at first install,
-                 autonomy and the terminal app on demand, lab dashboards disabled
+                 autonomy, the terminal app and the Planner on demand, lab
+                 dashboards disabled
   start [name]   Start neoracer-<name>; no name = the core stack.
                  Starting or restarting a lab dashboard that drives the car
                  stops the others that do first.
@@ -610,9 +623,14 @@ actions:
   logs [name]    journalctl -u neoracer-<name> -f; default = teleop
   status         active/enabled snapshot for every unit (default)
 core units:      teleop, watchdog, dashboard (8080), jupyter (8888),
-                 mapview (8088), battery-guard (the low-battery warning)
+                 profile (8092), files (8089), mapview (8088),
+                 battery-guard (the low-battery warning)
 terminal app:    terminal (8091), installed but not enabled; the Terminal tile
                  on the 8080 page starts it, and it runs alongside every unit
+planner app:     planner (8090), installed but not enabled; the Planner tile
+                 on the 8080 page and `racecar nav mission run` start it. It
+                 drives the car through Nav2, so it counts as a unit that
+                 drives: starting it stops a running lab dashboard that drives
 lab dashboards:  camlabel (8082), wallfollow (8081), pursuit (8083),
                  eps (8084), smartfollow (8085), linefollow (8086), webteleop (8087)
 wallfollow, pursuit, eps, smartfollow, linefollow and webteleop publish
@@ -650,11 +668,23 @@ __RC_SVC_HELP__
             case "$phase" in
                 "")
                     echo "usage: racecar setup <phase>" >&2
-                    echo "  phases: all, dashboards, ml, networking" >&2
+                    echo "  phases: all, car, dashboards, ml, networking, services, web" >&2
                     return 2
                     ;;
                 all)
                     bash "$pkg_dir/scripts/setup_all.sh" "$@"
+                    ;;
+                car)
+                    # Guided first setup of this car (scripts/car_setup.py).
+                    python3 "$pkg_dir/scripts/car_setup.py" "$@"
+                    ;;
+                services)
+                    # The core units (phase 8 of setup_all.sh), e.g. after an upgrade.
+                    bash "$pkg_dir/scripts/setup_services.sh" "$@"
+                    ;;
+                web)
+                    # The port-80 web server: every app at /<name>/ (phase 9 of setup_all.sh).
+                    bash "$pkg_dir/scripts/setup_web.sh" "$@"
                     ;;
                 dashboards)
                     # Installs a unit per lab dashboard in config/apps.yaml,
@@ -722,14 +752,12 @@ usage: racecar setup networking [--ssid=NAME] [--psk=PASS]
                                 [--wifi-iface=NAME] [--eth-iface=NAME]
                                 [--show] [--reset]
 Persists any --flag values to ~/.config/racecar/networking.env and then runs
-scripts/setup_networking.sh (Wi-Fi AP + Ethernet dual-IP + Lakibeam subnet).
+scripts/setup_networking.sh (WiFi AP + Ethernet dual-IP + Lakibeam subnet).
   --show   print current persisted overrides and exit
   --reset  delete the saved settings and the access point connection
            (asks first over SSH through the access point)
-Persistence runs BEFORE --show or --reset, so
-  racecar setup networking --ssid=foo --show
-saves foo, then prints the new file contents.
-WARNING: this reconfigures Wi-Fi. If you're SSH'd over Wi-Fi, run from a
+--show after other flags prints the new values.
+WARNING: this reconfigures WiFi. If you're SSH'd over WiFi, run from a
 wired session or the console instead.
 __RC_NET_HELP__
                         return 0
@@ -744,9 +772,9 @@ __RC_NET_HELP__
                         # and stays up until it is deleted. Its name is
                         # AP_CON_NAME in setup_networking.sh. The settings
                         # file goes first, because deleting the access point
-                        # can end an SSH session over Wi-Fi.
+                        # can end an SSH session over WiFi.
                         local ap_con="neoracer-ap" con_names
-                        echo "WARNING: this reconfigures Wi-Fi. If you're SSH'd over Wi-Fi, run from a"
+                        echo "WARNING: this reconfigures WiFi. If you're SSH'd over WiFi, run from a"
                         echo "wired session or the console instead."
                         # Deleting the access point ends an SSH session that
                         # runs over it, so the reset asks first. Only y or Y
@@ -754,7 +782,7 @@ __RC_NET_HELP__
                         # car's address for the session. The access point
                         # address is the saved RACECAR_AP_ADDR, or the
                         # AP_ADDR default in setup_networking.sh. A session
-                        # to neoracer.local can also arrive on the Wi-Fi
+                        # to neoracer.local can also arrive on the WiFi
                         # interface's IPv6 link-local address, which can end
                         # in %<interface>, so every address of that interface
                         # counts too.
@@ -812,7 +840,7 @@ __RC_NET_HELP__
                             echo "Persisted networking config ($cfg_file):"
                             cat "$cfg_file"
                         else
-                            echo "No persisted networking config - script defaults will apply."
+                            echo "No saved networking overrides. Defaults apply."
                         fi
                         return 0
                     fi
@@ -821,7 +849,7 @@ __RC_NET_HELP__
                     ;;
                 *)
                     echo "racecar setup: unknown phase '$phase'" >&2
-                    echo "  phases: all, dashboards, ml, networking" >&2
+                    echo "  phases: all, car, dashboards, ml, networking, services, web" >&2
                     return 2
                     ;;
             esac
@@ -840,6 +868,13 @@ __RC_NET_HELP__
 
             local action=""
             local select_target=""
+            if [[ "${1:-}" == "install" ]]; then
+                # The pinned library in /opt/neoracer-os and the labs
+                # (scripts/student_library.py); flags pass through.
+                shift
+                python3 "$pkg_dir/scripts/student_library.py" install "$@"
+                return
+            fi
             while [[ $# -gt 0 ]]; do
                 local arg="$1"; shift
                 case "$arg" in
@@ -864,17 +899,22 @@ __RC_NET_HELP__
             done
 
             if [[ -z "$action" ]]; then
-                echo "usage: racecar library [--select <folder> | --list | --reset | --status]" >&2
+                echo "usage: racecar library [install | --select <folder> | --list | --reset | --status]" >&2
                 return 2
             fi
 
             if [[ "$action" == "help" ]]; then
                 cat <<'__RC_LIB_HELP__'
 usage: racecar library <action>
-Manages the racecar_student.pth file in user site-packages so Python scripts
-(e.g. labs/demo.py) can `import racecar_core` without sys.path hacks.
+Selects the student library that Python imports.
 
 Actions:
+  install [--tag T] [--no-labs]
+                     Install the pinned library (config/student_library.yaml)
+                     read-only in /opt/neoracer-os/library-<tag>/, link it at
+                     ~/jupyter_ws/neoracer-os/library, and install the labs at
+                     their tag into ~/jupyter_ws/neoracer-os/labs. A labs folder
+                     already there moves to ~/backups first. Needs internet.
   --select <folder>  Point the .pth at ~/jupyter_ws/<folder>/library/.
                      <folder> must contain library/racecar_core.py.
   --list             List all ~/jupyter_ws/ folders that look like valid
@@ -922,7 +962,7 @@ __RC_LIB_HELP__
                         fi
                     done
                     if [[ $found -eq 0 ]]; then
-                        echo "  (none - no folder contains library/racecar_core.py)"
+                        echo "  none"
                     fi
                     ;;
 
@@ -972,6 +1012,9 @@ __RC_LIB_HELP__
                         echo "  Run: racecar library --select <folder>"
                         echo "  (or: racecar library --list)"
                     fi
+                    if [[ -f "$pkg_dir/scripts/student_library.py" ]]; then
+                        python3 "$pkg_dir/scripts/student_library.py" status
+                    fi
                     ;;
             esac
             ;;
@@ -1020,7 +1063,7 @@ __RC_CLEANUP_HELP__
                         echo "Killing root-owned (sudo): $root_pids"
                         # shellcheck disable=SC2086
                         sudo kill -9 $root_pids 2>/dev/null || \
-                            echo "  (sudo failed; run as your user: sudo kill -9 $root_pids)"
+                            echo "  sudo failed. Run: sudo kill -9 $root_pids"
                     fi
                 else
                     echo "(dry-run; pass --force to kill)"
@@ -1113,6 +1156,16 @@ __RC_SELFTEST_HELP__
             python3 "${RACECAR_HEALTH_SCRIPT:-$pkg_dir/scripts/health.py}" "$@"
             ;;
 
+        check)
+            # Parked checks before mapping and driving; see scripts/neoracer_check.py.
+            python3 "$pkg_dir/scripts/neoracer_check.py" "$@"
+            ;;
+
+        handbook)
+            # The handbook pages as static HTML; see scripts/handbook.py.
+            python3 "$pkg_dir/scripts/handbook.py" "$@"
+            ;;
+
         status)
             # Whole-car diagnostic. Read-only: it observes topics and reads
             # sysfs, and never commands the hardware. Exits non-zero when a
@@ -1132,9 +1185,8 @@ Commands:
     build               Build neoracer_ros2_driver (--symlink-install) and source overlay.
     test                Run the package test suite with verbose results.
     lint                Run ruff, black --check and mypy on the package.
-    profile [action]    This car's settings, kept in ~/.config/racecar so a
-                        driver update or re-clone keeps the calibration.
-                          (none)        path, car name, files and dates
+    profile [action]    This car's settings, in ~/.config/racecar.
+                          (none)        path, car name and nickname, files and dates
                           path          the profile folder
                           migrate       move config/*.local.yaml and dashboard
                                         tuning out of the driver folder
@@ -1153,7 +1205,7 @@ Commands:
                                                 --storage mcap|sqlite3
                                                 --force         record anyway when
                                                                 the rate outruns the disk
-                          stop                SIGINT, so rosbag2 finalizes the bag
+                          stop                stop recording
                           status [--json]     size, rate, elapsed, time until full
                           list                recorded bags, newest first
                           analyze [bag]       duration, size, per-topic counts and
@@ -1169,9 +1221,11 @@ Commands:
                                       against the lidar; you drive the car
                                       with the handset, mode switch UP
                                       (manual)
-                          steering    steering trim, set in the ESP32
-                                      firmware (trim set), with a copy in the
-                                      car profile; the car drives itself
+                          steering    steering trim (straight at steering 0),
+                                      set in the ESP32 firmware (trim set)
+                                      with a copy in the car profile, and
+                                      curvature per command, against the
+                                      lidar; the car drives itself
                           dynamics    steering angles, servo time, speeds
                                       and stop distances for the simulator;
                                       the car drives itself; no check
@@ -1185,6 +1239,9 @@ Commands:
                         on this car, when, and the stored values.
                         `racecar calibrate check [steps]` verifies each
                         calibration against the live sensors.
+                        `racecar calibrate STEP --verify` runs one step,
+                        restarts teleop and runs its check; a failed
+                        check puts the previous values back.
                         To prepare a car: calibrate, restart teleop, then
                         run the check.
     source              Source the workspace overlay into the current shell.
@@ -1194,8 +1251,7 @@ Commands:
                         shell; new shells default to neoracer. `racecar ws`
                         shows the active workspace.
     cd                  Change directory to the neoracer_ros2_driver package root.
-    teleop              Launch the full teleop stack via launch_teleop.sh wrapper
-                        (timestamped ~/logs/<ts>/ + FastRTPS SHM cleanup).
+    teleop              Launch the full teleop stack.
                         Forwards args, e.g. `racecar teleop camera_enable:=false`.
     map <action>        Build, save, and load maps (SLAM on top of teleop).
                         Teleop must be running; drive with the handset as
@@ -1225,6 +1281,7 @@ Commands:
                           foxglove on|off     foxglove_bridge (port 8765) at the
                                               next start or load
                         Poses are in the map frame: meters, meters, radians.
+    nav <action>        Drive to a pose on the loaded map with Nav2 (goal, cancel, status).
     update [--labs]     Field update in one command: repo to latest origin/main
                         (discards local repo edits), full `setup all`, restart
                         the enabled services, then the on-demand units that
@@ -1235,9 +1292,8 @@ Commands:
                         the terminal app) ends with that restart. Needs
                         internet. The labs in ~/jupyter_ws/neoracer-os/labs
                         stay as they are.
-                          --labs   refresh the labs too; setup first copies
-                                   the labs folder to labs-backup-<date>-<time>
-                                   beside it
+                          --labs   install the labs again from their tag; the
+                                   present labs folder moves to ~/backups first
     launch <name>       Shortcut for `ros2 launch neoracer_ros2_driver <name>.launch.py`.
                         Examples: racecar launch lidar
                                   racecar launch camera
@@ -1253,29 +1309,37 @@ Commands:
                         Peaks near 3 GB; stop the stack first. ~8 min at 640.
     clear --led         Clear the 8x8 LED matrix display.
     udev                Re-install the udev rules (refreshes /dev/osrbot_* etc.).
-    watchdog            Run the node watchdog (restart-on-failure supervisor).
-                        Monitors control + sensor nodes; logs to
-                        ~/logs/latest/watchdog.log. Assumes teleop runs separately.
+    watchdog            Run the node watchdog. Logs to ~/logs/latest/watchdog.log.
     setup <phase>       Run a setup script. Phases:
-                          all          - setup_all.sh (the 8-phase orchestrator)
+                          all          - setup_all.sh; --from N resumes at
+                                         phase N, --skip N,M leaves phases out
+                          car          - guided first setup after setup_all.sh
+                                         and its reboot: identity, hardware,
+                                         access point, firmware, library,
+                                         geometry, calibration, health, car
+                                         record, backup (status, done STEP)
                           dashboards   - install the lab dashboards' units
                                          (stopped, disabled). Skip with
                                          RACECAR_DASHBOARDS=0.
                           ml           - GPU stack: PyTorch/torchvision for Tegra,
                                          Ultralytics, ONNX export tooling; verifies
                                          the JetPack TensorRT bindings.
-                          networking   - Wi-Fi AP + Lakibeam lidar subnet.
+                          networking   - WiFi AP + Lakibeam lidar subnet.
                                          Flags persist to ~/.config/racecar/networking.env:
                                            --ssid=NAME   --psk=PASS   --channel=N
                                            --ap-addr=CIDR (default 10.42.0.1/24)
                                            --eth-static=CIDR (default 192.168.10.100/24)
                                            --lidar-host=CIDR (default 192.168.8.1/24)
                                            --show / --reset
+                          services     - setup_services.sh: install the core
+                                         units (enabled at first install)
+                          web          - setup_web.sh: nginx on port 80, every
+                                         app at http://<car>/<name>/
     service <action>    systemd service control. Actions:
                           install              setup_services.sh (core enabled
-                                               at first install, autonomy and
-                                               the terminal app on demand,
-                                               dashboards installed disabled)
+                                               at first install, autonomy, the
+                                               terminal app and the Planner on
+                                               demand, dashboards installed disabled)
                           start [name]         no name: the core stack
                           stop [name]          no name: the core stack
                           restart [name]       no name: every enabled unit;
@@ -1284,10 +1348,14 @@ Commands:
                           logs [name]          journalctl -f for neoracer-<name>
                           status               active/enabled summary (default)
                         Core units: teleop, watchdog, dashboard (8080),
-                          jupyter (8888), mapview (8088), battery-guard (the
-                          low-battery warning on the terminals; it warns only)
+                          jupyter (8888), profile (8092), files (8089), mapview (8088),
+                          battery-guard (the low-battery warning on the
+                          terminals; it warns only)
                         Terminal app: terminal (8091), installed but not
                           enabled; the Terminal tile on the 8080 page starts it
+                        Planner app: planner (8090), installed but not enabled;
+                          the Planner tile on the 8080 page and `racecar nav
+                          mission run` start it; it drives the car through Nav2
                         Lab dashboards, off until started. One that drives
                         the car runs at a time, and camlabel runs beside it:
                           camlabel (8082), wallfollow (8081), pursuit (8083),
@@ -1297,6 +1365,8 @@ Commands:
                         start and stop it. `service start autonomy` starts
                         the last run; mapping needs the speed switch UP.
     library <action>    Manage racecar_student.pth in user site-packages.
+                          install             the pinned library in /opt/neoracer-os
+                                              and the labs at their tag
                           --select <folder>   point at ~/jupyter_ws/<folder>/library
                           --list              show valid folders in ~/jupyter_ws
                           --reset             delete the .pth file
@@ -1341,6 +1411,14 @@ Commands:
                         ESP32 link, USB, the drive, data writes and the scan
                         rate, and name the step a fault happened in.
                         --seconds N sets the power and link time.
+    check [names] [--all]
+                        Parked checks with the car still: calibration, IMU
+                        at rest, odometry still, lidar, rates, teleop,
+                        battery. --all adds racecar health power, link and
+                        nvme. Exits 1 when a check fails.
+    handbook build [DIR]
+                        Write the handbook (docs/handbook/) as static HTML,
+                        by default to handbook/ under the data root.
     help                Show this message.
 
 Extra args are forwarded:
@@ -1364,19 +1442,25 @@ _racecar_complete() {
     local sub="${COMP_WORDS[1]:-}"
 
     if [[ $COMP_CWORD -eq 1 ]]; then
-        COMPREPLY=( $(compgen -W "build test profile data log calibrate lint source ws cd teleop map launch compile clear udev watchdog service setup update library cleanup selftest status health help" -- "$cur") )
+        COMPREPLY=( $(compgen -W "build test profile data log calibrate lint source ws cd teleop map launch compile clear udev watchdog service setup update library cleanup selftest status health check handbook nav help" -- "$cur") )
         return
     fi
 
     case "$sub" in
         calibrate)
-            COMPREPLY=( $(compgen -W "status check lidar odom steering dynamics --help" -- "$cur") )
+            COMPREPLY=( $(compgen -W "status check lidar odom steering dynamics --verify --help" -- "$cur") )
             ;;
         status)
             COMPREPLY=( $(compgen -W "--quick --json --strict --section --window --help" -- "$cur") )
             ;;
         health)
             COMPREPLY=( $(compgen -W "all power link nvme shake poke --seconds --help" -- "$cur") )
+            ;;
+        handbook)
+            COMPREPLY=( $(compgen -W "build --help" -- "$cur") )
+            ;;
+        check)
+            COMPREPLY=( $(compgen -W "calibration imu odometry lidar rates teleop battery power link nvme --all --seconds --help" -- "$cur") )
             ;;
         profile)
             if [[ $COMP_CWORD -eq 2 ]]; then
@@ -1433,13 +1517,15 @@ _racecar_complete() {
                 else
                     COMPREPLY=( $(compgen -W "$candidates" -- "$cur") )
                 fi
+            elif [[ "${COMP_WORDS[2]}" == "install" && $COMP_CWORD -gt 2 ]]; then
+                COMPREPLY=( $(compgen -W "--tag --no-labs --help" -- "$cur") )
             else
-                COMPREPLY=( $(compgen -W "--select --select= --list --reset --status --help" -- "$cur") )
+                COMPREPLY=( $(compgen -W "install --select --select= --list --reset --status --help" -- "$cur") )
             fi
             ;;
         setup)
             if [[ $COMP_CWORD -eq 2 ]]; then
-                COMPREPLY=( $(compgen -W "all dashboards ml networking" -- "$cur") )
+                COMPREPLY=( $(compgen -W "all car dashboards ml networking services web" -- "$cur") )
             elif [[ "${COMP_WORDS[2]}" == "networking" ]]; then
                 COMPREPLY=( $(compgen -W "--ssid= --psk= --channel= --ap-addr= --eth-static= --lidar-host= --wifi-iface= --eth-iface= --show --reset --help" -- "$cur") )
             elif [[ "${COMP_WORDS[2]}" == "dashboards" ]]; then
@@ -1509,7 +1595,7 @@ _racecar_complete() {
                 local action="${COMP_WORDS[2]}"
                 case "$action" in
                     start|stop|restart|logs|enable|disable)
-                        COMPREPLY=( $(compgen -W "teleop watchdog dashboard jupyter mapview battery-guard autonomy terminal camlabel wallfollow pursuit eps smartfollow linefollow webteleop" -- "$cur") )
+                        COMPREPLY=( $(compgen -W "teleop watchdog dashboard jupyter mapview profile files battery-guard autonomy terminal camlabel wallfollow pursuit eps smartfollow linefollow webteleop" -- "$cur") )
                         ;;
                 esac
             fi

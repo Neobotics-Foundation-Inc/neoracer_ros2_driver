@@ -1,0 +1,30 @@
+[Unit]
+Description=Neoracer Planner (port 8090)
+# The data root first, as for every neoracer unit: the map list and the bags read it.
+Wants=neoracer-data.service
+After=neoracer-data.service
+After=network.target
+
+[Service]
+Type=exec
+User=racecar
+Group=racecar
+# Independent of teleop: the page loads a map, which starts localization and Nav2.
+# RACECAR_DATA_DIR, from neoracer-data.service, so maps and bags are read
+# from ~/neoracer_data.
+EnvironmentFile=-/run/racecar/environment
+# The buttons run `racecar map`, which starts and stops neoracer-autonomy.service
+# through `sudo -n` (/etc/sudoers.d/neoracer). NoNewPrivileges=yes would stop
+# sudo, so this unit leaves it unset.
+ExecStart=/home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/ros_exec.sh python3 /home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/planner_app.py
+Restart=on-failure
+RestartSec=5
+# The server alone gets the signal: it ends a mission's recording itself, with
+# the SIGINT rosbag2 needs to finish a bag.
+KillMode=mixed
+TimeoutStopSec=25
+Environment=HOME=/home/racecar
+WorkingDirectory=/home/racecar/ros2_ws
+
+[Install]
+WantedBy=multi-user.target

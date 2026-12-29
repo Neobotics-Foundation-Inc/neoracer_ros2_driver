@@ -375,6 +375,9 @@ def _setup_node(controller, monkeypatch, params=None, legacy_tf=False):
         def declare_parameter(self, name, default, *descriptor):
             return SimpleNamespace(value=params.get(name, default))
 
+        def get_parameter(self, name):
+            return SimpleNamespace(value=params.get(name, controller.DEFAULTS[name]))
+
         def create_publisher(self, msg_type, topic, qos):
             self.topics.append(topic)
             return SimpleNamespace(publish=lambda msg: None)
@@ -471,9 +474,10 @@ def _odom_params():
 
 
 def _declared_default(src, key):
+    # A guarded double is declared through its guard; the rest sit in DEFAULTS.
     m = re.search(
         rf"declare_(?:parameter|float_param)\((?:self, )?'{re.escape(key)}', ([^)]+)\)", src
-    )
+    ) or re.search(rf"^    '{re.escape(key)}': ([^,]+),", src, re.M)
     return m and m.group(1)
 
 

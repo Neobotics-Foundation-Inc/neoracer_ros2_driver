@@ -1,20 +1,22 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark" data-app="Web teleop">
+<html lang="en" data-theme="dark" data-app="Web Teleop">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Web Teleop · NeoRacer</title>
-<link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v={{asset}}">
-<script src="/ui/theme.js?v={{asset}}"></script>
-<script src="/ui/battery.js?v={{asset}}" defer></script>
-<script src="/ui/lost.js?v={{asset}}" defer></script>
-<script src="/ui/charts.js?v={{asset}}"></script>
-<script src="/ui/ui.js?v={{asset}}"></script>
-<script src="/ui/api.js?v={{asset}}"></script>
-<script src="/ui/tune.js?v={{asset}}"></script>
-<script src="/ui/logs.js?v={{asset}}"></script>
-<script src="/ui/lidar.js?v={{asset}}"></script>
+<link rel="icon" href="ui/brand/n-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/neoracer.css?v={{asset}}">
+<script src="ui/theme.js?v={{asset}}"></script>
+<script src="ui/battery.js?v={{asset}}" defer></script>
+<script src="ui/driving.js?v={{asset}}" defer></script>
+<script src="ui/lost.js?v={{asset}}" defer></script>
+<script src="ui/charts.js?v={{asset}}"></script>
+<script src="ui/ui.js?v={{asset}}"></script>
+<script src="ui/api.js?v={{asset}}"></script>
+<script src="ui/tune.js?v={{asset}}"></script>
+<script src="ui/logs.js?v={{asset}}"></script>
+<script src="ui/lidar.js?v={{asset}}"></script>
+<script src="ui/joystick.js?v={{asset}}"></script>
 <style>
   /* This page only. The shared pieces are in /ui/neoracer.css. */
   .col { display: flex; flex-direction: column; gap: var(--nr-gap); min-width: 0; }
@@ -31,6 +33,8 @@
   .compass .nr-view { width: 200px; justify-self: center; }
   #compass { width: 200px; height: 200px; }
   .pad { display: grid; grid-template-columns: repeat(3, 84px); grid-template-rows: repeat(3, 84px); gap: 8px; justify-content: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .pad[hidden], #joystick[hidden], #joytoggle[hidden] { display: none; }
+  #joystick { margin: var(--nr-space-3) auto; }
   .pad button { font: 700 28px/1 var(--nr-font-title); border-radius: var(--nr-radius-card); border: 1px solid var(--nr-glass-edge); background: var(--nr-glass-card); color: var(--nr-ink); cursor: pointer; touch-action: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
   .pad button .key { font: 700 12px/1 var(--nr-font-mono); color: var(--nr-ink-2); }
   .pad button.down { background: var(--nr-red); border-color: var(--nr-red); color: var(--nr-ink-on-red); }
@@ -43,8 +47,8 @@
 <body>
 <header class="nr-header">
   <a class="nr-logo" href="/" aria-label="NeoRacer, back to the apps page">
-    <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
-    <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
+    <img class="for-dark" src="ui/brand/neoracer-logo-reversed.svg" alt="">
+    <img class="for-light" src="ui/brand/neoracer-logo.svg" alt="">
   </a>
   <span class="nr-divider"></span>
   <h1 class="nr-title">Web Teleop</h1>
@@ -86,8 +90,8 @@
     <div class="nr-view nr-lidar">
       <canvas id="lidar" width="560" height="560" title="Nose up. Scroll to zoom"></canvas>
       <div class="nr-zoom">
-        <button type="button" class="nr-btn" onclick="lidar.zoom(1 / 1.25)" aria-label="Zoom in"><svg class="nr-icon"><use href="/ui/icons.svg#plus"/></svg></button>
-        <button type="button" class="nr-btn" onclick="lidar.zoom(1.25)" aria-label="Zoom out"><svg class="nr-icon"><use href="/ui/icons.svg#minus"/></svg></button>
+        <button type="button" class="nr-btn" onclick="lidar.zoom(1 / 1.25)" aria-label="Zoom in"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#plus"/></svg></button>
+        <button type="button" class="nr-btn" onclick="lidar.zoom(1.25)" aria-label="Zoom out"><svg class="nr-icon"><use href="ui/icons.svg?v={{asset}}#minus"/></svg></button>
       </div>
       <span class="cap">Range <span id="lidarRange">4.0</span> m</span>
     </div>
@@ -96,7 +100,7 @@
   <div class="col nr-span-4">
     <section class="nr-panel" aria-labelledby="t-encoder">
       <h2 class="nr-panel-title" id="t-encoder">Encoder</h2>
-      <div class="nr-status off" id="state">STOPPED</div>
+      <div class="nr-status off" id="state">Stopped</div>
       <div class="nr-chart chart" id="encChart"></div>
       <div class="nr-legend" id="encLegend"></div>
     </section>
@@ -111,13 +115,17 @@
   </div>
 
   <section class="nr-panel nr-span-8" aria-labelledby="t-drive">
-    <h2 class="nr-panel-title" id="t-drive">Drive</h2>
+    <div class="nr-head">
+      <h2 class="nr-panel-title" id="t-drive">Drive</h2>
+      <label class="switch" id="joytoggle"><input type="checkbox" id="joymode"><span>Joystick mode</span></label>
+    </div>
+    <div id="joystick" hidden></div>
     <div class="pad" id="pad">
       <div></div>
       <button type="button" data-axis="fwd" data-val="1" title="Forward (W)">&#9650;<span class="key">W</span></button>
       <div></div>
       <button type="button" data-axis="turn" data-val="-1" title="Left (A)">&#9664;<span class="key">A</span></button>
-      <div class="mid">WASD<br>or arrows</div>
+      <div class="mid"></div>
       <button type="button" data-axis="turn" data-val="1" title="Right (D)">&#9654;<span class="key">D</span></button>
       <div></div>
       <button type="button" data-axis="fwd" data-val="-1" title="Back (S)">&#9660;<span class="key">S</span></button>
@@ -126,7 +134,7 @@
   </section>
 
   <section class="nr-panel nr-span-4" aria-labelledby="t-tune">
-    <h2 class="nr-panel-title" id="t-tune">Tune</h2>
+    <h2 class="nr-panel-title" id="t-tune">Settings</h2>
     <div id="tuneform"></div>
     <div class="nr-actions">
       <button type="button" class="nr-btn primary small" onclick="saveTune()">Save</button>
@@ -136,7 +144,7 @@
 
   <section class="nr-panel nr-span-8" aria-labelledby="t-battery">
     <h2 class="nr-panel-title" id="t-battery">Battery</h2>
-    <div class="nr-status off" id="battery">No battery reading</div>
+    <div class="nr-status off" id="battery">No reading</div>
     <div class="pair">
       <div><div class="nr-chart chart" id="voltChart"></div><div class="nr-legend" id="voltLegend"></div></div>
       <div><div class="nr-chart chart" id="ampChart"></div><div class="nr-legend" id="ampLegend"></div></div>
@@ -159,7 +167,7 @@
     <h2 class="nr-panel-title" id="t-matrix">Dot matrix</h2>
     <p class="nr-note">The 8x8 panel scrolls the text it was sent and keeps it until something else writes to it.</p>
     <div class="text-row">
-      <input type="text" class="nr-input" id="matrixText" maxlength="255" value="Hello, NeoRacer!" aria-label="Text (show_text)">
+      <input type="text" class="nr-input" id="matrixText" maxlength="255" value="Hello, NeoRacer!" aria-label="Text">
       <button type="button" class="nr-btn primary small" onclick="sendText()">Show text</button>
     </div>
   </section>
@@ -173,8 +181,8 @@ const { $, token, font } = NrUi;
 const { post } = NrApi;
 const { timeChart, legendHtml, recentTicks } = NrCharts;
 const SLIDERS = [
-  { key: 'speed', tip: 'Throttle, 0 to 1', min: 0, max: 1, step: 0.01 },
-  { key: 'angle', tip: 'Steering, 0 to 1. 1 is full lock', min: 0, max: 1, step: 0.01 },
+  { key: 'speed', label: 'Speed', tip: 'Throttle, 0 to 1', min: 0, max: 1, step: 0.01 },
+  { key: 'angle', label: 'Angle', tip: 'Steering, 0 to 1. 1 is full lock', min: 0, max: 1, step: 0.01 },
 ];
 const KEYS = {
   KeyW: ['fwd', 1], ArrowUp: ['fwd', 1], KeyS: ['fwd', -1], ArrowDown: ['fwd', -1],
@@ -185,21 +193,54 @@ const XYZ = [['x', 'a'], ['y', 'b'], ['z', 'c']];
 // ---- driving: whatever is held right now, from any source ----
 // Two holds on different axes give a diagonal; two on one axis cancel to 0.
 const held = new Set();
+// The joystick, while touched, sends its own values instead of the keys'.
+const joy = { active: false, fwd: 0, turn: 0 };
 function command() {
+  if (joy.active) return { fwd: +joy.fwd.toFixed(3), turn: +joy.turn.toFixed(3) };
   const sum = (axis) => [...held].filter((h) => h.startsWith(axis + ':')).reduce((a, h) => a + parseInt(h.split(':')[1]), 0);
   return { fwd: Math.sign(sum('fwd')), turn: Math.sign(sum('turn')) };
 }
 let lastSent = '';
 function sendCmd(force) {
   const c = command(), s = JSON.stringify(c);
-  if (s !== lastSent || force) { lastSent = s; post('/cmd', c); }
+  if (s !== lastSent || force) { lastSent = s; post('cmd', c); }
   for (const b of document.querySelectorAll('#pad button')) b.classList.toggle('down', held.has(`${b.dataset.axis}:${b.dataset.val}`));
 }
 function press(axis, val) { held.add(`${axis}:${val}`); sendCmd(false); }
 function release_(axis, val) { held.delete(`${axis}:${val}`); sendCmd(false); }
 function releaseAll() { held.clear(); sendCmd(true); }
 // The service drops a command older than cmd_timeout, so repeat while held.
-setInterval(() => { if (held.size) sendCmd(true); }, 100);
+setInterval(() => { if (held.size || joy.active) sendCmd(true); }, 100);
+
+// Touch-first screens get the joystick only; others the pad, with a toggle.
+const JOY_KEY = 'nr-teleop-joystick';
+const touchFirst = window.matchMedia('(pointer: coarse)').matches;
+const joystick = NrJoystick.mount($('joystick'), {
+  size: 180,
+  onMove: (x, y) => {
+    joy.active = x !== 0 || y !== 0;
+    joy.fwd = y;
+    joy.turn = x;
+    sendCmd(!joy.active);
+  },
+});
+function setJoystickMode(on) {
+  joystick.stop();
+  $('joystick').hidden = !on;
+  $('pad').hidden = on;
+  try { localStorage.setItem(JOY_KEY, on ? '1' : '0'); } catch (e) { /* private window */ }
+}
+if (touchFirst) {
+  $('joytoggle').hidden = true;
+  $('joystick').hidden = false;
+  $('pad').hidden = true;
+} else {
+  let saved = '0';
+  try { saved = localStorage.getItem(JOY_KEY) || '0'; } catch (e) { /* private window */ }
+  $('joymode').checked = saved === '1';
+  setJoystickMode(saved === '1');
+  $('joymode').addEventListener('change', () => setJoystickMode($('joymode').checked));
+}
 const typing = (e) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName);
 document.addEventListener('keydown', (e) => {
   if (e.repeat || !(e.code in KEYS) || typing(e)) return;
@@ -218,16 +259,16 @@ for (const b of document.querySelectorAll('#pad button')) {
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, () => release_(axis, val));
   b.addEventListener('contextmenu', (e) => e.preventDefault());
 }
-function stopCar() { releaseAll(); post('/params', { speed: 0 }); }
-function reset() { post('/load'); }
-function saveTune() { post('/save').then(() => NrUi.toast('Saved to the car profile.')); }
-function loadTune() { post('/load').then(() => NrUi.toast('Loaded.')); }
+function stopCar() { releaseAll(); post('params', { speed: 0 }); }
+function reset() { post('load'); }
+function saveTune() { post('save').then(() => NrUi.toast('Saved to the car profile.')); }
+function loadTune() { post('load'); }
 
 // ---- tune ----
 const form = NrTune.sliders($('tuneform'), SLIDERS);
 
 // ---- camera ----
-NrUi.frames($('color'), '/frame', 120);
+NrUi.frames($('color'), 'frame', 120);
 
 // ---- detections: boxes arrive as fractions of the frame ----
 // Boxes are red with white names in both themes: they sit on the photo.
@@ -278,7 +319,7 @@ function drawCompass(heading) {
 }
 
 // ---- dot matrix: text only on the NeoRacer's 8x8 panel ----
-function sendText() { post('/text', { text: $('matrixText').value }).then(() => NrUi.toast('Sent to the dot matrix.')); }
+function sendText() { post('text', { text: $('matrixText').value }).then(() => NrUi.toast('Sent to the dot matrix.')); }
 
 // ---- charts ----
 // Battery arrives at 1 Hz; keep the last minute in the page.
@@ -297,12 +338,12 @@ function drawCharts(d) {
   ];
   timeChart($('encChart'), t0, now, enc, ticks, { ...opts, fixed: { r: [-1, 1] }, marks: d.marks });
   setLegend('encLegend', [{ name: 'Encoder (m/s, left)', style: 'a' }, { name: 'Throttle (-1 to 1, right)', style: 'b' }]);
-  timeChart($('accChart'), t0, now, xyzSeries(sense, 1, 'm/s2', 2), ticks, opts);
-  setLegend('accLegend', [{ name: 'Linear acceleration (m/s2):', style: null }, ...XYZ.map(([n, s]) => ({ name: n, style: s }))]);
+  timeChart($('accChart'), t0, now, xyzSeries(sense, 1, 'm/s\u00b2', 2), ticks, opts);
+  setLegend('accLegend', [{ name: 'Linear acceleration (m/s\u00b2):', style: null }, ...XYZ.map(([n, s]) => ({ name: n, style: s }))]);
   timeChart($('gyroChart'), t0, now, xyzSeries(sense, 4, 'rad/s', 3), ticks, opts);
   setLegend('gyroLegend', [{ name: 'Angular velocity (rad/s):', style: null }, ...XYZ.map(([n, s]) => ({ name: n, style: s }))]);
-  timeChart($('magChart'), t0, now, xyzSeries(sense, 7, 'uT', 1), ticks, opts);
-  setLegend('magLegend', [{ name: 'Magnetic field (uT):', style: null }, ...XYZ.map(([n, s]) => ({ name: n, style: s }))]);
+  timeChart($('magChart'), t0, now, xyzSeries(sense, 7, '\u00b5T', 1), ticks, opts);
+  setLegend('magLegend', [{ name: 'Magnetic field (\u00b5T):', style: null }, ...XYZ.map(([n, s]) => ({ name: n, style: s }))]);
   if (d.volts !== undefined && d.volts !== null && (!battery.length || battery[battery.length - 1][0] < now - 0.9)) {
     battery.push([now, d.volts, d.amps]);
     while (battery.length && battery[0][0] < now - BATTERY_S) battery.shift();
@@ -339,42 +380,43 @@ function beat(ok) {
 }
 
 // ---- state ----
-const WORDS = { '1': 'FORWARD', '-1': 'BACK' }, TURNS = { '1': 'RIGHT', '-1': 'LEFT' };
+const WORDS = { '1': 'forward', '-1': 'back' }, TURNS = { '1': 'right', '-1': 'left' };
 const fmt = (v) => v.map((n) => (n >= 0 ? ' ' : '') + n.toFixed(3)).join('  ');
-NrApi.poll('/state', 120, (d) => {
+NrApi.poll('state', 120, (d) => {
   beat(true);
   $('thr').textContent = d.speed_cmd;
   $('steer').textContent = d.steer;
   $('enc').textContent = d.enc_speed;
   $('fps').textContent = d.cam_fps;
-  $('res').textContent = d.res[0] ? `${d.res[0]}x${d.res[1]}` : 'none';
+  $('res').textContent = d.res[0] ? `${d.res[0]}x${d.res[1]}` : '-';
 
   DET.boxes = d.dets || [];
   detToggle.disabled = !d.params.detections_topic;
   $('detswitch').title = !d.params.detections_topic
     ? 'No detector set up'
-    : !d.det_ok ? 'No detections. Turn detections on from the apps page (inference is off at boot)'
-      : `${d.dets.length} detection(s) at ${d.det_fps} Hz`;
+    : !d.det_ok ? 'No detections. Turn detections on from the apps page'
+      : `${d.dets.length} detection${d.dets.length === 1 ? '' : 's'} at ${d.det_fps} Hz`;
   drawOverlay();
 
   const box = $('state');
-  const words = [WORDS[d.fwd], TURNS[d.turn]].filter(Boolean).join(' ');
-  box.textContent = d.timed_out ? 'TIMED OUT' : (words || 'STOPPED');
+  let words = [WORDS[d.fwd], TURNS[d.turn]].filter(Boolean).join(' ');
+  words = words && words[0].toUpperCase() + words.slice(1);
+  box.textContent = d.timed_out ? 'Timed out' : (words || 'Stopped');
   box.className = 'nr-status ' + (d.timed_out ? 'warn' : (words ? 'ok' : 'off'));
-  box.title = d.timed_out ? `No command for ${d.params.cmd_timeout} s. Driving zero`
+  box.title = d.timed_out ? `No command for ${d.params.cmd_timeout} s`
     : d.params.speed === 0 ? 'Speed is 0' : `Measured ${d.enc_speed} m/s`;
 
   form.sync(d.params);
   drawLidar(d.scan);
   drawCharts(d);
   const volts = d.volts === undefined || d.volts === null ? null : d.volts;
-  $('battery').textContent = volts === null ? 'No battery reading'
+  $('battery').textContent = volts === null ? 'No reading'
     : (d.amps === null || d.amps === undefined) ? `${volts.toFixed(2)} V` : `${volts.toFixed(2)} V · ${d.amps.toFixed(2)} A`;
   $('battery').className = 'nr-status ' + (volts === null ? 'warn' : 'info');
   if (d.accel) $('imu').textContent = `accel ${fmt(d.accel)}\ngyro  ${fmt(d.gyro)}`;
   if (d.mag) {
     const norm = Math.hypot(...d.mag);
-    $('mag').textContent = `field ${d.mag.map((v) => v.toFixed(2)).join('  ')} uT  |B| ${norm.toFixed(2)}\nheading ${d.heading.toFixed(1)} deg`;
+    $('mag').textContent = `field ${d.mag.map((v) => v.toFixed(2)).join('  ')} \u00b5T  |B| ${norm.toFixed(2)}\nheading ${d.heading.toFixed(1)} deg`;
     drawCompass(d.heading);
   }
 }, () => beat(false));

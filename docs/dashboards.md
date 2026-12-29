@@ -42,9 +42,12 @@ Each dashboard is an entry in `config/apps.yaml` with its `dir` and `script`;
 its unit is rendered from `scripts/dashboards/neoracer-app.service.in`.
 
 Every page loads the shared NeoRacer styles, fonts, logos, charts and theme
-from `/ui/`, which each server answers through `scripts/webui.py`. Each page
+from `ui/`, which each server answers through `scripts/webui.py`; the links
+are relative, and `webui.AppHandler.page` puts `<base href>` and `route.js`
+first in the head, so a page works at `http://<car>/<name>/` through nginx and
+on its own port. Each page
 has the Dark and Light themes, `lost.js` covers a page whose server has
-stopped with a link back to the apps page on 8080, and `battery.js` asks that
+stopped with a link back to the apps page, and `battery.js` asks that
 page for the battery guard's level and shows its banner while the battery is
 low. Web teleop, wall follow and smart follow draw the lidar with `lidar.js`,
 one top-down view with the car in the middle, nose up, rings every meter and
@@ -62,13 +65,19 @@ dashboard. In wallfollow, smartfollow, linefollow and pursuit the steering on
 `/drive` is 0 while the speed slider that governs the published speed is at
 0, so the servo holds still until the car is asked to move; the page's
 overlay, chart and log keep the controller's own command, so a car on a
-stand still shows its numbers. In webteleop, linefollow and wallfollow the
-cap, the sign and that rule live in `labkit.drive_msg` (`clamp_speed`,
-`MAX_SPEED`); webteleop passes `reverse=True` for its back button, the other
-two pass `stopped`. The NeoRacer mux forwards `/drive` with no software deadman; the
-handset's mode switch is the physical gate, and every shipped yaml has its
-speed at 0.0. With the handset off or out of range the ESP32 follows `/drive`
-too, so the handset stays on while a dashboard drives.
+stand still shows its numbers. In the six driving dashboards the cap, the
+sign and that rule live in `labkit.drive_msg` (`clamp_speed`, `MAX_SPEED`);
+webteleop passes `reverse=True` for its back button, the others pass
+`stopped`. Each of the six dashboards that publish `/drive`
+(webteleop, linefollow, wallfollow, pursuit, smartfollow and eps) builds its
+gate once with `labkit.drive_gate(<id>)` and calls its `allow(moving)` before
+every publish (`neoracer_ros2_driver/drive_lease.py`). One source publishes
+`/drive` at a time. The app takes the lease when it starts and holds it while
+it runs. Its page says "X is driving." (`scripts/web/driving.js`) while
+another source holds it. The NeoRacer mux forwards `/drive` with no software
+deadman; the handset's mode switch is the physical gate, and every shipped
+yaml has its speed at 0.0. With the handset off or out of range the ESP32
+follows `/drive` too, so the handset stays on while a dashboard drives.
 
 The handler is a `webui.AppHandler` and `main` ends in `webui.serve()`
 (`scripts/webui.py`, the same for every app): HTTP/1.1 keep-alive, the
@@ -92,9 +101,11 @@ Logs section). Web teleop, line follow, wall follow, camera label, pursuit,
 smart follow and eps run on it.
 A page keeps its grid columns and what only it draws. Every page also gets
 the footer (`footer.js`: NeoRacer OS, the driver version, and the board's
-firmware version from the 8080 page's `/api/about` once the controller has
+firmware version from the home page's `/api/about` once the controller has
 read it) and the home shortcut (`home.js`: the logo closes the tab, or loads
-the 8080 page) from `webui.read_page`, so no page links them.
+the home page) from `webui.read_page`, so no page links them. Both reach the
+home page through `NrRoute.app('home', ...)`, at the address the page was
+opened on.
 
 ## Tuning and logs
 
@@ -171,7 +182,9 @@ laser transform on `/tf_static`.
 port, folder and script for `@NAME@`, `@PORT@`, `@DIR@` and `@SCRIPT@`, and
 installs it to `/etc/systemd/system/`. The renderer checks for every token
 and `Environment=HOME=` first and does not install a template that has
-changed shape. Like the 8080, 8088 and 8091 units, a rendered unit names
+changed shape. A rendered unit starts through `scripts/ros_exec.sh`, which
+sources ROS 2 Humble and the workspace. Like the 8080, 8088, 8090 and 8091 units, a
+rendered unit names
 `neoracer-data.service` in `Wants` and `After` and reads
 `/run/racecar/environment`, so the data root is known when the dashboard
 starts. A first install is stopped and disabled; an installed unit keeps its
@@ -204,7 +217,10 @@ a hard-coded port or unit list is a bug.
    registry tests in `test_apps.py` and the asset and page-kit tests in
    `test_webui.py` cover the rest.
 5. A lab dashboard: `labkit.Tuning` and `labkit.RunLog` with the app's lock,
-   `labkit.drive_msg` for every `/drive` message.
+   `labkit.drive_msg` for every `/drive` message, and a gate built once with
+   `labkit.drive_gate(<id>)`. Publish only when the gate's `allow(moving)`
+   returns True. The page loads `driving.js` (`test/test_drive_lease.py` lists
+   every `/drive` publisher).
 6. Page: link `neoracer.css`, `theme.js`, `ui.js`, `api.js` and what it uses
    of `charts.js`, `tune.js`, `logs.js`, `lidar.js`, `lost.js` and
    `battery.js` as `/ui/<file>?v={{asset}}`; set `data-app` on `<html>`;
@@ -263,8 +279,9 @@ what you need, you can delete it.
 
 ## webteleop
 
-Drive from buttons or the keyboard, with the camera, the lidar, the encoder,
-the IMU, the battery and the compass in view, and a text box for the dot
+Drive from buttons, the keyboard, or a joystick (phones and tablets, or
+Joystick mode on a laptop), with the camera, the lidar, the encoder, the
+IMU, the battery and the compass in view, and a text box for the dot
 matrix.
 
 ```

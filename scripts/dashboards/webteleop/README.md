@@ -34,7 +34,7 @@ Saved tuning goes to the car profile, `~/.config/racecar/dashboards/teleop.yaml`
 The browser keeps a set of what is held: each pad button under a pointer or finger, each of the eight keys that is down. That set collapses to two axes, forward/back and left/right, each -1, 0, or +1, and the pair is posted to the service as one command on every change and every 100 ms while anything is held. Forward and left pressed together are therefore one command, applied at the same instant; forward and back together cancel to 0.
 
 ```
-buttons / keys --> held set --> {fwd, turn} --> POST /cmd (on change, 10 Hz while held)
+buttons / keys / joystick --> {fwd, turn} --> POST /cmd (on change, 10 Hz while held)
                                                         |
         throttle = fwd  * speed                         v
         steering = turn * angle          /drive at 15 Hz from a timer
@@ -45,6 +45,8 @@ buttons / keys --> held set --> {fwd, turn} --> POST /cmd (on change, 10 Hz whil
 `/drive` comes from a timer, not from the browser's posts, so the mux never sees a gap. A command older than `cmd_timeout` counts as released: a closed tab, a dropped link, or a page that lost focus with a key down all coast to zero instead of driving the last command forever. The browser also releases everything on its own when the window loses focus or the tab is hidden, so the timeout is the backstop rather than the first line.
 
 Keys: W, A, S, D or the arrow keys. Key auto-repeat is ignored; a key drives from its keydown to its keyup. Keys are read anywhere on the page except inside a slider or the log picker.
+
+Joystick (`scripts/web/joystick.js`): on a phone or tablet the Drive card shows a joystick instead of the pad; on a laptop, Joystick mode in the card's header swaps them, and the browser remembers the choice. Up and down set the throttle, left and right the steering, both in proportion to the push and both linear, after a dead zone of 10% of the reach. `fwd` and `turn` then carry any value from -1 to 1, still scaled by the speed and angle sliders. Releasing the knob, a cancelled touch, a hidden page or a lost focus centers it and stops the car. The keys drive in both modes.
 
 ## Dashboard
 
@@ -58,7 +60,7 @@ car's ROS topics:
 - Lidar: scan points around the car, nose up, rings every meter. Scroll or
   use + and - to zoom. 0 degrees is the nose; see `docs/dashboards.md`,
   "Lidar convention", in the driver.
-- Encoder: a state box (STOPPED, FORWARD LEFT, TIMED OUT, and so on) and the
+- Encoder: a state box (Stopped, Forward left, Timed out, and so on) and the
   last 10 s of measured speed (m/s, left axis) against the commanded throttle
   (-1 to 1, right axis), with dashed lines at slider changes.
 - IMU: linear acceleration and angular velocity over 10 s, x, y and z, from
@@ -99,12 +101,12 @@ Save rewrites the numbers in place, so the comments in the yaml survive, and app
 
 ## Known conflicts on the car
 
-Anything else publishing /drive will fight this service at the mux and the car will sit still or stutter:
+One source publishes /drive at a time: the drive lease (`neoracer_ros2_driver/drive_lease.py`). This service takes the lease when it starts and holds it while it runs. Started while another source holds it, it publishes nothing and the page says "X is driving." until that source lets go. While this service runs, the mux drops a student program's commands.
 
-- The wallfollow, pursuit, eps, smartfollow, and linefollow dashboards all publish /drive. Stop them before starting this one: `racecar service stop wallfollow`, and the same for the others.
-- A leftover Jupyter kernel that ever created a racecar object keeps publishing /drive. Restart the jupyter service to clear them.
+- The wallfollow, pursuit, eps, smartfollow, and linefollow dashboards all publish /drive. Starting this one from the 8080 page or with `racecar service start webteleop` stops the one that is running first.
+- A leftover Jupyter kernel that ever created a racecar object keeps publishing /drive, and the 8080 page holds the lease for it as Program. Shut the kernel down, or restart the jupyter service to clear them.
 
-Check with: `ros2 topic info -v /drive` (there should be exactly one publisher: webteleop).
+Check with `racecar status`: the `driving` row under services names the holder, and `ros2 topic info -v /drive` lists the publishers.
 
 The camera and the lidar are read directly, so the driver's inference node does not need to be running, except for the Detections overlay. camlabel reads the same camera topic and does not publish /drive, so it can run alongside.
 

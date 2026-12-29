@@ -28,8 +28,11 @@ import threading
 import time
 from typing import Any
 
+import expected
 import numpy as np
-from neoracer_ros2_driver import car_profile
+from neoracer_ros2_driver import car_profile, term
+from neoracer_ros2_driver.term import paint
+import progress
 import rclpy
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
@@ -53,6 +56,10 @@ DEADMAN = (
 )
 FIRST_MESSAGE_TIMEOUT = 15.0
 PROGRESS_INTERVAL = 5.0
+# Collection progress for the Calibration page: how often, and the window of
+# the stillness reading.
+LIVE_INTERVAL = 0.25
+STILL_WINDOW = 0.5
 
 
 def install_config_dir() -> Path | None:
@@ -108,6 +115,7 @@ def write_local_yaml(
     `params` sets them, so a tool that calibrates in steps can write each step.
     The file it replaces is kept under the profile's history/.
     """
+    progress.emit('result', values=expected.require(params))
     stamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     header = f'# Per-car calibration from {tool}, {stamp}.\n'
     return [car_profile.write_params(name, node, params, header, merge)]
@@ -120,6 +128,7 @@ def update_local_values(name: str, values: dict[str, float], tool: str) -> list[
     For plain key: value files such as frames.yaml, which several tools write
     into (not ROS parameter files).
     """
+    progress.emit('result', values=expected.require(values))
     stamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     header = f'# Per-car values; last written by {tool}, {stamp}.\n'
     return [car_profile.write_values(name, values, header)]
@@ -134,7 +143,7 @@ def backup_reminder(paths: list[Path]) -> str:
     """
     lines = [f'Wrote {p}' for p in paths]
     if paths and not os.environ.get(SESSION_ENV):
-        lines.append('Apply it: racecar service restart teleop (no rebuild needed).')
+        lines.append('Apply it: racecar service restart teleop')
     return '\n'.join(lines)
 
 
@@ -154,6 +163,8 @@ def node_params(cal_name: str, node: str, config_dir: Path | None = None) -> dic
 # ---------------------------------------------------------------------------
 
 STATUS_ORDER = ('INFO', 'PASS', 'WARN', 'FAIL')
+# Printed marks, as in racecar status (scripts/diagnose.py MARK).
+MARK = {'PASS': '[ OK ]', 'WARN': '[WARN]', 'FAIL': '[FAIL]', 'INFO': '[INFO]'}
 
 
 @dataclass(frozen=True)
@@ -173,30 +184,15 @@ def overall(criteria: list[Criterion]) -> str:
     return max(judged, key=STATUS_ORDER.index) if judged else 'PASS'
 
 
-# Same colors and opt-outs as `racecar status` (scripts/diagnose.py).
-ANSI = {'PASS': '32', 'WARN': '33', 'FAIL': '31'}
-
-
 def use_color() -> bool:
     """
     Color only an interactive terminal; NO_COLOR (no-color.org) opts out.
 
     The prompts go to stdout and the ROS log lines, which carry the headers,
-    blocks and verdicts, to stderr, so both must be the terminal.
+    blocks and verdicts, to stderr, so both must be the terminal. term.use_color
+    reads stdout, as `racecar status` does, with the same opt-outs.
     """
-    return (
-        sys.stdout.isatty()
-        and sys.stderr.isatty()
-        and 'NO_COLOR' not in os.environ
-        and os.environ.get('TERM', '') != 'dumb'
-    )
-
-
-def paint(text: str, status: str, color: bool, bold: bool = False) -> str:
-    code = ANSI.get(status)
-    if not color or code is None:
-        return text
-    return f'\033[{"1;" if bold else ""}{code}m{text}\033[0m'
+    return term.use_color() and sys.stderr.isatty()
 
 
 # The guided output: a header per step, numbered action blocks, `>>` prompts,
@@ -268,10 +264,10 @@ def criteria_lines(
     """Render criteria as aligned table lines, advice on its own line below a WARN or FAIL."""
     lines = []
     for c in criteria:
-        status = paint(f'{c.status:5s}', c.status, color)
-        lines.append(f'{indent}{status} {c.name:18s} {c.measured:28s} {c.limit}'.rstrip())
+        mark = paint(MARK.get(c.status, c.status), c.status, color)
+        lines.append(f'{indent}{mark} {c.name:18s} {c.measured:28s} {c.limit}'.rstrip())
         if c.advice and c.status in ('WARN', 'FAIL'):
-            lines.append(f'{indent}      -> {c.advice}')
+            lines.append(f'{indent}       {c.advice}')
     return lines
 
 
@@ -320,8 +316,8 @@ def read_prompt(text: str) -> str:
     return read_line(prompt_text(text))
 
 
-STEP_PROMPT = 'Press Enter to run this step, or s to skip it: '
-STEP_PROMPT_BACK = 'Press Enter to run this step, s to skip it, or b to redo the previous step: '
+STEP_PROMPT = 'Press Enter to run, s to skip, and q to stop: '
+STEP_PROMPT_BACK = 'Press Enter to run, s to skip, b to go back a step, and q to stop: '
 
 
 def step_prompt(index: int) -> str:
@@ -339,15 +335,19 @@ def run_sequence(
     """
     Run steps 0..count-1 in order; return {index: result} for the steps that ran.
 
-    At each step's prompt Enter runs it, s skips it (when allowed), and b goes
-    back to the previous step and discards its result. A step whose run
-    returns None (stopped, or a failed measurement) is offered again.
+    At each step's prompt Enter runs it, s skips it (when allowed), b goes
+    back to the previous step and discards its result, and q ends the
+    sequence, returning the results so far. A step whose run returns None
+    (stopped, or a failed measurement) is offered again.
     """
     results: dict[int, Any] = {}
     i = 0
     while i < count:
         show(i)
+        progress.emit('stage', index=i, total=count)
         answer = read_prompt(prompt(i)).strip().lower()
+        if answer == 'q':
+            break
         if answer == 'b':
             if i > 0:
                 i -= 1
@@ -368,6 +368,13 @@ def run_sequence(
 def mean_vector(samples: list[list[float]]) -> list[float]:
     """Return the per-axis mean of a list of 3-vectors."""
     return [float(v) for v in np.asarray(samples, dtype=float).mean(axis=0)]
+
+
+def still_reading(recent: list[Any]) -> list[float]:
+    """Return the spread of recent samples when they are short vectors (odometry), else []."""
+    if not recent or not isinstance(recent[0], list | tuple) or len(recent[0]) > 9:
+        return []
+    return progress.spread([list(map(float, s)) for s in recent])
 
 
 class CalibratorNode(Node):
@@ -418,6 +425,7 @@ class CalibratorNode(Node):
         self._collecting = True
         start = time.monotonic()
         next_report = start + PROGRESS_INTERVAL
+        next_live = start
         while (now := time.monotonic()) - start < duration:
             if now >= next_report:
                 with self._lock:
@@ -427,7 +435,17 @@ class CalibratorNode(Node):
                     status_line(f'{description}: {remaining:.0f} seconds left, {n} samples')
                 )
                 next_report += PROGRESS_INTERVAL
-            time.sleep(0.1)
+            if progress.enabled() and now >= next_live:
+                with self._lock:
+                    n = len(self._samples)
+                    window = max(1, int(n / max(now - start, 1e-3) * STILL_WINDOW))
+                    recent = self._samples[-window:]
+                progress.emit(
+                    'collect', label=description, elapsed=round(now - start, 2),
+                    duration=duration, samples=n, still=still_reading(recent),
+                )  # fmt: skip
+                next_live += LIVE_INTERVAL
+            time.sleep(0.05)
         self._collecting = False
         with self._lock:
             samples = list(self._samples)
@@ -462,3 +480,9 @@ def spin_until_done(node: CalibratorNode) -> int:
         node.destroy_node()
         rclpy.try_shutdown()
     return result[0]
+
+
+def run_calibrator(factory: Callable[[], CalibratorNode]) -> int:
+    """Start rclpy, build the tool's node, and run it to the end (spin_until_done)."""
+    rclpy.init()
+    return spin_until_done(factory())

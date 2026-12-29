@@ -41,6 +41,7 @@ PHASE_SCRIPTS = [
     'setup_ml.sh',
     'setup_jupyter.sh',
     'setup_services.sh',
+    'setup_web.sh',
 ]
 ORCHESTRATOR = 'setup_all.sh'
 # setup_services.sh runs it, so setup_all.sh does not name it.
@@ -71,10 +72,20 @@ PY_ENTRY_POINTS = [
 ]
 
 # Enabled at boot.
-BOOT_UNITS = ['data', 'teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'battery-guard']
+BOOT_UNITS = [
+    'data',
+    'teleop',
+    'watchdog',
+    'dashboard',
+    'jupyter',
+    'mapview',
+    'profile',
+    'files',
+    'battery-guard',
+]
 # Installed, started on demand: autonomy by `racecar map`, the terminal app by
-# its tile on the 8080 page.
-ON_DEMAND_UNITS = ['autonomy', 'terminal']
+# its tile on the 8080 page, the Planner by its tile or `racecar nav mission run`.
+ON_DEMAND_UNITS = ['autonomy', 'terminal', 'planner']
 LAB_UNITS = ['wallfollow', 'camlabel', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop']
 # Started and stopped with no password. neoracer-data is a oneshot that runs
 # only at boot.
@@ -84,6 +95,8 @@ SUDO_UNITS = [
     'dashboard',
     'jupyter',
     'mapview',
+    'profile',
+    'files',
     'battery-guard',
     'autonomy',
     'terminal',
@@ -219,10 +232,10 @@ class TestOneShotSetup:
 
     def test_network_installs_are_pinned(self):
         assert 'LAKI_PIN="${LAKI_PIN:-v' in read('setup_workspace.sh')
-        jupyter = read('setup_jupyter.sh')
-        pin = re.search(r'LIB_PIN="\$\{LIB_PIN:-([^}]+)\}"', jupyter)
-        assert pin and pin.group(1) != 'main', 'the student library must be pinned to a tag'
-        assert '--branch "$LIB_PIN"' in jupyter
+        pin = yaml.safe_load((ROOT / 'config' / 'student_library.yaml').read_text())
+        for repo in ('library', 'labs'):
+            assert pin[repo]['repo'].startswith('https://github.com/Neobotics-Foundation-Inc/')
+            assert re.fullmatch(r'v\d+\.\d+\.\d+-neobotics', pin[repo]['tag']), repo
         for pin in ('ruff==0.16.8', 'black==26.5.1', 'mypy==2.3.1'):
             assert pin in read('setup_dev_tools.sh')
 
@@ -251,19 +264,10 @@ class TestOneShotSetup:
         loop = re.search(r'for subsystem in ([a-z0-9_ ]+); do', text)
         assert loop and matched <= set(loop.group(1).split()), matched
 
-    def test_a_missing_library_pin_says_so(self):
-        # The tag is made when the library release merges; until then the
-        # clone fails, and setup names the override.
-        text = read('setup_jupyter.sh')
-        clone = 'if ! git clone --depth 1 --branch "$LIB_PIN" "$LIB_REPO" "$TMP/lib"; then'
-        assert clone in text
-        assert 'set LIB_PIN' in text.split(clone, 1)[1].split('\nfi\n', 1)[0]
-
     def test_every_boot_unit_is_a_status_row(self):
-        text = read('diagnose.py')
-        rows = text.split('SERVICE_UNITS = (', 1)[1].split(')', 1)[0]
+        diag = load_script('diagnose')
         for unit in BOOT_UNITS:
-            assert f"'neoracer-{unit}'" in rows, unit
+            assert f'neoracer-{unit}' in diag.SERVICE_UNITS, unit
 
     def test_tool_completion_names_every_unit(self):
         text = read('racecar-tool.sh')
@@ -294,7 +298,7 @@ class TestRerunOnASetUpCar:
         assert 'if [[ -L "$link" ]]; then' in text
         remove = text.index('sudo rm -f "$link"')
         assert text.index('sudo systemctl stop "$svc"') < remove
-        assert remove < text.index('sudo install -m 0644 "$src" "$dst"')
+        assert remove < text.index('install_if_changed "$src" "$dst" 0644')
 
     def test_local_yaml_is_not_installed(self):
         # Per-car files from before the car profile; profile migrate moves them.
@@ -312,9 +316,10 @@ class TestRerunOnASetUpCar:
 
 
 SERVICES_SUDO = r"""#!/bin/bash
-# Stub: an install or a removal in RACECAR_SYSTEMD_DIR runs; every other call
-# is logged. Enabling the unit named in RC_ENABLE_FAILS fails.
-if [[ ("$1" == install || "$1" == rm) && "${!#}" == "$RACECAR_SYSTEMD_DIR"/* ]]; then
+# Stub: an install, a removal or a comparison in RACECAR_SYSTEMD_DIR runs;
+# every other call is logged. Enabling the unit named in RC_ENABLE_FAILS fails.
+case "$1" in install|rm|cmp) in_units=1 ;; *) in_units=0 ;; esac
+if [[ $in_units == 1 && "${!#}" == "$RACECAR_SYSTEMD_DIR"/* ]]; then
     exec "$@"
 fi
 echo "sudo $*" >> "$RC_LOG"
@@ -427,242 +432,63 @@ class TestEnableState:
         assert enabled == ['neoracer-mapview.service', *after]
 
 
-JUPYTER_GIT = r"""#!/bin/bash
-# Stub: `git clone` makes a one-file library or labs tree at its last
-# argument, and every call is logged. A clone of a repository named in
-# RC_CLONE_FAILS fails.
-echo "git $*" >> "$RC_LOG"
-[[ "$1" == clone ]] || exit 0
-repo="${@: -2:1}"
-dest="${!#}"
-for name in ${RC_CLONE_FAILS:-}; do
-    if [[ "$repo" == */"$name" ]]; then exit 128; fi
-done
-mkdir -p "$dest/.git"
-case "$repo" in
-    */racecar-neo-library)
-        mkdir -p "$dest/library"
-        echo '# library from the pin' > "$dest/library/racecar_core.py" ;;
-    */neoracer-labs)
-        mkdir -p "$dest/lab_a"
-        echo '# shipped lab' > "$dest/lab_a/lab_a.py" ;;
-esac
-"""
-JUPYTER_MKTEMP = """#!/bin/bash
-# Stub: `mktemp -d` makes its folder under TMPDIR, as GNU mktemp does on the
-# car. The Mac's mktemp ignores TMPDIR.
-exec {mktemp} -d "$TMPDIR/tmp.XXXXXXXXXX"
-"""
-LABS_KEPT = "Labs left unchanged. Run 'racecar update --labs' to refresh them."
-
-
-class TestStudentLibraryAndLabs:
+class TestStudentLibraryInstall:
     """
-    setup_jupyter.sh replaces the library on every run and copies the labs only when asked.
+    setup_jupyter.sh hands the library and the labs to scripts/student_library.py.
 
-    The part of the script from its "Student library + labs." banner to the
-    end runs on its own, against a stub git, a temporary HOME and a temporary
-    TMPDIR. A run on a car never fetches anything, installs a pip package, or
-    touches the car's own labs, library or data root.
+    The part of the script from its student library comment to the end runs
+    on its own against a stub sudo and a stub python3 that logs its
+    arguments, so a run on a car fetches nothing and touches no folder.
     """
 
     def run(self, tmp_path, **env_extra):
         text = read('setup_jupyter.sh')
-        assert 'JUPYTER_WS="$USER_HOME/jupyter_ws"' in text
-        part = text.split('\n# Student library + labs.\n', 1)[1]
+        marker = '\n# The student library and labs'
+        part = text.split(marker, 1)[1]
         script = tmp_path / 'student_side.sh'
-        script.write_text('#!/bin/bash\nset -eo pipefail\nJUPYTER_WS="$HOME/jupyter_ws"\n' + part)
-        stubs = self.stubs(tmp_path)
-        (tmp_path / 'tmp').mkdir(exist_ok=True)
+        script.write_text(f'#!/bin/bash\nset -eo pipefail\nUSER_NAME=racecar\n{marker}{part}')
+        stubs = tmp_path / 'bin'
+        stubs.mkdir()
+        (stubs / 'sudo').write_text(
+            '#!/bin/bash\n# Stub: drops -u <user> and runs the command.\n'
+            '[[ "$1" == -u ]] && shift 2\nexec "$@"\n'
+        )
+        (stubs / 'python3').write_text(
+            '#!/bin/bash\necho "python3 $*" >> "$RC_LOG"\nexit "${RC_INSTALL_RC:-0}"\n'
+        )
+        for stub in stubs.iterdir():
+            stub.chmod(0o755)
         log = tmp_path / 'calls.log'
         log.write_text('')
-        skip = ('RACECAR_LABS_REFRESH', 'LIB_REPO', 'LIB_PIN', 'LABS_REPO', 'LABS_PIN')
-        env = {k: v for k, v in os.environ.items() if k not in skip}
-        env.update(
-            {
-                'HOME': str(self.home(tmp_path)),
-                'PATH': f'{stubs}:{os.environ["PATH"]}',
-                'PYTHONUSERBASE': str(self.home(tmp_path) / '.local'),
-                'RC_LOG': str(log),
-                'TMPDIR': str(tmp_path / 'tmp'),
-                **env_extra,
-            }
-        )
+        env = {k: v for k, v in os.environ.items() if k != 'RACECAR_LABS_REFRESH'}
+        env.update({'PATH': f'{stubs}:{os.environ["PATH"]}', 'RC_LOG': str(log), **env_extra})
         result = subprocess.run(
             ['bash', str(script)], capture_output=True, text=True, timeout=30, env=env
         )
         return result, log.read_text().splitlines()
 
-    def stubs(self, tmp_path):
-        stubs = tmp_path / 'bin'
-        if not stubs.exists():
-            stubs.mkdir()
-            (stubs / 'git').write_text(JUPYTER_GIT)
-            (stubs / 'mktemp').write_text(
-                JUPYTER_MKTEMP.format(mktemp=shlex.quote(shutil.which('mktemp')))
-            )
-            for name in ('git', 'mktemp'):
-                (stubs / name).chmod(0o755)
-            (stubs / 'python3').symlink_to(sys.executable)
-        return stubs
-
-    def home(self, tmp_path):
-        home = tmp_path / 'home'
-        home.mkdir(exist_ok=True)
-        return home
-
-    def neo(self, tmp_path):
-        return self.home(tmp_path) / 'jupyter_ws' / 'neoracer-os'
-
-    def pth(self, tmp_path):
-        out = subprocess.run(
-            [sys.executable, '-c', 'import site; print(site.getusersitepackages())'],
-            capture_output=True,
-            text=True,
-            env=dict(
-                os.environ,
-                HOME=str(self.home(tmp_path)),
-                PYTHONUSERBASE=str(self.home(tmp_path) / '.local'),
-            ),
-        ).stdout.strip()
-        return Path(out) / 'racecar_student.pth'
-
-    def select(self, tmp_path, library):
-        pth = self.pth(tmp_path)
-        pth.parent.mkdir(parents=True, exist_ok=True)
-        pth.write_text(f'{library}\n')
-        return pth
-
-    def edited_labs(self, tmp_path):
-        """Make the labs folder of a car set up before, with one shipped lab edited."""
-        lab = self.neo(tmp_path) / 'labs' / 'lab_a' / 'lab_a.py'
-        lab.parent.mkdir(parents=True)
-        lab.write_text('# student edit\n')
-        return lab
-
-    def fetched_labs(self, calls):
-        return any('neoracer-labs' in c for c in calls)
-
-    def backups(self, tmp_path):
-        return sorted(self.neo(tmp_path).glob('labs-backup-*'))
-
-    def test_a_first_install_copies_the_labs(self, tmp_path):
-        result, calls = self.run(tmp_path)
-        assert result.returncode == 0, result.stdout + result.stderr
-        labs = self.neo(tmp_path) / 'labs'
-        assert (labs / 'lab_a' / 'lab_a.py').read_text() == '# shipped lab\n'
-        assert not (labs / '.git').exists()
-        assert self.fetched_labs(calls)
-        assert not self.backups(tmp_path)
-        assert self.pth(tmp_path).read_text() == f'{self.neo(tmp_path) / "library"}\n'
-        assert not list((tmp_path / 'tmp').iterdir())
-
-    @pytest.mark.parametrize('pin', [None, 'labs-test-branch'])
-    def test_the_labs_are_cloned_at_their_pin(self, tmp_path, pin):
-        # The labs are pinned like the library: the tag made for this driver
-        # release by default, or the LABS_PIN a test car sets.
-        env = {} if pin is None else {'LABS_PIN': pin}
-        result, calls = self.run(tmp_path, **env)
-        assert result.returncode == 0, result.stdout + result.stderr
-        clones = [c for c in calls if c.startswith('git clone') and 'neoracer-labs' in c]
-        assert len(clones) == 1
-        assert f'--branch {pin or "v0.9.2-neobotics"} ' in clones[0]
-        assert f'Fetching labs ({pin or "v0.9.2-neobotics"})...' in result.stdout
+    def installer(self, tmp_path):
+        return f'python3 {tmp_path}/student_library.py install'
 
     @pytest.mark.parametrize('refresh', [None, '0'])
-    def test_a_rerun_leaves_the_labs_alone_and_does_not_fetch_them(self, tmp_path, refresh):
-        lab = self.edited_labs(tmp_path)
+    def test_setup_installs_the_labs_only_when_missing(self, tmp_path, refresh):
         env = {} if refresh is None else {'RACECAR_LABS_REFRESH': refresh}
         result, calls = self.run(tmp_path, **env)
         assert result.returncode == 0, result.stdout + result.stderr
-        assert lab.read_text() == '# student edit\n'
-        assert not self.fetched_labs(calls)
-        assert LABS_KEPT in result.stdout.splitlines()
-        assert not self.backups(tmp_path)
+        assert calls == [f'{self.installer(tmp_path)} --labs-if-missing']
 
-    def test_a_refresh_backs_up_the_labs_then_replaces_the_shipped_files(self, tmp_path):
-        lab = self.edited_labs(tmp_path)
-        own = self.neo(tmp_path) / 'labs' / 'my_lab.py'
-        own.write_text('# student file\n')
+    def test_update_labs_installs_the_labs_again(self, tmp_path):
+        # `racecar update --labs` sets RACECAR_LABS_REFRESH=1; the installer
+        # then replaces the labs after moving the present folder to ~/backups.
         result, calls = self.run(tmp_path, RACECAR_LABS_REFRESH='1')
         assert result.returncode == 0, result.stdout + result.stderr
-        backups = self.backups(tmp_path)
-        assert len(backups) == 1
-        assert re.fullmatch(r'labs-backup-\d{8}-\d{6}', backups[0].name)
-        assert (backups[0] / 'lab_a' / 'lab_a.py').read_text() == '# student edit\n'
-        assert (backups[0] / 'my_lab.py').read_text() == '# student file\n'
-        assert f'Labs backed up to {backups[0]}' in result.stdout
-        assert lab.read_text() == '# shipped lab\n'
-        assert own.read_text() == '# student file\n'
-        assert LABS_KEPT not in result.stdout
+        assert calls == [self.installer(tmp_path)]
 
-    def test_every_run_replaces_the_library(self, tmp_path):
-        self.edited_labs(tmp_path)
-        old = self.neo(tmp_path) / 'library'
-        old.mkdir()
-        (old / 'racecar_core.py').write_text('# old library\n')
-        (old / 'stale.py').write_text('')
-        result, _ = self.run(tmp_path)
+    def test_a_failed_install_does_not_stop_setup(self, tmp_path):
+        result, calls = self.run(tmp_path, RC_INSTALL_RC='3')
         assert result.returncode == 0, result.stdout + result.stderr
-        assert (old / 'racecar_core.py').read_text() == '# library from the pin\n'
-        assert not (old / 'stale.py').exists()
-
-    def test_another_selected_library_is_kept(self, tmp_path):
-        self.edited_labs(tmp_path)
-        mine = self.home(tmp_path) / 'jupyter_ws' / 'my-library' / 'library'
-        mine.mkdir(parents=True)
-        (mine / 'racecar_core.py').write_text('')
-        pth = self.select(tmp_path, mine)
-        result, _ = self.run(tmp_path)
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert pth.read_text() == f'{mine}\n'
-        assert f'Library selection kept: {mine}' in result.stdout.splitlines()
-
-    @pytest.mark.parametrize('folder', ['missing', 'without racecar_core.py'])
-    def test_a_selection_whose_library_is_gone_is_reset(self, tmp_path, folder):
-        # racecar library --select and --list count a folder as a library only
-        # when it holds racecar_core.py.
-        self.edited_labs(tmp_path)
-        gone = self.home(tmp_path) / 'jupyter_ws' / 'old-library' / 'library'
-        if folder != 'missing':
-            gone.mkdir(parents=True)
-        pth = self.select(tmp_path, gone)
-        result, _ = self.run(tmp_path)
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert pth.read_text() == f'{self.neo(tmp_path) / "library"}\n'
-        assert 'Library selection kept' not in result.stdout
-
-    @pytest.mark.parametrize('repo', ['racecar-neo-library', 'neoracer-labs'])
-    def test_a_failed_fetch_changes_nothing(self, tmp_path, repo):
-        lab = self.edited_labs(tmp_path)
-        old = self.neo(tmp_path) / 'library'
-        old.mkdir()
-        (old / 'racecar_core.py').write_text('# old library\n')
-        pth = self.select(tmp_path, old)
-        result, _ = self.run(tmp_path, RACECAR_LABS_REFRESH='1', RC_CLONE_FAILS=repo)
-        assert result.returncode == 1
-        assert 'the labs on the car' in result.stderr
-        assert lab.read_text() == '# student edit\n'
-        assert (old / 'racecar_core.py').read_text() == '# old library\n'
-        assert pth.read_text() == f'{old}\n'
-        assert not self.backups(tmp_path)
-        assert not list((tmp_path / 'tmp').iterdir())
-
-    def test_a_failed_backup_leaves_no_temp_folder(self, tmp_path):
-        # A stub date gives the backup the name of a folder already there,
-        # as two refreshes in one second would, so its mkdir fails.
-        lab = self.edited_labs(tmp_path)
-        date = self.stubs(tmp_path) / 'date'
-        date.write_text('#!/bin/bash\necho 20260101-000000\n')
-        date.chmod(0o755)
-        taken = self.neo(tmp_path) / 'labs-backup-20260101-000000'
-        taken.mkdir()
-        result, _ = self.run(tmp_path, RACECAR_LABS_REFRESH='1')
-        assert result.returncode == 1
-        assert lab.read_text() == '# student edit\n'
-        assert not list(taken.iterdir())
-        assert not (self.neo(tmp_path) / 'library').exists()
-        assert not list((tmp_path / 'tmp').iterdir())
+        assert len(calls) == 1
+        assert 'Run: racecar library install' in result.stdout
 
 
 class TestLaunchWrapper:
@@ -740,14 +566,58 @@ class TestSystemdServices:
         assert 'neoracer-battery-guard.service' not in bash_array(services, 'INSTALL_ONLY')
 
     def test_battery_guard_unit_fits_the_car(self):
-        # Humble's setup file, the data root first for the CSV log, and no
-        # discovery range: the car's other units set none either.
+        # ros_exec.sh (Humble's setup file), the data root first for the CSV
+        # log, and no discovery range: the car's other units set none either.
         text = read('neoracer-battery-guard.service')
-        assert 'source /opt/ros/humble/setup.bash' in text
+        assert 'scripts/ros_exec.sh python3 ' in text and 'source /opt/ros' not in text
         assert 'Wants=neoracer-data.service' in text and 'After=neoracer-data.service' in text
         assert 'EnvironmentFile=-/run/racecar/environment' in text
         assert 'ROS_AUTOMATIC_DISCOVERY_RANGE' not in text
         assert 'jazzy' not in text
+
+
+class TestSetupAllPhases:
+    """setup_all.sh --from / --skip and the resume hint on a failed phase."""
+
+    def _run(self, *args, body='for n in 3 4 7; do echo "$n:"; phase $n true; done'):
+        text = read(ORCHESTRATOR)
+        start, end = text.index('PHASES='), text.index('SCRIPT_DIR=')
+        head = text[start:end]
+        script = f'set -eo pipefail\n{head}\n{body}\n'
+        return subprocess.run(
+            ['bash', '-c', script, 'setup_all', *args], capture_output=True, text=True
+        )
+
+    def test_every_phase_runs_through_phase(self):
+        text = read(ORCHESTRATOR)
+        assert f'PHASES={len(PHASE_SCRIPTS)}\n' in text
+        for n in range(1, len(PHASE_SCRIPTS) + 1):
+            assert f'\nphase {n} ' in text, n
+            assert f'[{n}/$PHASES]' in text, n
+
+    def test_from_skips_earlier_phases(self):
+        out = self._run('--from', '4').stdout
+        assert out.split('4:')[0].count('skipped') == 1 and 'skipped' not in out.split('4:')[1]
+
+    def test_skip_list(self):
+        out = self._run('--skip', '4,7').stdout
+        assert out.count('skipped') == 2 and out.index('3:') < out.index('skipped')
+
+    @pytest.mark.parametrize(
+        'args', [('--from',), ('--from', '0'), ('--from', '10'), ('--skip', 'x'), ('--bogus',)]
+    )
+    def test_bad_options_exit_2(self, args):
+        assert self._run(*args).returncode == 2
+
+    def test_help_lists_the_options(self):
+        result = self._run('--help')
+        assert result.returncode == 0
+        assert '--from N' in result.stdout and '--skip N' in result.stdout
+
+    def test_failed_phase_names_the_resume_command(self):
+        result = self._run(body='phase 5 false; echo after')
+        assert result.returncode == 1 and 'after' not in result.stdout
+        assert 'bash scripts/setup_all.sh --from 5' in result.stderr
 
 
 def test_terminal_app_packages_are_installed_by_setup():
@@ -755,6 +625,28 @@ def test_terminal_app_packages_are_installed_by_setup():
     text = read('setup_dev_tools.sh')
     for package in ('ttyd', 'python3-pampy', 'tmux'):
         assert f' {package}' in text, package
+
+
+class TestSetupWeb:
+    """setup_web.sh: nginx on port 80 with every app at /<name>/, from the registry."""
+
+    def test_installs_nginx_light_and_the_generated_site(self):
+        text = read('setup_web.sh')
+        assert 'sudo apt-get install -y nginx-light' in text
+        assert 'python3 "$PKG_DIR/neoracer_ros2_driver/apps.py" nginx > "$TMP_SITE"' in text
+        assert 'SITE=/etc/nginx/sites-available/neoracer' in text
+        assert 'ENABLED=/etc/nginx/sites-enabled/neoracer' in text
+        assert 'sudo rm -f /etc/nginx/sites-enabled/default' in text
+        assert text.index('sudo nginx -t') < text.index('sudo systemctl reload-or-restart nginx')
+        assert 'systemctl is-active --quiet neoracer-dashboard' in text
+        assert 'racecar_neo' not in text and 'racecar-dashboard' not in text
+
+    def test_is_the_last_phase_and_a_tool_command(self):
+        text = read(ORCHESTRATOR)
+        assert 'phase 9 bash "$SCRIPT_DIR/setup_web.sh"' in text
+        assert text.index('phase 8 ') < text.index('phase 9 ')
+        tool = read('racecar-tool.sh')
+        assert 'bash "$pkg_dir/scripts/setup_web.sh" "$@"' in tool
 
 
 class TestTerminalUnit:
@@ -790,11 +682,12 @@ class TestTerminalUnit:
         assert setup.index('SCRIPT_DIR="$(cd') < setup.index('PAM_SRC=')
 
     def test_unit_fits_the_car(self):
-        # Humble's setup file, the data root first for the scrollback exports,
-        # the NeoRacer package path, and no discovery range, as the other units.
+        # ros_exec.sh (Humble's setup file), the data root first for the
+        # scrollback exports, the NeoRacer package path, and no discovery
+        # range, as the other units.
         text = self.UNIT.read_text()
         assert 'Description=Neoracer Terminal (port 8091)' in text
-        assert 'source /opt/ros/humble/setup.bash' in text
+        assert 'scripts/ros_exec.sh python3 ' in text and 'source /opt/ros' not in text
         assert 'src/neoracer_ros2_driver/scripts/terminal.py' in text
         assert 'Wants=neoracer-data.service' in text and 'After=neoracer-data.service' in text
         assert 'EnvironmentFile=-/run/racecar/environment' in text
@@ -885,10 +778,14 @@ class TestSudoers:
         # The 8080 page and `racecar map` run `sudo -n systemctl` with these
         # names; one missing from the file would fail with no password prompt.
         named = {unit for _, unit in self.rules()}
-        for script in ('dashboard.py', 'map_control.py'):
-            units = set(re.findall(r"'(neoracer-[a-z]+)(?:\.service)?'", read(script)))
-            assert units, script
-            assert {f'{u}.service' for u in units} <= named, (script, units)
+        dashboard = load_script('dashboard')
+        map_control = load_script('map_control')
+        for script, units in (
+            ('dashboard.py', {dashboard.TELEOP_UNIT, dashboard.AUTONOMY_UNIT}),
+            ('map_control.py', {map_control.UNIT, map_control.TELEOP_UNIT}),
+        ):
+            assert all(u.endswith('.service') for u in units), (script, units)
+            assert units <= named, (script, units)
 
     def test_tool_calls_systemctl_one_full_unit_at_a_time(self):
         # A call naming several units, or a unit without .service, would not
@@ -989,10 +886,10 @@ class TestSetupScript:
 
     def test_one_template_for_every_dashboard(self):
         body = (DASH / 'neoracer-app.service.in').read_text()
-        assert '/opt/ros/humble' in body and 'jazzy' not in body
+        assert 'scripts/ros_exec.sh python3 @DIR@/@SCRIPT@' in body
+        assert 'source /opt/ros' not in body and 'jazzy' not in body
         assert '(port @PORT@)' in body
         assert body.count('@DIR@') == 2
-        assert 'exec python3 @DIR@/@SCRIPT@' in body
         assert 'After=neoracer-teleop.service' in body
         # Like the 8080, 8088 and 8091 units: the data root is known at start.
         assert 'Wants=neoracer-data.service' in body
@@ -1015,7 +912,7 @@ class TestSetupScript:
         for name, port in TABLE.items():
             body = (units / f'neoracer-{name}.service').read_text()
             assert f'WorkingDirectory={tree / name}' in body
-            assert f'exec python3 {tree / name}/{STEMS[name]}.py' in body
+            assert f'scripts/ros_exec.sh python3 {tree / name}/{STEMS[name]}.py' in body
             assert f'(port {port})' in body
             assert 'Description=NeoRacer ' in body and '@' not in body
             assert 'ROS_AUTOMATIC_DISCOVERY_RANGE' not in body
@@ -1160,8 +1057,9 @@ class TestSetupScript:
     def test_a_failed_install_is_not_reported_as_success(self, text):
         # install_unit runs under `|| true`, which suppresses errexit for its
         # whole body, so the install has to be tested explicitly.
-        assert 'elif $SUDO install -m 0644' in text
-        assert 'install failed' in text
+        assert 'if ! install_if_changed "$rendered" "$SYSTEMD_DIR/$unit" 0644; then' in text
+        lib = (SCRIPTS / 'setup_lib.sh').read_text()
+        assert 'install failed' in lib
 
     def test_setup_services_installs_the_tree_instead_of_cloning(self):
         text = (SCRIPTS / 'setup_services.sh').read_text()
@@ -1212,7 +1110,7 @@ class TestTreeAndLint:
             text = page.read_text()
             for word in ('Kernel', 'Barlow', 'Akzidenz', 'RACECAR Neo', '--rcn-', 'override.js'):
                 assert word not in text, f'{page.name}: {word}'
-            assert '/ui/neoracer.css' in text and '/ui/lost.js' in text
+            assert 'ui/neoracer.css' in text and 'ui/lost.js' in text
 
 
 def git(cwd, *args):
@@ -1490,3 +1388,96 @@ class TestMigrate:
         old_checkout(dash, 'eps_dashboard', 'eps', (dash / 'eps' / 'eps.yaml').read_text())
         co.migrate(dash, NOW, home=dash.parent)
         assert (dash / '.migrated' / 'eps_dashboard-20261117-120000' / 'eps.py').is_file()
+
+
+class TestSetupLib:
+    """setup_lib.sh: install a file only when it changed; the target user."""
+
+    def _run(self, body, **env):
+        lib = SCRIPTS / 'setup_lib.sh'
+        script = f'set -eo pipefail\nSUDO=\nsource "{lib}"\n{body}\n'
+        return subprocess.run(
+            ['bash', '-c', script], capture_output=True, text=True, env=env or None
+        )
+
+    def test_installs_then_reports_up_to_date(self, tmp_path):
+        src, dst = tmp_path / 'src', tmp_path / 'dst'
+        src.write_text('a\n')
+        body = f'install_if_changed {src} {dst} 0640; echo "INSTALLED=$INSTALLED"'
+        first = self._run(body)
+        assert first.returncode == 0 and 'INSTALLED=1' in first.stdout
+        assert dst.read_text() == 'a\n' and oct(dst.stat().st_mode & 0o777) == '0o640'
+        again = self._run(body)
+        assert 'already up to date' in again.stdout and 'INSTALLED=0' in again.stdout
+
+    def test_failed_install_returns_1(self, tmp_path):
+        src = tmp_path / 'src'
+        src.write_text('a\n')
+        r = self._run(
+            f'if install_if_changed {src} {tmp_path}/no/such/dir/dst 0644; then echo ok;'
+            ' else echo failed; fi'
+        )
+        assert 'failed' in r.stdout and 'install failed' in r.stderr
+
+    def test_target_user_is_the_sudo_caller(self):
+        import getpass
+
+        # HOME is the fallback on a machine without getent (a laptop).
+        r = self._run(
+            'echo "$TARGET_USER $TARGET_HOME"',
+            SUDO_USER=getpass.getuser(),
+            PATH='/usr/bin:/bin',
+            HOME=str(Path.home()),
+        )
+        user, home = r.stdout.split()
+        assert user == getpass.getuser() and home.startswith('/')
+
+    def test_setup_scripts_source_it(self):
+        for name in ('setup_services.sh', 'setup_dashboards.sh', 'setup_user_env.sh'):
+            assert 'source "$SCRIPT_DIR/setup_lib.sh"' in read(name), name
+        # MIT's eth0 address helper belongs to its eth0 scheme, which the car does not use.
+        assert 'eth_static_default' not in read('setup_lib.sh')
+
+
+class TestRosExec:
+    """ros_exec.sh: the units' ROS launcher."""
+
+    SCRIPT = SCRIPTS / 'ros_exec.sh'
+
+    def test_units_start_through_it(self):
+        for unit in (
+            'neoracer-battery-guard.service',
+            'neoracer-dashboard.service',
+            'neoracer-mapview.service',
+            'neoracer-watchdog.service',
+            'neoracer-terminal.service',
+            'neoracer-files.service',
+        ):
+            text = (SCRIPTS / unit).read_text()
+            assert 'scripts/ros_exec.sh python3 ' in text and 'source /opt/ros' not in text, unit
+        autonomy = (SCRIPTS / 'neoracer-autonomy.service').read_text()
+        assert 'ros_exec.sh python3 ' in autonomy and 'autonomy_stop.py $MAINPID' in autonomy
+
+    def test_teleop_jupyter_and_data_keep_their_own_start_lines(self):
+        for name in ('teleop', 'jupyter', 'data'):
+            assert 'ros_exec.sh' not in read(f'neoracer-{name}.service'), name
+
+    def test_sources_humble_and_sets_no_discovery_range(self):
+        # Humble has no ROS_AUTOMATIC_DISCOVERY_RANGE, and the units set no
+        # ROS_LOCALHOST_ONLY: the tools on a laptop reach the car's nodes.
+        text = self.SCRIPT.read_text()
+        code = '\n'.join(ln for ln in text.splitlines() if not ln.startswith('#'))
+        assert 'source /opt/ros/humble/setup.bash' in code
+        assert 'source "${RACECAR_WS:-/home/racecar/ros2_ws}/install/setup.bash"' in code
+        assert 'ROS_AUTOMATIC_DISCOVERY_RANGE' not in code and 'ROS_LOCALHOST_ONLY' not in code
+        assert code.rstrip().endswith('exec "$@"')
+        assert os.access(self.SCRIPT, os.X_OK)
+
+    @pytest.mark.skipif(not Path('/opt/ros/humble/setup.bash').exists(), reason='no ROS install')
+    def test_runs_the_command_under_humble(self):
+        env = {'HOME': str(Path.home()), 'PATH': '/usr/bin:/bin'}
+        r = subprocess.run(
+            [str(self.SCRIPT), 'printenv', 'ROS_DISTRO'], capture_output=True, text=True, env=env
+        )
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.split() == ['humble']

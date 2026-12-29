@@ -43,7 +43,6 @@ from typing import Any
 # ===== IMPORT ROS2 CORE ======
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import QoSDurabilityPolicy, QoSProfile, QoSReliabilityPolicy
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from rcl_interfaces.msg import ParameterDescriptor, ParameterType
@@ -65,8 +64,14 @@ import time
 from . import controller_lib
 from . import controller_link
 from .odometry import OdomIntegrator, OdomState, yaw_quaternion
-from .params import declare_finite_param, declare_float_param, declare_positive_param
-from .spin import spin
+from .params import (
+    declare_finite_param,
+    declare_float_param,
+    declare_params,
+    declare_positive_param,
+)
+from .qos import LATCHED
+from .spin import run_node
 
 _INT_ARRAY = ParameterDescriptor(type=ParameterType.PARAMETER_INTEGER_ARRAY)
 
@@ -135,6 +140,60 @@ def build_integrated_odom(
     return tf, odom
 
 
+# Parameters and their defaults; values come from the launch YAML. The doubles
+# the guards check (reconnect_period_sec, max_speed_mps, max_steering_angle_deg,
+# steering_trim_deg, the odometry.* scales and times) and the parameters that
+# carry a descriptor (the imu.* remaps, aux_button_channels and
+# aux_button_indices, board.steering_trim_deg) are declared where they are read.
+DEFAULTS: dict[str, Any] = {
+    # Serial link. /dev/osrbot_base is a stable udev symlink to the ESP32.
+    # Baud is irrelevant for the native USB-CDC port but kept for clarity.
+    'port_name': '/dev/osrbot_base',
+    'baud_rate': 115200,
+    # Frames.
+    'imu_frame': 'imu_link',
+    'odom_frame': 'odom',
+    'base_frame': 'base_link',
+    # Broadcast odom -> base_link alongside /odom. SLAM and Nav2 need the
+    # transform, and this node is the single odometry source (the vendor
+    # chassis node broadcast it the same way).
+    'publish_tf': True,
+    # /mag feeds rc.physics.get_magnetic_field(); off only on a car whose
+    # firmware does not emit the `m` frame.
+    'publish_mag': True,
+    'publish_joy': True,
+    # Integrated odometry (odometry.py, config/odom.yaml). TF on by default:
+    # slam_toolbox and AMCL read odom -> base_link from here.
+    'odometry.enable': True,
+    'odometry.source': 'firmware',
+    'odometry.publish_tf': True,
+    'odometry.topic': '/odom/integrated',
+    'odometry.yaw_rate_axis': 2,
+    # FlySky RC -> Joy mapping (all tunable on-hardware; see config/controller.yaml).
+    'rc_min': 240,
+    'rc_center': 1023,
+    'rc_max': 1807,
+    'rc_deadband': 0.05,
+    'rc_failsafe_below': 0,
+    'joy_num_axes': 6,
+    'joy_num_buttons': 11,
+    'joy_trigger_axes': [2, 5],
+    'throttle_axis': 1,
+    'throttle_channel': 2,
+    'throttle_sign': 1,
+    'steering_axis': 3,
+    'steering_channel': 0,
+    'steering_sign': -1,
+    'mode_channel': 6,
+    'mode_mid_thresh': -1.0,
+    'mode_high_thresh': 0.608,
+    'mode_idle_button': -1,
+    'mode_manual_button': 4,
+    'mode_autonomy_button': 5,
+    'aux_button_thresh': 0.5,
+}
+
+
 class ControllerNode(Node):
     """ROS2 node bridging the ESP32 serial firmware to the ROS graph."""
 
@@ -142,10 +201,10 @@ class ControllerNode(Node):
         super().__init__('controller_node')
 
         # ===== DECLARE PARAMETERS =====
-        # Serial link. /dev/osrbot_base is a stable udev symlink to the ESP32.
-        # Baud is irrelevant for the native USB-CDC port but kept for clarity.
-        self.port_name = self.declare_parameter('port_name', '/dev/osrbot_base').value
-        self.baud_rate = self.declare_parameter('baud_rate', 115200).value
+        declare_params(self, DEFAULTS)
+        # Serial link.
+        self.port_name = self.get_parameter('port_name').value
+        self.baud_rate = self.get_parameter('baud_rate').value
         # After a read error the reader closes the port, waits this long and
         # opens it again. The wait is under the watchdog's 2.0 s freshness
         # window for /imu/fused (scripts/watchdog.py), so the port is back
@@ -162,13 +221,10 @@ class ControllerNode(Node):
         self.steering_trim_deg = declare_finite_param(self, 'steering_trim_deg', 0.0)
 
         # Frames.
-        self.imu_frame = self.declare_parameter('imu_frame', 'imu_link').value
-        self.odom_frame = self.declare_parameter('odom_frame', 'odom').value
-        self.base_frame = self.declare_parameter('base_frame', 'base_link').value
-        # Broadcast odom -> base_link alongside /odom. SLAM and Nav2
-        # need the transform, and this node is the single odometry source
-        # (the vendor chassis node broadcast it the same way).
-        self.publish_tf = self.declare_parameter('publish_tf', True).value
+        self.imu_frame = self.get_parameter('imu_frame').value
+        self.odom_frame = self.get_parameter('odom_frame').value
+        self.base_frame = self.get_parameter('base_frame').value
+        self.publish_tf = self.get_parameter('publish_tf').value
 
         # IMU axes: /imu/fused and /mag are REP-103 body axes (x forward, y
         # left, z up). out[i] = sign[i] * in[order[i]] on the firmware's
@@ -184,10 +240,8 @@ class ControllerNode(Node):
                 "firmware's orientation unknown (orientation_covariance[0] = -1)"
             )
 
-        # /mag feeds rc.physics.get_magnetic_field(); off only on a car
-        # whose firmware does not emit the `m` frame.
-        self.publish_mag = self.declare_parameter('publish_mag', True).value
-        self.publish_joy = self.declare_parameter('publish_joy', True).value
+        self.publish_mag = self.get_parameter('publish_mag').value
+        self.publish_joy = self.get_parameter('publish_joy').value
 
         # FlySky RC -> Joy mapping (all tunable on-hardware; see config/controller.yaml).
         self._joy_cfg = self._declare_joy_params()
@@ -291,12 +345,11 @@ class ControllerNode(Node):
         the node, because this node also carries the drive commands. A wrong
         type, for example 2.0 for the axis, still stops the node at startup.
         """
-        enable = bool(self.declare_parameter('odometry.enable', True).value)
-        source = str(self.declare_parameter('odometry.source', 'firmware').value)
-        # On by default: slam_toolbox and AMCL read odom -> base_link from here.
-        publish_tf = bool(self.declare_parameter('odometry.publish_tf', True).value)
-        topic = str(self.declare_parameter('odometry.topic', '/odom/integrated').value)
-        axis = self.declare_parameter('odometry.yaw_rate_axis', 2).value
+        enable = bool(self.get_parameter('odometry.enable').value)
+        source = str(self.get_parameter('odometry.source').value)
+        publish_tf = bool(self.get_parameter('odometry.publish_tf').value)
+        topic = str(self.get_parameter('odometry.topic').value)
+        axis = self.get_parameter('odometry.yaw_rate_axis').value
         yaw_rate_sign = declare_float_param(self, 'odometry.yaw_rate_sign', 1.0)
         speed_scale = declare_float_param(self, 'odometry.speed_scale', 1.0)
         yaw_rate_scale = declare_float_param(self, 'odometry.yaw_rate_scale', 1.0)
@@ -372,32 +425,37 @@ class ControllerNode(Node):
         )
 
     def _declare_joy_params(self):
-        """Declare the FlySky->Joy mapping parameters and return them as a dict."""
-        p = self.declare_parameter
+        """Read the FlySky->Joy mapping parameters (DEFAULTS) and return them as a dict."""
+        p = self.get_parameter
         cfg = {
-            'rc_min': p('rc_min', 240).value,
-            'rc_center': p('rc_center', 1023).value,
-            'rc_max': p('rc_max', 1807).value,
-            'rc_deadband': p('rc_deadband', 0.05).value,
-            'rc_failsafe_below': p('rc_failsafe_below', 0).value,
-            'num_axes': p('joy_num_axes', 6).value,
-            'num_buttons': p('joy_num_buttons', 11).value,
-            'trigger_axes': list(p('joy_trigger_axes', [2, 5]).value),
-            'throttle_axis': p('throttle_axis', 1).value,
-            'throttle_channel': p('throttle_channel', 2).value,
-            'throttle_sign': p('throttle_sign', 1).value,
-            'steering_axis': p('steering_axis', 3).value,
-            'steering_channel': p('steering_channel', 0).value,
-            'steering_sign': p('steering_sign', -1).value,
-            'mode_channel': p('mode_channel', 6).value,
-            'mode_mid_thresh': p('mode_mid_thresh', -1.0).value,
-            'mode_high_thresh': p('mode_high_thresh', 0.608).value,
-            'mode_idle_button': p('mode_idle_button', -1).value,
-            'mode_manual_button': p('mode_manual_button', 4).value,
-            'mode_autonomy_button': p('mode_autonomy_button', 5).value,
-            'aux_button_channels': list(p('aux_button_channels', [], _INT_ARRAY).value or []),
-            'aux_button_indices': list(p('aux_button_indices', [], _INT_ARRAY).value or []),
-            'aux_button_thresh': p('aux_button_thresh', 0.5).value,
+            'rc_min': p('rc_min').value,
+            'rc_center': p('rc_center').value,
+            'rc_max': p('rc_max').value,
+            'rc_deadband': p('rc_deadband').value,
+            'rc_failsafe_below': p('rc_failsafe_below').value,
+            'num_axes': p('joy_num_axes').value,
+            'num_buttons': p('joy_num_buttons').value,
+            'trigger_axes': list(p('joy_trigger_axes').value),
+            'throttle_axis': p('throttle_axis').value,
+            'throttle_channel': p('throttle_channel').value,
+            'throttle_sign': p('throttle_sign').value,
+            'steering_axis': p('steering_axis').value,
+            'steering_channel': p('steering_channel').value,
+            'steering_sign': p('steering_sign').value,
+            'mode_channel': p('mode_channel').value,
+            'mode_mid_thresh': p('mode_mid_thresh').value,
+            'mode_high_thresh': p('mode_high_thresh').value,
+            'mode_idle_button': p('mode_idle_button').value,
+            'mode_manual_button': p('mode_manual_button').value,
+            'mode_autonomy_button': p('mode_autonomy_button').value,
+            # An empty list fixes no type, so these two carry a descriptor.
+            'aux_button_channels': list(
+                self.declare_parameter('aux_button_channels', [], _INT_ARRAY).value or []
+            ),
+            'aux_button_indices': list(
+                self.declare_parameter('aux_button_indices', [], _INT_ARRAY).value or []
+            ),
+            'aux_button_thresh': p('aux_button_thresh').value,
         }
         return cfg
 
@@ -1057,11 +1115,7 @@ class ControllerNode(Node):
 
     def _setup_board_version(self):
         """Create the latched /controller/firmware publisher; empty until the board answers."""
-        latched = QoSProfile(
-            depth=1,
-            reliability=QoSReliabilityPolicy.RELIABLE,
-            durability=QoSDurabilityPolicy.TRANSIENT_LOCAL,
-        )
+        latched = LATCHED
         self._pub_firmware = self.create_publisher(String, '/controller/firmware', latched)
         # The last answer's fields, read by the reader thread for the link report.
         self._board_firmware: dict[str, str] = {}
@@ -1107,11 +1161,10 @@ class ControllerNode(Node):
 # ===== INITIALIZE SYSTEM - DO NOT MODIFY ======
 
 
-def main(args=None):
-    """Spin the controller node until shutdown."""
-    rclpy.init(args=args)
+def _build_node() -> ControllerNode:
+    """Build the node; a start that fails names the usual cause before the traceback."""
     try:
-        node = ControllerNode()
+        return ControllerNode()
     except Exception as exc:
         print(
             f'[controller_node] failed to start: {exc}\n'
@@ -1122,13 +1175,10 @@ def main(args=None):
         rclpy.try_shutdown()
         raise
 
-    try:
-        spin(node)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        node.destroy_node()
-        rclpy.try_shutdown()
+
+def main(args=None):
+    """Spin the controller node until shutdown."""
+    run_node(_build_node, args)
 
 
 if __name__ == '__main__':

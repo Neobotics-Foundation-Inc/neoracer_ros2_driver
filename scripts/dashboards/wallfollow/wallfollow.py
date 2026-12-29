@@ -100,6 +100,7 @@ class WallFollowNode(Node):
     def __init__(self) -> None:
         super().__init__('wallfollow')
         self._pub = self.create_publisher(AckermannDriveStamped, '/drive', 1)
+        self.drive_gate = labkit.drive_gate('wallfollow')
         self.create_subscription(LaserScan, '/scan', self._scan_cb, qos_profile_sensor_data)
         self.create_subscription(Odometry, '/odom', self._odom_cb, qos_profile_sensor_data)
         self._last_error = 0.0
@@ -227,7 +228,8 @@ class WallFollowNode(Node):
         # With the slider at 0 the steering is 0 too, so the servo holds still
         # until the car is asked to move. The overlay and the log below keep
         # the controller's own command, so a car on a stand shows its numbers.
-        self._pub.publish(labkit.drive_msg(self._speed_cmd, cmd, stopped=stopped))
+        if self.drive_gate.allow(self._speed_cmd != 0.0):
+            self._pub.publish(labkit.drive_msg(self._speed_cmd, cmd, stopped=stopped))
 
         t = labkit.now()
         LOG.rows.append(f'{t},{error:.4f},{cmd:.4f},{self._speed_cmd:.3f},{self._enc:.3f}\n')

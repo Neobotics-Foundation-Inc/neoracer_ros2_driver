@@ -4,7 +4,8 @@ The car profile: this car's settings, kept outside the driver folder.
 A driver update, re-clone, or delete never touches it, so calibration
 survives. Layout under profile_dir():
 
-    car.yaml               car name, profile version
+    car.yaml               car name and nickname, profile version, the car
+                           record and the setup checklist (racecar setup car)
     params/<name>.yaml     ROS parameter overrides for config/<name>.yaml
     dashboards/<name>.yaml lab dashboard tuning
     autonomy.conf          mode file of neoracer-autonomy.service
@@ -158,7 +159,7 @@ def node_params(name: str, node: str, config_dir: Path | None) -> dict[str, Any]
 
 
 def car_info() -> dict[str, Any]:
-    """Return car.yaml; the name defaults to the host name."""
+    """Return car.yaml; the name defaults to the host name, the nickname is set or absent."""
     info = read_yaml(profile_dir() / 'car.yaml')
     info.setdefault('name', socket.gethostname())
     return info

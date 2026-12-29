@@ -374,6 +374,68 @@ class TestChangeMode:
         assert systemd.states['neoracer-linefollow.service'] == 'inactive'
         assert mc.running_driving_apps() == []
 
+    def test_localizing_leaves_the_planner_open(self, mc, root, systemd):
+        # The Planner drives through the autonomy service, so loading a map
+        # from it leaves it running.
+        saved_map(root, 'room')
+        systemd.states['neoracer-planner.service'] = 'active'
+        assert mc.running_driving_apps() == []
+        assert mc.load('room', out=lambda line: None) == 0
+        assert systemd.states['neoracer-planner.service'] == 'active'
+        assert ('stop', 'neoracer-planner.service') not in systemd.calls
+
+    @pytest.fixture
+    def lease(self, mc, tmp_path, monkeypatch):
+        from neoracer_ros2_driver import drive_lease
+
+        where = tmp_path / 'lease'
+        where.mkdir()
+        monkeypatch.setenv(drive_lease.FOLDER_ENV, str(where))
+        return drive_lease.DriveLease
+
+    def test_refused_while_something_drives(self, mc, root, systemd, lease):
+        saved_map(root, 'room')
+        assert mc.load('room', out=lambda line: None) == 0
+        systemd.states['neoracer-linefollow.service'] = 'active'
+        before = len(systemd.actions())
+        mission = lease('nav', 'Planner')
+        mission.take()
+        for call in (lambda: mc.start('hall'), lambda: mc.load('room')):
+            with pytest.raises(mc.MapError) as err:
+                call()
+            assert str(err.value) == 'Planner is driving.'
+        assert len(systemd.actions()) == before
+        mission.release()
+        assert mc.load('room', out=lambda line: None) == 0
+
+    def test_resume_refused_while_something_drives(self, mc, root, systemd, lease):
+        assert mc.start('hall', out=lambda line: None) == 0
+        mc.stop(out=lambda line: None)
+        lease('mapview', 'Mapper').take()
+        with pytest.raises(mc.MapError) as err:
+            mc.resume()
+        assert str(err.value) == 'Mapper is driving.'
+
+    def test_the_planners_drive_panel_is_refused(self, mc, root, systemd, lease):
+        # The Planner drives through the autonomy service, so a load does not
+        # stop it, and its Drive panel holding the car refuses the load.
+        saved_map(root, 'room')
+        systemd.states['neoracer-planner.service'] = 'active'
+        panel = lease('planner', 'Planner')
+        panel.take()
+        with pytest.raises(mc.MapError) as err:
+            mc.load('room')
+        assert str(err.value) == 'Planner is driving.'
+        assert systemd.states['neoracer-planner.service'] == 'active'
+        panel.release()
+        assert mc.load('room', out=lambda line: None) == 0
+
+    def test_a_driving_app_is_stopped_instead(self, mc, root, systemd, lease):
+        systemd.states['neoracer-webteleop.service'] = 'active'
+        lease('webteleop', 'Web Teleop').take()
+        assert mc.start('hall', out=lambda line: None) == 0
+        assert systemd.states['neoracer-webteleop.service'] == 'inactive'
+
     def test_resume_mapping_restarts_the_same_session(self, mc, root, systemd):
         assert mc.start('room', out=lambda line: None) == 0
         session = mc.read_mode_file()['AUTONOMY_SESSION']
@@ -697,10 +759,12 @@ class TestNeoracerUnits:
         assert all(u.startswith('neoracer-') and u.endswith('.service') for u in units)
 
     def test_driving_apps_are_the_drive_publishers(self, mc):
-        # The registry's exclusive apps, by unit and tile name.
+        # The registry's exclusive apps outside the Autonomy group, by unit
+        # and tile name. The Planner drives through the autonomy service.
         assert mc.DRIVING_APPS == tuple(
-            (f"{a['unit']}.service", a['name']) for a in apps.driving_apps()
+            (f"{a['unit']}.service", a['name']) for a in apps.manual_driving_apps()
         )
+        assert 'Planner' not in [name for _, name in mc.DRIVING_APPS]
         assert [name for _, name in mc.DRIVING_APPS] == [
             'Wall Follow',
             'Pure Pursuit',
@@ -846,7 +910,8 @@ class TestSpeedSwitch:
             mc.start('room')
         assert handset.reads == 0
 
-    def test_cli_prints_the_reason(self, cli, mc, root, systemd, handset, capsys):
+    def test_cli_prints_the_reason(self, cli, mc, root, systemd, handset, capsys, monkeypatch):
+        monkeypatch.setattr(cli, 'checks_pass', lambda: True)
         handset.link = False
         assert cli.main(['start', 'room']) == 1
         assert 'racecar map: the handset is not linked' in capsys.readouterr().err
@@ -973,3 +1038,18 @@ class TestReadRc:
         monkeypatch.setattr(mc, 'ros_node', lambda: nullcontext(node))
         monkeypatch.setattr(rclpy, 'spin_once', lambda n, timeout_sec=None: None)
         assert handset.real(timeout=0.2) == (None, None)
+
+
+class TestChecksBeforeMapping:
+    def test_start_refused_on_a_failed_check(self, cli, root, monkeypatch, capsys):
+        monkeypatch.setattr(cli, 'checks_pass', lambda: False)
+        started = []
+        monkeypatch.setattr(cli.mc, 'start', lambda *a, **k: started.append(a) or 0)
+        assert cli.main(['start', 'room']) == 1
+        assert started == [] and 'a check failed' in capsys.readouterr().out
+        assert cli.main(['start', 'room', '--skip-checks']) == 0 and started
+
+    def test_passing_checks_start(self, cli, root, monkeypatch):
+        monkeypatch.setattr(cli, 'checks_pass', lambda: True)
+        monkeypatch.setattr(cli.mc, 'start', lambda *a, **k: 0)
+        assert cli.main(['start', 'room']) == 0

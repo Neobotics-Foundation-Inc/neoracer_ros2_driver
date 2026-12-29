@@ -30,6 +30,9 @@ sudo apt-get update
 # Dev:     ros-dev-tools (ament_cmake et al.), colcon, rosdep.
 # SLAM:    slam_toolbox for mapping; nav2 AMCL, map_server and lifecycle_manager
 #          for localization on a saved map (autonomy_node).
+# Nav2:    planner (Smac Hybrid-A*), controller (Regulated Pure Pursuit),
+#          behavior tree navigator, behaviors, costmaps and the simple
+#          commander for `racecar nav`.
 # Diag:    rviz2, rqt, foxglove_bridge for visualization on a remote laptop.
 sudo apt-get install -y \
     ros-humble-ros-base \
@@ -47,6 +50,14 @@ sudo apt-get install -y \
     ros-humble-nav2-map-server \
     ros-humble-nav2-amcl \
     ros-humble-nav2-lifecycle-manager \
+    ros-humble-nav2-planner \
+    ros-humble-nav2-controller \
+    ros-humble-nav2-bt-navigator \
+    ros-humble-nav2-behaviors \
+    ros-humble-nav2-costmap-2d \
+    ros-humble-nav2-smac-planner \
+    ros-humble-nav2-regulated-pure-pursuit-controller \
+    ros-humble-nav2-simple-commander \
     ros-humble-rqt-graph \
     ros-humble-rviz2 \
     ros-humble-rqt \

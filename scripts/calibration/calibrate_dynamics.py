@@ -68,6 +68,9 @@ from typing import Any
 
 import numpy as np
 from neoracer_ros2_driver.car_profile import param_path
+from neoracer_ros2_driver.drive_lease import DriveLease
+from neoracer_ros2_driver.geometry import stamp_sec, yaw_of
+import progress
 import yaml
 
 HERE = Path(__file__).resolve().parent
@@ -88,8 +91,8 @@ from calibrate_common import (  # noqa: E402, I100
     update_local_values,
 )
 from drive_speed import drive_limits, drive_segments  # noqa: E402, I100
-from neoracer_log import bag_storage, build_bag_name, build_record_argv  # noqa: E402, I100
-from neoracer_log import choose_storage, load_config, resolve_log_root  # noqa: E402
+from neoracer_log import build_bag_name, build_record_argv, choose_storage  # noqa: E402, I100
+from neoracer_log import find_bag, load_config, resolve_log_root  # noqa: E402
 from scan_match import (  # noqa: E402
     base_motion,
     compose,
@@ -406,17 +409,11 @@ class Bag:
 
 
 def read_bag(path: Path, axis: int = 2, sign: float = 1.0) -> Bag:
-    import rosbag2_py
+    from neoracer_ros2_driver.bags import open_reader
     from rclpy.serialization import deserialize_message
     from rosidl_runtime_py.utilities import get_message
 
-    info = rosbag2_py.Info().read_metadata(str(path), bag_storage(path))
-    reader = rosbag2_py.SequentialReader()
-    reader.open(
-        rosbag2_py.StorageOptions(uri=str(path), storage_id=info.storage_identifier),
-        rosbag2_py.ConverterOptions('cdr', 'cdr'),
-    )
-    types = {t.name: t.type for t in reader.get_all_topics_and_types()}
+    reader, types = open_reader(path)
     classes = {n: get_message(types[n]) for n in TOPICS if n in types}
     odom, gyro, motor, scans = [], [], [], []
     while reader.has_next():
@@ -426,28 +423,30 @@ def read_bag(path: Path, axis: int = 2, sign: float = 1.0) -> Bag:
         msg = deserialize_message(data, classes[topic])
         if topic == '/odom/integrated':
             q = msg.pose.pose.orientation
-            st = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            st = stamp_sec(msg.header.stamp)
             odom.append(
                 (
                     st,
                     msg.pose.pose.position.x,
                     msg.pose.pose.position.y,
-                    2 * math.atan2(q.z, q.w),
+                    yaw_of(q),
                     msg.twist.twist.linear.x,
                 )
             )
         elif topic == '/imu/fused':
-            st = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            st = stamp_sec(msg.header.stamp)
             gyro.append((st, sign * getattr(msg.angular_velocity, 'xyz'[axis])))
         elif topic == '/motor':
             motor.append((t_ns * 1e-9, msg.drive.speed, msg.drive.steering_angle))
         elif topic == '/scan':
-            st = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            st = stamp_sec(msg.header.stamp)
             ranges = np.asarray(msg.ranges, float)
             angles = msg.angle_min + msg.angle_increment * np.arange(ranges.size)
             ok = np.isfinite(ranges) & (ranges >= msg.range_min) & (ranges <= msg.range_max)
             beams = st + msg.time_increment * np.arange(ranges.size)
             scans.append((st + msg.scan_time, ranges[ok], angles[ok], beams[ok]))
+    if len(odom) < 2:
+        raise ValueError(f'{path.name}: no /odom/integrated recorded; drive the run again')
     o = np.array(odom)
     xy = o[:, 1:3]
     path_m = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))))
@@ -485,10 +484,9 @@ def command_edges(bag: Bag) -> list[tuple[float, float, float]]:
 
 
 def laser_pose() -> Pose:
-    from neoracer_ros2_driver.frames import load_frames
+    from neoracer_ros2_driver.frames import laser_mount, load_frames
 
-    f = load_frames(stack_config_dir())
-    return f['laser_x_mm'] * 1e-3, f['laser_y_mm'] * 1e-3, math.radians(f['laser_yaw_deg'])
+    return laser_mount(load_frames(stack_config_dir()))
 
 
 # Scans stacked per rest: a few fill gaps between beams; more only slow the match.
@@ -521,6 +519,22 @@ def motor_mps(motor_speed: float) -> float:
     return motor_speed * drive_limits().max_speed_mps
 
 
+def speed_plot(bag: Bag, t_on: float, command_mps: float) -> None:
+    """Plot the speed over time from the command on, for one straight run."""
+    if not progress.enabled():
+        return
+    pts = [
+        [round(t - t_on, 3), round(float(v), 3)]
+        for t, v in zip(bag.odom_t, bag.speed, strict=True)
+    ]
+    progress.plot(
+        f'Speed at {command_mps:g} m/s',
+        [{'name': 'speed', 'points': [p for p in pts if p[0] >= -0.5]}],
+        x='time from the command (s)',
+        y='m/s',
+    )
+
+
 def analyze_straight(bag: Bag) -> tuple[dict[str, float], list[str]]:
     """Return (values for params/dynamics.yaml, report lines) for a straight run."""
     edges = command_edges(bag)
@@ -529,6 +543,7 @@ def analyze_straight(bag: Bag) -> tuple[dict[str, float], list[str]]:
     r = straight_metrics(bag.odom_t, bag.speed, bag.path_m, on[0], off[0])
     command = motor_mps(on[1])
     tag = speed_tag(command)
+    speed_plot(bag, on[0], command)
     values = {
         f'steady_speed_mps_{tag}': round(r.steady_mps, 3),
         f'rise_90_s_{tag}': round(r.rise_90_s, 2),
@@ -639,7 +654,7 @@ def analyze_circle(bag: Bag) -> tuple[dict[str, float], list[str]]:
     values[f'servo_center_to_lock_s_{side}'] = round(total, 3)
     lines.append(
         f'Center to full {side} lock from the yaw rate: 10-90% in {rise:.3f} s, 95% '
-        f'{total:.3f} s after the command (an upper bound for the servo).'
+        f'{total:.3f} s after the command.'
     )
     return values, lines
 
@@ -759,10 +774,12 @@ class Driver:
         self.node = rclpy.create_node('dynamics_calibrator')
         self.log = self.node.get_logger()
         self.pub = self.node.create_publisher(AckermannDriveStamped, '/drive', 10)
+        self.lease = DriveLease('calibration', 'Calibration')
         self.rb = False
         self.joy_time = -math.inf
         self.arming = Arming()
         self.timed_out = False
+        self.refused = False  # the last run: something else was driving
         self.node.create_subscription(Joy, '/joy', self._joy, 10)
 
     def _joy(self, msg: Any) -> None:
@@ -810,6 +827,8 @@ class Driver:
     def _hold(self, seconds: float, speed: float, steer: float, need_rb: bool) -> bool:
         end = time.monotonic() + seconds
         while time.monotonic() < end:
+            if not self.lease.refresh():
+                return False
             self._send(speed, steer)
             self.rclpy.spin_once(self.node, timeout_sec=1.0 / RATE_HZ)
             if need_rb and not self.switch_down():
@@ -818,7 +837,9 @@ class Driver:
 
     def _wait_for_flip(self, lead: float) -> bool:
         """
-        Hold still until the mode switch goes UP then DOWN; False after ARM_TIMEOUT_SEC.
+        Hold still until the mode switch goes UP then DOWN.
+
+        False after ARM_TIMEOUT_SEC, and as soon as the lease is lost.
 
         `lead` is the plan's time at rest before its first move, which follows
         the countdown.
@@ -834,7 +855,8 @@ class Driver:
             while not self.arming.seen_up:
                 if time.monotonic() >= end:
                     return False
-                self._hold(0.1, 0.0, 0.0, need_rb=False)
+                if not self._hold(0.1, 0.0, 0.0, need_rb=False):
+                    return False
         log_block(
             self.log,
             action_lines(
@@ -849,7 +871,8 @@ class Driver:
         while not self.arming.armed:
             if time.monotonic() >= end:
                 return False
-            self._hold(0.1, 0.0, 0.0, need_rb=False)
+            if not self._hold(0.1, 0.0, 0.0, need_rb=False):
+                return False
         return True
 
     def _count_down(self, seconds: float, until_move: float, steer: float = 0.0) -> bool:
@@ -886,8 +909,14 @@ class Driver:
         `segments` are /drive values (speed, steering, seconds); they default
         to RUNS[run] in m/s, converted with this car's limits. The bag is named
         <time>_<prefix>_<run>. After a run that waited ARM_TIMEOUT_SEC for the
-        mode switch, `timed_out` is set and the car has not moved.
+        mode switch, `timed_out` is set and the car has not moved. While
+        something else holds the car, `refused` is set and nothing is driven.
         """
+        self.timed_out = False
+        self.refused = not self.lease.take()
+        if self.refused:
+            self.log.error(self.lease.refused())
+            return None
         plan = segments or drive_segments(RUNS[run], drive_limits())
         cfg = load_config()
         storage, _ = choose_storage(None, cfg.get('STORAGE'))
@@ -902,7 +931,6 @@ class Driver:
             stderr=subprocess.DEVNULL,
         )
         ok = False
-        self.timed_out = False
         moving = [k for k, seg in enumerate(plan) if seg[0] != 0.0]
         first_move = moving[0] if moving else len(plan)
         last_move = moving[-1] if moving else -1
@@ -910,7 +938,8 @@ class Driver:
         try:
             self._hold(2.0, 0.0, 0.0, need_rb=False)
             if not self._wait_for_flip(lead):
-                self.timed_out = True
+                # No flip in time; a lease lost while waiting is reported below.
+                self.timed_out = self.lease.held
             else:
                 ok = self._count_down(COUNTDOWN_SEC, COUNTDOWN_SEC + lead)
             for k, (speed, steer, seconds) in enumerate(plan if ok else []):
@@ -932,14 +961,21 @@ class Driver:
                 if not held:
                     ok = False
                     break
-            if not ok:
+            # The stop goes out unless another source now holds the car.
+            if not ok and (self.lease.held or self.lease.holder() is None):
                 self._send(0.0, 0.0)
         finally:
+            lost = not self.lease.held
+            self.lease.release()
             recorder.send_signal(signal.SIGINT)
             recorder.wait(timeout=15)
         if ok:
             self.log.info(status_line('Done.'))
             return bag_dir
+        if lost:
+            self.refused = True
+            self.log.error(f'Stopped: {self.lease.refused()} This run is not measured.')
+            return None
         if self.timed_out:
             self.log.error(
                 f'The mode switch did not go UP and then DOWN within {ARM_TIMEOUT_SEC:.0f} '
@@ -1048,9 +1084,7 @@ def main(argv: list[str] | None = None) -> int:
     log = logging.getLogger(TOOL)
     values: dict[str, float] = {}
     for name in args.analyze:
-        bag = Path(name).expanduser()
-        if not bag.exists():
-            bag = Path(resolve_log_root(load_config().get('DIR'))) / name
+        bag = find_bag(name)
         log_block(log, [step_header(bag.name)])
         try:
             got, lines = analyze(bag)

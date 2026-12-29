@@ -76,9 +76,13 @@ class TestNeoRacerUnit:
     def test_humble_and_no_discovery_range(self, unit):
         text = (SCRIPTS / 'neoracer-autonomy.service').read_text()
         launcher = (SCRIPTS / 'launch_autonomy.sh').read_text()
-        for source in (text, launcher):
-            assert 'source /opt/ros/humble/setup.bash' in source
-            assert 'jazzy' not in source and 'ROS_AUTOMATIC_DISCOVERY_RANGE' not in source
+        ros_exec = (SCRIPTS / 'ros_exec.sh').read_text()
+        # The unit's ExecStop runs through ros_exec.sh, which sources Humble.
+        assert 'scripts/ros_exec.sh python3 ' in text
+        assert 'source /opt/ros/humble/setup.bash' in launcher
+        for source in (text, launcher, ros_exec):
+            assert 'jazzy' not in source
+            assert 'ROS_AUTOMATIC_DISCOVERY_RANGE=' not in source
         assert 'osracer' not in launcher
 
     @pytest.mark.parametrize(

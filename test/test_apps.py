@@ -6,14 +6,14 @@ import subprocess
 import sys
 
 from conftest import load_script
-from neoracer_ros2_driver import apps
+from neoracer_ros2_driver import apps, units
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / 'scripts'
 APPS_PY = ROOT / 'neoracer_ros2_driver' / 'apps.py'
 REQUIRED = ('id', 'name', 'icon', 'port', 'group', 'unit', 'exclusive', 'startable', 'desc')
-DRIVING = ['wallfollow', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop']
+DRIVING = ['wallfollow', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop', 'planner']
 
 
 def _cli(*args):
@@ -31,7 +31,7 @@ class TestRegistry:
     def test_every_entry_is_complete(self):
         for a in apps.all_apps():
             assert set(REQUIRED) <= set(a), a['id']
-            assert a['group'] in ('core', 'apps'), a['id']
+            assert a['group'] in ('core', 'tools', 'autonomy'), a['id']
             assert isinstance(a['exclusive'], bool) and isinstance(a['startable'], bool)
             assert a['needs'] in (None, 'camera', 'inference'), a['id']
 
@@ -70,6 +70,12 @@ class TestRegistry:
         ids = [a['id'] for a in apps.driving_apps()]
         assert ids == DRIVING
 
+    def test_manual_driving_apps_leave_out_autonomy(self):
+        # The Planner drives through the autonomy service, so mapping or
+        # localizing does not close it.
+        ids = [a['id'] for a in apps.manual_driving_apps()]
+        assert ids == DRIVING[:-1] and 'planner' not in ids
+
     def test_inference_apps_turn_the_detections_on(self):
         # pursuit and smartfollow read /edgetpu/inference; the 8080 page turns
         # the detections feature on for them, and the camera with it.
@@ -93,6 +99,7 @@ class TestRegistry:
     def test_ports(self):
         assert apps.home_port() == 8080
         assert apps.port('mapview') == 8088
+        assert apps.port('planner') == 8090
 
 
 class TestSudoers:
@@ -111,24 +118,27 @@ class TestSudoers:
 
 
 class TestBootUnits:
-    def test_core_apps_are_boot_units_except_the_terminal(self):
+    def test_boot_units_are_units_core(self):
         # setup_services.sh and `racecar status` keep their own unit lists:
         # the boot stack is more than the apps, and diagnose.py runs before
-        # the driver is built. The registry's core group must agree with them.
+        # the driver is built. units.CORE must agree with them, and Clear
+        # apps stops every app whose unit is outside it.
         services = (SCRIPTS / 'setup_services.sh').read_text()
-        boot = _bash_array(services, 'SERVICES')
-        on_demand = _bash_array(services, 'INSTALL_ONLY')
+        boot = [u.removesuffix('.service') for u in _bash_array(services, 'SERVICES')]
+        on_demand = [u.removesuffix('.service') for u in _bash_array(services, 'INSTALL_ONLY')]
+        assert set(boot) == {*units.CORE, units.DATA}
+        assert apps.registry()['home']['unit'] in units.CORE
         diag = load_script('diagnose')
-        assert f"{apps.registry()['home']['unit']}.service" in boot
+        at_boot = [a['id'] for a in apps.all_apps() if a['unit'] in units.CORE]
+        assert at_boot == ['profile', 'jupyter', 'files', 'mapview']
         for a in apps.all_apps():
-            if a['group'] != 'core':
-                continue
-            if a['id'] == 'terminal':
-                assert f"{a['unit']}.service" in on_demand
-                assert diag.TERMINAL_UNIT == a['unit']
-            else:
-                assert f"{a['unit']}.service" in boot, a['id']
+            if a['unit'] in units.CORE:
                 assert a['unit'] in diag.SERVICE_UNITS, a['id']
+            else:
+                assert a['unit'] not in boot, a['id']
+        assert apps.app('terminal')['unit'] == units.TERMINAL == diag.TERMINAL_UNIT
+        assert units.TERMINAL in on_demand
+        assert apps.app('planner')['unit'] in on_demand
 
 
 class TestMatches:
@@ -138,14 +148,14 @@ class TestMatches:
             ([], True),
             (['exclusive=true'], True),
             (['exclusive=false'], False),
-            (['group=apps', 'needs=camera'], True),
+            (['group=tools', 'needs=camera'], True),
             (['dir'], True),
             (['missing'], False),
             (['missing='], True),
         ],
     )
     def test_conditions(self, where, expected):
-        a = {'exclusive': True, 'group': 'apps', 'needs': 'camera', 'dir': 'x'}
+        a = {'exclusive': True, 'group': 'tools', 'needs': 'camera', 'dir': 'x'}
         assert apps.matches(a, where) is expected
 
 
@@ -159,6 +169,7 @@ class TestCli:
             'neoracer-smartfollow\t8085',
             'neoracer-linefollow\t8086',
             'neoracer-webteleop\t8087',
+            'neoracer-planner\t8090',
         ]
 
     def test_apps_beside_the_drivers(self):
@@ -168,10 +179,14 @@ class TestCli:
         assert rows == ['neoracer-terminal', 'neoracer-camlabel']
 
     def test_an_empty_value_matches_a_missing_key(self):
-        # `racecar service` lists the on-demand app that is not a dashboard
-        # this way: startable, not exclusive, and no dir.
+        # `racecar service` lists the on-demand apps that are not dashboards
+        # this way: startable and no dir.
         rows = _cli('list', '--where', 'startable=true', '--where', 'dir=', '--fields', 'unit')
-        assert rows == ['neoracer-terminal']
+        assert rows == ['neoracer-terminal', 'neoracer-planner']
+
+    def test_home_gives_the_unit_and_port(self):
+        # racecar-tool.sh reads the 8080 page's address from it.
+        assert _cli('home') == [f"{apps.registry()['home']['unit']}\t{apps.home_port()}"]
 
     def test_runs_without_the_package_on_the_path(self, tmp_path):
         # The shell scripts call it by path, before the workspace is built.
@@ -183,3 +198,93 @@ class TestCli:
         )
         assert r.returncode == 0, r.stderr
         assert 'terminal' in r.stdout.split()
+
+
+class TestRoutes:
+    def test_every_app_and_home_has_a_path(self):
+        routes = apps.routes()
+        assert set(routes) == {'home', *(a['id'] for a in apps.all_apps())}
+        paths = [r[0] for r in routes.values()]
+        assert len(paths) == len(set(paths))
+        assert all(re.fullmatch(r'[a-z0-9-]+', p) for p in paths)
+
+    def test_mapper_and_jupyter(self):
+        routes = apps.routes()
+        assert routes['mapview'][0] == 'mapper'
+        assert routes['jupyter'] == ['jupyter', 8888, True]
+        assert routes['home'] == ['home', apps.home_port(), False]
+
+    def test_the_neoracer_paths(self):
+        # The NeoRacer's ids and ports, each at its id on port 80; the map viewer is the Mapper.
+        routes = apps.routes()
+        assert routes['terminal'] == ['terminal', 8091, False]
+        assert routes['files'] == ['files', 8089, False]
+        assert routes['profile'] == ['profile', 8092, False]
+        assert routes['planner'] == ['planner', 8090, False]
+        for lab in (
+            'wallfollow',
+            'camlabel',
+            'pursuit',
+            'eps',
+            'smartfollow',
+            'linefollow',
+            'webteleop',
+        ):
+            assert routes[lab][0] == lab and routes[lab][2] is False, lab
+
+
+class TestNginx:
+    def test_one_location_per_route(self):
+        site = apps.nginx_site()
+        for path, port, prefixed in apps.routes().values():
+            upstream = f'/{path}/' if prefixed else '/'
+            assert f'location /{path}/ {{' in site
+            assert f'proxy_pass http://127.0.0.1:{port}{upstream};' in site
+            assert f'location = /{path} {{ return 301 /{path}/; }}' in site
+
+    def test_headers_and_root(self):
+        site = apps.nginx_site()
+        headers = (
+            'X-Forwarded-Prefix',
+            'X-Real-IP $remote_addr',
+            'Upgrade $http_upgrade',
+            'Host $host',
+        )
+        assert all(h in site for h in headers)
+        assert 'listen 80 default_server;' in site
+        assert 'location = / { return 302 /home/; }' in site
+
+    def test_cli(self):
+        assert '\n'.join(_cli('nginx')) == apps.nginx_site().rstrip('\n')
+
+    def test_any_host_name_or_address(self):
+        # One default server with no name: the car's IP and its .local name both reach it.
+        site = apps.nginx_site()
+        assert site.count('server {') == 1 and 'server_name _;' in site
+        assert 'listen [::]:80 default_server;' in site
+
+
+class TestProfileEntry:
+    def test_profile_is_the_first_core_app(self):
+        # Port 8092 (upstream's 8088 is the NeoRacer's map viewer), first in
+        # Core as upstream's registry; enabled at boot, not started from a tile.
+        ids = [a['id'] for a in apps.all_apps()]
+        assert ids[0] == 'profile' and ids[1] == 'jupyter'
+        profile = apps.app('profile')
+        assert profile['port'] == 8092 and profile['group'] == 'core'
+        assert profile['unit'] == 'neoracer-profile' and profile['unit'] in units.CORE
+        assert profile['startable'] is False and profile['exclusive'] is False
+        assert (SCRIPTS / 'neoracer-profile.service').is_file()
+
+
+class TestFilesEntry:
+    def test_files_is_a_core_app_after_jupyter(self):
+        # Port 8089 (the NeoRacer's free port), in Core after JupyterLab, where
+        # the 8080 page drew its dashed placeholder; not started from a tile.
+        ids = [a['id'] for a in apps.all_apps()]
+        assert ids.index('files') == ids.index('jupyter') + 1
+        files = apps.app('files')
+        assert files['port'] == 8089 and files['group'] == 'core'
+        assert files['unit'] == 'neoracer-files' and files['unit'] in units.CORE
+        assert files['startable'] is False and files['exclusive'] is False
+        assert (SCRIPTS / 'neoracer-files.service').is_file()

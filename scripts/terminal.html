@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Terminal · NeoRacer</title>
-<link rel="icon" href="/ui/brand/n-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/ui/neoracer.css?v={{asset}}">
-<script src="/ui/theme.js?v={{asset}}"></script>
-<script src="/ui/ui.js?v={{asset}}"></script>
-<script src="/ui/api.js?v={{asset}}"></script>
-<script src="/ui/battery.js?v={{asset}}" defer></script>
+<link rel="icon" href="ui/brand/n-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/neoracer.css?v={{asset}}">
+<script src="ui/theme.js?v={{asset}}"></script>
+<script src="ui/ui.js?v={{asset}}"></script>
+<script src="ui/api.js?v={{asset}}"></script>
+<script src="ui/battery.js?v={{asset}}" defer></script>
 <style>
   html, body { height: 100%; }
   body { display: flex; flex-direction: column; overflow: hidden; }
@@ -23,6 +23,7 @@
   .pane .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; }
   .pane .bar button { font: 600 12px/18px var(--nr-font-sans); padding: 1px 6px; border-radius: 4px; border: 1px solid var(--nr-edge); background: transparent; color: var(--nr-ink); cursor: pointer; }
   .pane .bar button:hover { border-color: var(--nr-red); }
+  .pane .bar button:disabled { opacity: 0.4; cursor: default; border-color: var(--nr-edge); }
   .presets { position: relative; }
   #preset-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; min-width: 240px; background: var(--nr-surface); border: 1px solid var(--nr-edge); border-radius: var(--nr-radius-md); padding: var(--nr-space-2); }
   #preset-menu .group { font: 700 11px/18px var(--nr-font-sans); text-transform: uppercase; color: var(--nr-ink-2); padding: 6px 6px 2px; }
@@ -49,8 +50,8 @@
 <body>
 <header class="nr-header">
   <a class="nr-logo" href="/" aria-label="NeoRacer terminal">
-    <img class="for-dark" src="/ui/brand/neoracer-logo-reversed.svg" alt="">
-    <img class="for-light" src="/ui/brand/neoracer-logo.svg" alt="">
+    <img class="for-dark" src="ui/brand/neoracer-logo-reversed.svg" alt="">
+    <img class="for-light" src="ui/brand/neoracer-logo.svg" alt="">
   </a>
   <span class="nr-divider"></span>
   <h1 class="nr-title">Terminal</h1>
@@ -64,7 +65,7 @@
     <button class="nr-btn quiet small" id="reset" title="Close all but Terminal 1">Reset</button>
     <button class="nr-btn quiet small" id="font-down" title="Smaller text">A-</button>
     <button class="nr-btn quiet small" id="font-up" title="Larger text">A+</button>
-    <form method="post" action="/logout"><button class="nr-btn quiet small" type="submit">Log out</button></form>
+    <form method="post" action="logout"><button class="nr-btn quiet small" type="submit">Log out</button></form>
     <div class="nr-seg" role="group" aria-label="Theme">
       <button type="button" data-theme-pick="dark">Dark</button>
       <button type="button" data-theme-pick="light">Light</button>
@@ -79,7 +80,7 @@
 // Layout: a tree of terminals and splits, saved on the car so a reload or another
 // device opens the same terminals. Terminals are placed absolutely from the tree and
 // never moved in the page: moving an iframe reloads it and reconnects.
-const { $, esc, store } = NrUi;
+const { $, esc, store, icon } = NrUi;
 const MAX_PANES = 8;
 const { LOST } = NrApi;
 // Scroll bar inside each terminal in the NeoRacer colors: grey thumb, red on hover.
@@ -132,12 +133,12 @@ function makePane(id) {
   el.innerHTML = `<div class="bar"><span class="title"></span>
     <button data-act="row" title="Split right (Ctrl+Shift+E)">Split right</button>
     <button data-act="col" title="Split down (Ctrl+Shift+O)">Split down</button>
-    <button data-act="max" title="Maximize (Ctrl+Shift+X)">Max</button>
+    <button data-act="max" title="Maximize (Ctrl+Shift+X)">Maximize</button>
     <button data-act="export" title="Save the text to a file">Export</button>
     <button data-act="close" title="Close (Ctrl+Shift+D)">Close</button></div>`;
   const frame = document.createElement('iframe');
   frame.title = 'Terminal';
-  frame.src = `/pane/${id}/`;
+  frame.src = `pane/${id}/`;
   el.append(frame);
   el.querySelector('.bar').onclick = (ev) => {
     const act = ev.target.dataset && ev.target.dataset.act;
@@ -219,8 +220,11 @@ function render() {
     el.hidden = maximized !== null && maximized !== p.id;
     setRect(el, maximized === p.id ? [0, 0, 100, 100] : p.rect);
     el.querySelector('.title').textContent = p.node.title || `Terminal ${i + 1}`;
-    el.querySelector('[data-act="max"]').textContent = maximized === p.id ? 'Restore' : 'Max';
+    el.querySelector('[data-act="max"]').textContent = maximized === p.id ? 'Restore' : 'Maximize';
+    // The last terminal stays open: its Close is grayed out.
+    el.querySelector('[data-act="close"]').disabled = out.panes.length === 1;
   });
+  $('reset').disabled = out.panes.length === 1;
   document.querySelectorAll('.divider').forEach((d) => d.remove());
   if (maximized) return;
   for (const d of out.dividers) {
@@ -280,23 +284,23 @@ function split(id, dir) {
   save();
 }
 async function closePane(id) {
-  if (ids(layout).length === 1) { say('The last terminal stays open.'); return; }
+  if (ids(layout).length === 1) return;
   if (!confirm('Close this terminal?')) return;
   layout = removePane(layout, id);
   render();
   await save();
-  post('/api/pane/close', { id });
+  post('api/pane/close', { id });
 }
 async function reset() {
   const [keep, ...rest] = ids(layout);
-  if (!rest.length) { say('Only Terminal 1 is open.'); return; }
+  if (!rest.length) return;
   if (!confirm('Close every terminal except Terminal 1?')) return;
   const node = place(layout, 0, 0, 100, 100, { panes: [], dividers: [] }).panes[0].node;
   layout = { ...node, id: keep };
   maximized = null;
   render();
   await save();
-  for (const id of rest) post('/api/pane/close', { id });
+  for (const id of rest) post('api/pane/close', { id });
 }
 $('reset').onclick = reset;
 function toggleMax(id) {
@@ -328,7 +332,7 @@ function download(name, text, type) {
 }
 async function exportText(id) {
   try {
-    const r = await post('/api/scrollback', { id, title: titleOf(id) });
+    const r = await post('api/scrollback', { id, title: titleOf(id) });
     const o = await r.json();
     if (!r.ok) { say(o.message); return; }
     download(o.name, o.text, 'text/plain');
@@ -339,20 +343,20 @@ async function exportText(id) {
 // Presets: built-in layouts with start commands, and this car's own.
 let presets = { builtin: [], user: [] };
 function presetRow(p, kind) {
-  const del = kind === 'user' ? `<button class="delete" data-del="${esc(p.name)}" title="Delete">x</button>` : '';
+  const del = kind === 'user' ? `<button class="delete" data-del="${esc(p.name)}" title="Delete" aria-label="Delete">${icon('cross')}</button>` : '';
   return `<div class="row"><button data-apply="${esc(p.name)}" data-kind="${kind}">${esc(p.name)}</button>${del}</div>`;
 }
 function renderPresets() {
   const mine = presets.user.length
     ? `<div class="group">Your presets</div>${presets.user.map((p) => presetRow(p, 'user')).join('')}` : '';
-  $('preset-menu').innerHTML = `<div class="group">Built in</div>${presets.builtin.map((p) => presetRow(p, 'builtin')).join('')}${mine}
+  $('preset-menu').innerHTML = `<div class="group">Built-in</div>${presets.builtin.map((p) => presetRow(p, 'builtin')).join('')}${mine}
     <hr><div class="row"><button data-op="save">Save layout as preset</button></div>
     <div class="row"><button data-op="export">Export presets</button></div>
     <div class="row"><button data-op="import">Import presets</button></div>`;
 }
 async function loadPresets() {
   try {
-    const r = await fetch('/api/presets');
+    const r = await fetch('api/presets');
     if (r.ok) { presets = await r.json(); renderPresets(); }
   } catch (err) { say(LOST); }
 }
@@ -378,7 +382,7 @@ async function applyPreset(name, kind) {
   toggleMenu(false);
   if (!confirm(`Replace the open terminals with ${name}?`)) return;
   try {
-    const r = await post('/api/presets/apply', { name, kind });
+    const r = await post('api/presets/apply', { name, kind });
     const o = await r.json();
     if (r.ok) { maximized = null; adopt(o); } else say(o.message || 'Could not open the preset.');
   } catch (err) { say(LOST); }
@@ -387,17 +391,17 @@ async function savePreset() {
   toggleMenu(false);
   const name = prompt('Preset name');
   if (!name || !name.trim()) return;
-  if (presets.user.some((p) => p.name === name.trim()) && !confirm(`Replace ${name.trim()}?`)) return;
+  if (presets.user.some((p) => p.name === name.trim()) && !confirm(`Replace the preset ${name.trim()}?`)) return;
   try {
-    const r = await post('/api/presets/save', { name: name.trim(), layout });
-    if (r.ok) { presets = await r.json(); renderPresets(); say(`Saved ${name.trim()}.`); }
+    const r = await post('api/presets/save', { name: name.trim(), layout });
+    if (r.ok) { presets = await r.json(); renderPresets(); }
     else say((await r.json()).message);
   } catch (err) { say(LOST); }
 }
 async function deletePreset(name) {
   if (!confirm(`Delete ${name}?`)) return;
   try {
-    const r = await post('/api/presets/delete', { name });
+    const r = await post('api/presets/delete', { name });
     if (r.ok) { presets = await r.json(); renderPresets(); }
   } catch (err) { say(LOST); }
 }
@@ -407,9 +411,9 @@ $('import-file').onchange = async () => {
   if (!file) return;
   try {
     const list = JSON.parse(await file.text());
-    const r = await post('/api/presets/import', { presets: list });
+    const r = await post('api/presets/import', { presets: list });
     const o = await r.json();
-    if (r.ok) { presets = o; renderPresets(); say(`Imported ${o.imported} presets.`); } else say('That file has no presets.');
+    if (r.ok) { presets = o; renderPresets(); } else say('That file has no presets.');
   } catch (err) { say('That file has no presets.'); }
 };
 
@@ -420,7 +424,7 @@ async function post(path, body) {
 }
 async function save() {
   try {
-    const r = await post('/api/layout', { version, layout });
+    const r = await post('api/layout', { version, layout });
     const state = await r.json();
     if (r.ok || r.status === 409) adopt(state);
     if (r.status === 409) say('Changed on another device.');
@@ -434,7 +438,7 @@ function adopt(state) {
 async function poll() {
   if (dragging) return;
   try {
-    const r = await fetch('/api/layout');
+    const r = await fetch('api/layout');
     if (r.status === 401) { location.reload(); return; }
     const state = await r.json();
     if (state.version !== version) adopt(state);

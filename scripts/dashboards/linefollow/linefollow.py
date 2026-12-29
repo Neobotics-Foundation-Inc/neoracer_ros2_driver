@@ -177,6 +177,7 @@ class LineFollowNode(Node):
         with _lock:
             cam_topic = _params['camera_topic']
         self._pub = self.create_publisher(AckermannDriveStamped, '/drive', 1)
+        self.drive_gate = labkit.drive_gate('linefollow')
         self.create_subscription(Image, cam_topic, self._image_cb, qos_profile_sensor_data)
         self.create_subscription(Odometry, '/odom', self._odom_cb, qos_profile_sensor_data)
         # /drive is published at a fixed rate whether or not frames arrive,
@@ -323,9 +324,10 @@ class LineFollowNode(Node):
         # A held command never outruns the slider, so Stop also stops a car
         # that has lost the line. With the slider at 0 the steering is 0 too,
         # so the servo holds still; the page keeps the controller's own command.
-        self._pub.publish(
-            labkit.drive_msg(min(self._speed_cmd, cap), self._steer_cmd, stopped=stopped)
-        )
+        if self.drive_gate.allow(self._speed_cmd != 0.0):
+            self._pub.publish(
+                labkit.drive_msg(min(self._speed_cmd, cap), self._steer_cmd, stopped=stopped)
+            )
         with _lock:
             _state['enc_speed'] = round(self._enc, 3)
 

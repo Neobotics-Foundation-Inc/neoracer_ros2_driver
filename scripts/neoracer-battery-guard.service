@@ -7,10 +7,7 @@ After=neoracer-data.service
 Type=exec
 User=racecar
 Group=racecar
-ExecStart=/bin/bash -c '\
-    source /opt/ros/humble/setup.bash && \
-    source /home/racecar/ros2_ws/install/setup.bash && \
-    exec python3 /home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/battery_guard.py'
+ExecStart=/home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/ros_exec.sh python3 /home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/battery_guard.py
 # Not bound to teleop: it waits for /battery/state and keeps running across
 # teleop restarts.
 Restart=always

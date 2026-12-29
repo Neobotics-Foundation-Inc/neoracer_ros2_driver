@@ -434,7 +434,7 @@ def test_a_car_profile_block_merges_over_the_defaults(params):
     assert sf._params['wall_kd'] == 4.0  # the rest of the block from the defaults
     assert sf._params['car_angle_kp'] == 1.0
     assert sf._params['target_hold'] == 1.0
-    assert [m[1] for m in sf._marks] == ['yaml load']
+    assert [m[1] for m in sf._marks] == ['Settings loaded']
 
 
 def test_logs_go_to_the_data_root(data_root_dir, monkeypatch):
@@ -530,9 +530,9 @@ def test_a_car_slider_raised_after_stop_keeps_zero_until_a_new_detection(node, p
 def test_the_page_runs_on_the_kit_and_keeps_no_copy_of_its_own():
     text = (sf.BASE / 'smartfollow.html').read_text()
     for script in ('ui.js', 'api.js', 'tune.js', 'logs.js', 'lidar.js'):
-        assert f'/ui/{script}?v={{{{asset}}}}' in text, script
+        assert f'ui/{script}?v={{{{asset}}}}' in text, script
     # lidar.js reads the theme's colors through the kit, so ui.js loads first.
-    assert text.index('/ui/ui.js') < text.index('/ui/lidar.js')
+    assert text.index('ui/ui.js') < text.index('ui/lidar.js')
     for kit in (
         'NrApi.poll(',
         'NrLogs.mount(',
@@ -562,3 +562,25 @@ def test_every_slider_is_a_setting_the_app_takes():
     text = (sf.BASE / 'smartfollow.html').read_text()
     keys = set(re.findall(r"\{ key: '(\w+)'", text))
     assert keys == set(sf.TUNE_KEYS)
+
+
+def test_the_gate_is_built_for_this_app(node):
+    # One lease for every /drive publisher: taken as smartfollow, named as
+    # config/apps.yaml names the app, and held while the service runs.
+    assert node.drive_gate.lease.owner == 'smartfollow'
+    assert node.drive_gate.lease.name == 'Smart Follow'
+    assert node.drive_gate.keep
+
+
+def test_without_the_lease_nothing_is_published(node, params, monkeypatch):
+    # The gate is asked before every publish, with whether the command moves
+    # the car; refused, the message is not published.
+    asked = []
+    monkeypatch.setattr(node.drive_gate, 'allow', lambda moving: asked.append(moving) or False)
+    params['wall_speed'] = 1.0
+    node._wall_steer_cmd, node._wall_speed_cmd = 0.4, 0.3
+    node._actuate()
+    params['wall_speed'] = 0.0
+    node._actuate()
+    assert asked == [True, False]
+    assert node._pub.msgs == []

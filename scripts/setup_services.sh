@@ -10,6 +10,8 @@
 #   neoracer-dashboard.service - web apps page (port 8080)
 #   neoracer-jupyter.service   - JupyterLab (port 8888)
 #   neoracer-mapview.service   - web map viewer (port 8088)
+#   neoracer-profile.service   - the Car Profile app (port 8092)
+#   neoracer-files.service     - the Files app (port 8089)
 #   neoracer-battery-guard.service - the low-battery warning, apart from teleop
 #
 # Installed, not enabled:
@@ -19,6 +21,9 @@
 #                                and take CPU from every lab.
 #   neoracer-terminal.service  - the terminal app (port 8091). The Terminal
 #                                tile on the 8080 page starts it.
+#   neoracer-planner.service   - the Planner app (port 8090). The Planner tile
+#                                on the 8080 page and `racecar nav mission run`
+#                                start it.
 #
 # /etc/sudoers.d/neoracer, from sudoers.d-neoracer, lets the racecar user
 # start, stop and restart these units and the lab dashboards with no password.
@@ -40,6 +45,7 @@
 set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/setup_lib.sh"
 SYSTEMD_DIR="${RACECAR_SYSTEMD_DIR:-/etc/systemd/system}"
 
 SERVICES=(
@@ -49,11 +55,14 @@ SERVICES=(
     neoracer-dashboard.service
     neoracer-jupyter.service
     neoracer-mapview.service
+    neoracer-profile.service
+    neoracer-files.service
     neoracer-battery-guard.service
 )
 INSTALL_ONLY=(
     neoracer-autonomy.service
     neoracer-terminal.service
+    neoracer-planner.service
 )
 
 echo "Core services:"
@@ -99,13 +108,8 @@ for svc in "${SERVICES[@]}" "${INSTALL_ONLY[@]}"; do
     if [[ ! -e "$dst" ]]; then
         first_install[$svc]=1
     fi
-    if cmp -s "$src" "$dst" 2>/dev/null; then
-        echo "  $svc: already up to date"
-    else
-        sudo install -m 0644 "$src" "$dst"
-        echo "  $svc: installed/updated"
-        changed=1
-    fi
+    install_if_changed "$src" "$dst" 0644
+    if [[ $INSTALLED -eq 1 ]]; then changed=1; fi
 done
 
 if [[ $changed -eq 1 ]]; then
@@ -192,18 +196,15 @@ fi
 # RACECAR_DATA_DIR for login shells (SSH) from the path neoracer-data.service writes.
 PROFILE_SRC="${SCRIPT_DIR}/profile.d-neoracer-data.sh"
 PROFILE_DST="/etc/profile.d/neoracer-data.sh"
-if cmp -s "$PROFILE_SRC" "$PROFILE_DST" 2>/dev/null; then
-    echo "  $PROFILE_DST: already up to date"
-else
-    sudo install -m 0644 "$PROFILE_SRC" "$PROFILE_DST"
-    echo "  $PROFILE_DST: installed/updated"
-fi
+install_if_changed "$PROFILE_SRC" "$PROFILE_DST" 0644
 
 echo
 echo "Core services installed. Each one is enabled at its first install and keeps"
 echo "its enable state after that. neoracer-autonomy is installed and starts on"
 echo "demand: racecar map start NAME, or the map viewer on port 8088."
 echo "neoracer-terminal is installed and starts from the Terminal tile on port 8080."
+echo "neoracer-planner is installed and starts from the Planner tile on port 8080"
+echo "or with: racecar nav mission run NAME"
 echo "To start the core services now:"
 echo "  sudo systemctl start neoracer-teleop.service"
 echo "Or reboot to bring everything up automatically."

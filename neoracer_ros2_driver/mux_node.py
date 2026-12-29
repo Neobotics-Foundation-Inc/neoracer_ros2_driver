@@ -22,22 +22,26 @@ other way round, so it stays off; config/mux.yaml says what enabling it would
 do.
 
 Upstream's safety-controller override (/mux/override) is not part of this mux.
+
+A student program's /drive commands are dropped while another source holds
+the drive lease (drive_lease.ProgramFilter), so a program started second does
+not drive against it.
 """
 
 from collections.abc import Sequence
 from enum import auto, Enum
 import time
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from ackermann_msgs.msg import AckermannDriveStamped
-import rclpy
-from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
 from sensor_msgs.msg import Joy
 from std_msgs.msg import Bool, Float32MultiArray
 
-from .spin import spin
+from .drive_lease import ProgramFilter
+from .params import declare_params
+from .qos import SENSOR_LATEST
+from .spin import run_node
 
 
 class MuxMode(Enum):
@@ -195,33 +199,38 @@ def select_command(
     return latest[0]
 
 
+# Parameters and their defaults; values come from the launch YAML.
+DEFAULTS: dict[str, Any] = {
+    'gamepad_enable_button': 4,
+    'autonomy_enable_button': 5,
+    'joystick_timeout_sec': 0.5,
+    'command_timeout_sec': 0.5,
+    'publish_rate_hz': 50.0,
+    'startup_grace_sec': 1.0,
+    'arm_axis_threshold': 0.2,
+    'arm_ignore_axes': [2, 5],
+    # On the NeoRacer the ESP32 firmware is the gate: it follows the Jetson's
+    # `v` lines while the handset's mode switch is down (autonomy), and also
+    # when the handset is off or out of range. So the mux forwards fresh
+    # /drive and lets the firmware decide. Set false only for a USB gamepad
+    # with real bumpers.
+    'autonomy_passthrough': True,
+    # FlySky authority; off by default (see module docstring).
+    'rc_authority_enable': False,
+    'rc_mode_channel': 6,  # 0-indexed; radio Ch7, the mode switch
+    'rc_mode_deadband': 0.35,
+    'rc_timeout_sec': 0.5,
+    'rc_link_hold_sec': 1.0,
+    'rc_link_topic': '/rc/link',
+    'rc_channels_topic': '/rc/channels',
+}
+
+
 class MuxNode(Node):
     def __init__(self) -> None:
         super().__init__('mux_node')
 
-        self.declare_parameter('gamepad_enable_button', 4)
-        self.declare_parameter('autonomy_enable_button', 5)
-        self.declare_parameter('joystick_timeout_sec', 0.5)
-        self.declare_parameter('command_timeout_sec', 0.5)
-        self.declare_parameter('publish_rate_hz', 50.0)
-        self.declare_parameter('startup_grace_sec', 1.0)
-        self.declare_parameter('arm_axis_threshold', 0.2)
-        self.declare_parameter('arm_ignore_axes', [2, 5])
-        # On the NeoRacer the ESP32 firmware is the gate: it follows the
-        # Jetson's `v` lines while the handset's mode switch is down
-        # (autonomy), and also when the handset is off or out of range. So the
-        # mux forwards fresh /drive and lets the firmware decide. Set false only
-        # for a USB gamepad with real bumpers.
-        self.declare_parameter('autonomy_passthrough', True)
-
-        # FlySky authority; off by default (see module docstring).
-        self.declare_parameter('rc_authority_enable', False)
-        self.declare_parameter('rc_mode_channel', 6)  # 0-indexed; radio Ch7, the mode switch
-        self.declare_parameter('rc_mode_deadband', 0.35)
-        self.declare_parameter('rc_timeout_sec', 0.5)
-        self.declare_parameter('rc_link_hold_sec', 1.0)
-        self.declare_parameter('rc_link_topic', '/rc/link')
-        self.declare_parameter('rc_channels_topic', '/rc/channels')
+        declare_params(self, DEFAULTS)
 
         self._gamepad_btn = self.get_parameter('gamepad_enable_button').value
         self._auto_btn = self.get_parameter('autonomy_enable_button').value
@@ -253,18 +262,14 @@ class MuxNode(Node):
         self._gamepad_stamp = 0.0
 
         self._latest_auto: AckermannDriveStamped | None = None
+        self._programs = ProgramFilter()
         self._auto_stamp = 0.0
 
         self._last_mode = MuxMode.IDLE
         self._armed = False
         self._boot_time = time.monotonic()
 
-        qos = QoSProfile(
-            depth=1,
-            history=QoSHistoryPolicy.KEEP_LAST,
-            reliability=QoSReliabilityPolicy.BEST_EFFORT,
-            durability=QoSDurabilityPolicy.VOLATILE,
-        )
+        qos = SENSOR_LATEST
         self._pub = self.create_publisher(AckermannDriveStamped, '/mux_out', qos)
         self.create_subscription(Joy, '/joy', self._joy_cb, qos)
         self.create_subscription(AckermannDriveStamped, '/gamepad_drive', self._gamepad_cb, qos)
@@ -317,6 +322,8 @@ class MuxNode(Node):
         self._gamepad_stamp = time.monotonic()
 
     def _auto_cb(self, msg: AckermannDriveStamped) -> None:
+        if not self._programs.allows(msg.header.frame_id):
+            return
         self._latest_auto = msg
         self._auto_stamp = time.monotonic()
 
@@ -418,15 +425,7 @@ class MuxNode(Node):
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
-    node = MuxNode()
-    try:
-        spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
-    finally:
-        node.destroy_node()
-        rclpy.try_shutdown()
+    run_node(MuxNode, args)
 
 
 if __name__ == '__main__':

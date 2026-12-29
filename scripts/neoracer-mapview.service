@@ -16,10 +16,7 @@ EnvironmentFile=-/run/racecar/environment
 # The buttons run `racecar map`, which starts and stops neoracer-autonomy.service
 # through `sudo -n` (/etc/sudoers.d/neoracer). NoNewPrivileges=yes would stop
 # sudo, so this unit leaves it unset.
-ExecStart=/bin/bash -c '\
-    source /opt/ros/humble/setup.bash && \
-    source /home/racecar/ros2_ws/install/setup.bash && \
-    exec python3 /home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/mapview.py'
+ExecStart=/home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/ros_exec.sh python3 /home/racecar/ros2_ws/src/neoracer_ros2_driver/scripts/mapview.py
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=10

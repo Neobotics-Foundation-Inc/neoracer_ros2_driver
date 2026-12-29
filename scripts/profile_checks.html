@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checks · NeoRacer</title>
+<link rel="icon" href="ui/brand/n-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/neoracer.css?v={{asset}}">
+<script src="ui/theme.js?v={{asset}}"></script>
+<script src="ui/ui.js?v={{asset}}"></script>
+<script src="ui/profile_nav.js?v={{asset}}"></script>
+<script src="ui/battery.js?v={{asset}}" defer></script>
+<style>
+main { max-width: 1100px; margin: 0 auto; padding: var(--nr-space-4); }
+main > .nr-banner { margin: 0 0 var(--nr-space-4); }
+.top { display: flex; flex-wrap: wrap; gap: var(--nr-space-3); align-items: center; margin-bottom: var(--nr-space-4); }
+.top .note { color: var(--nr-ink-2); }
+#summary { font-weight: 700; }
+#summary.OK { color: var(--nr-ok); } #summary.WARN { color: var(--nr-warn); } #summary.FAIL { color: var(--nr-red); }
+h2 { font-size: 18px; line-height: 26px; margin: var(--nr-space-6) 0 var(--nr-space-2); }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--nr-space-3); }
+.card { background: var(--nr-surface); border: 2px solid var(--nr-edge); border-radius: var(--nr-radius-md); padding: var(--nr-space-3); }
+.card.OK { border-color: var(--nr-ok); } .card.WARN { border-color: var(--nr-warn); } .card.FAIL { border-color: var(--nr-red); }
+.card .head { display: flex; justify-content: space-between; align-items: center; gap: var(--nr-space-2); }
+.card .name { font-weight: 700; }
+.card .desc { color: var(--nr-ink-2); font-size: 13px; margin: 2px 0 var(--nr-space-2); }
+.r { display: grid; grid-template-columns: 56px 1fr; gap: 4px var(--nr-space-2); font-size: 14px; margin-top: 4px; }
+.mark { font: 700 13px/20px var(--nr-font-mono); white-space: nowrap; }
+.mark.OK { color: var(--nr-ok); } .mark.WARN { color: var(--nr-warn); } .mark.FAIL { color: var(--nr-red); }
+.r .repair { grid-column: 2; color: var(--nr-ink-2); }
+#job { display: none; background: var(--nr-surface); border-radius: var(--nr-radius-md); padding: var(--nr-space-3); margin-bottom: var(--nr-space-4); }
+#job.show { display: block; }
+#job pre { max-height: 40vh; overflow: auto; white-space: pre-wrap; margin-top: var(--nr-space-2); background: var(--nr-well); color: var(--nr-ink);
+           padding: var(--nr-space-3); border-radius: var(--nr-radius-md); font: 13px/18px var(--nr-font-mono); }
+.answers { display: none; gap: var(--nr-space-2); flex-wrap: wrap; margin-top: var(--nr-space-2); align-items: center; }
+.answers.show { display: flex; }
+.answers .nr-input { flex: 1; min-width: 140px; }
+</style>
+</head>
+<body>
+<header class="nr-header">
+  <a class="nr-logo" href="/" aria-label="NeoRacer, the apps page">
+    <img class="for-dark" src="ui/brand/neoracer-logo-reversed.svg" alt="">
+    <img class="for-light" src="ui/brand/neoracer-logo.svg" alt="">
+  </a>
+  <span class="nr-divider"></span>
+  <h1 class="nr-title">Checks</h1>
+  <div class="nr-meta">
+    <div class="nr-seg" role="group" aria-label="Theme">
+      <button type="button" data-theme-pick="dark">Dark</button>
+      <button type="button" data-theme-pick="light">Light</button>
+    </div>
+  </div>
+</header>
+<main>
+  <div class="top">
+    <button class="nr-btn primary" id="runall">Run all</button>
+    <span class="note">Takes about 2 minutes. Keep the car still on a stand with the battery connected.</span>
+  </div>
+  <div id="summary"></div>
+  <div id="job">
+    <b id="jobtitle"></b>
+    <div class="answers" id="answers">
+      <span id="ptext"></span>
+      <button class="nr-btn primary small" data-answer="">Enter</button>
+      <input class="nr-input" id="answer" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button class="nr-btn quiet small" id="send">Send</button>
+    </div>
+    <pre id="out"></pre>
+    <button class="nr-btn danger small" id="stop">Stop</button>
+  </div>
+  <h2>Parked checks</h2>
+  <div class="cards" id="parked"></div>
+  <h2>Hardware health</h2>
+  <div class="cards" id="health"></div>
+  <h2>Loose contacts</h2>
+  <div class="cards" id="guided"></div>
+</main>
+<script>
+'use strict';
+NrProfileNav.mount('checks');
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const MARK = { OK: '[ OK ]', WARN: '[WARN]', FAIL: '[FAIL]' };
+const INFO = {
+  calibration: ['Calibration', 'Every required sensor calibrated, and no failed check.'],
+  imu: ['IMU at rest', 'Gyro and gravity with the car still. About 5 seconds.'],
+  odometry: ['Odometry still', 'The car does not move or turn while parked. About 5 seconds.'],
+  lidar: ['Lidar', 'Scan rate and the share of valid distances. About 5 seconds.'],
+  rates: ['Sensor rates', 'The drive board link and the camera stream at their rates. About 5 seconds.'],
+  teleop: ['Teleop', 'The driver stack is running.'],
+  battery: ['Battery', 'Charge above the warning level.'],
+  power: ['Power', 'The Jetson\'s input rail and the battery for 30 seconds.'],
+  link: ['Board link', 'The link to the drive board for 30 seconds.'],
+  nvme: ['Data drive', 'The NVMe drive: speed, free space and errors. About 20 seconds.'],
+  shake: ['Shake', 'Hold the car with the wheels off the ground. Shake it along each axis when asked, then tap the top tray. About 1 minute.'],
+  poke: ['Poke', 'Put the car on a stand. Press and wiggle each connector when asked. About 2 minutes.'],
+};
+let view = null, since = 0, timer = null;
+
+function post(path, body) {
+  return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
+    .then((r) => r.json().then((d) => ({ ok: r.ok, ...d })));
+}
+
+function card(name, rows, runBody) {
+  const [title, desc] = INFO[name];
+  const status = rows.length ? rows.reduce((w, r) => (['OK', 'WARN', 'FAIL'].indexOf(r.status) > ['OK', 'WARN', 'FAIL'].indexOf(w) ? r.status : w), 'OK') : '';
+  const body = rows.map((r) => `<div class="r"><span class="mark ${r.status}">${MARK[r.status]}</span><span>${esc(r.name)}: ${esc(r.detail)}</span>`
+    + (r.repair ? `<span class="repair">${r.link ? `<a href="${esc(r.link)}">${esc(r.repair)}</a>` : esc(r.repair)}</span>` : '') + '</div>').join('');
+  return `<div class="card ${status}"><div class="head"><span class="name">${esc(title)}</span>
+    <button class="nr-btn quiet small" data-run='${esc(JSON.stringify(runBody))}'>Run</button></div>
+    <div class="desc">${esc(desc)}</div>${body}</div>`;
+}
+
+function render() {
+  const last = view.last;
+  const rows = last ? last.rows : [];
+  const by = (g) => rows.filter((r) => r.group === g);
+  $('parked').innerHTML = view.parked.map((n) => card(n, by(n), { names: [n] })).join('');
+  $('health').innerHTML = view.health.map((n) => card(n, by(n), { names: [n] })).join('');
+  $('guided').innerHTML = view.guided.map((n) => card(n, [], { guided: n })).join('');
+  $('summary').className = last ? last.result : '';
+  $('summary').textContent = last ? `Last run ${last.time.slice(0, 16)} ${MARK[last.result] || ''}` : 'No checks run';
+  const busy = view.job.running;
+  for (const b of document.querySelectorAll('[data-run], #runall')) b.disabled = busy;
+  for (const b of document.querySelectorAll('[data-run]')) b.addEventListener('click', () => run(JSON.parse(b.dataset.run)));
+}
+
+async function load() {
+  view = await fetch('api/checks').then((r) => r.json());
+  render();
+  if (view.job.running && view.job.label.startsWith('check:') && !timer) watch(view.job.label);
+}
+
+async function run(body) {
+  const r = await post('api/checks/run', body);
+  if (!r.ok) { alert(r.message || 'Could not start the check.'); return; }
+  since = 0;
+  $('out').textContent = '';
+  watch(body.guided ? INFO[body.guided][0] : body.all ? 'All checks' : INFO[body.names[0]][0]);
+  load();
+}
+
+function watch(title) {
+  $('jobtitle').textContent = title.replace(/^check:/, '');
+  $('job').classList.add('show');
+  poll();
+}
+
+async function poll() {
+  clearTimeout(timer);
+  let job;
+  try { job = await fetch(`api/setup/job?since=${since}`).then((r) => r.json()); } catch (e) { timer = setTimeout(poll, 2000); return; }
+  if (job.lines.length) {
+    $('out').textContent += job.lines.join('\n') + '\n';
+    $('out').scrollTop = $('out').scrollHeight;
+  }
+  since = job.next;
+  $('answers').classList.toggle('show', !!job.prompt);
+  if (job.prompt) $('ptext').textContent = job.prompt.text.trim();
+  if (job.running) { timer = setTimeout(poll, 400); return; }
+  timer = null;
+  // The result rows show how it went.
+  load();
+}
+
+$('runall').addEventListener('click', () => run({ all: true }));
+for (const b of document.querySelectorAll('[data-answer]')) b.addEventListener('click', () => post('api/setup/input', { text: b.dataset.answer }));
+function send() { post('api/setup/input', { text: $('answer').value }); $('answer').value = ''; }
+$('send').addEventListener('click', send);
+$('answer').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+$('stop').addEventListener('click', () => post('api/setup/stop'));
+load();
+</script>
+</body>
+</html>

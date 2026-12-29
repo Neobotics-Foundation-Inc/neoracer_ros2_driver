@@ -1,8 +1,8 @@
 # Frame offsets for urdf/neoracer.urdf.xacro, read by launch/frames.launch.py.
 #
 # Fleet values for the NeoRacer M1. A car's own differences go in its car
-# profile, params/frames.yaml, whose keys win; the lidar calibration (F36)
-# writes laser_yaw_deg there.
+# profile's params/frames.yaml (racecar setup car, racecar calibrate), whose
+# keys win; calibrate_lidar.py writes laser_yaw_deg there.
 #
 # Units are in each key name: millimeters and degrees, converted to meters and
 # radians at launch. Positions are in base_link: the floor point under the

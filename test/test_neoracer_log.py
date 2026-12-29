@@ -482,3 +482,33 @@ class TestStorage:
         assert (
             '<exec_depend>rosbag2_storage_mcap</exec_depend>' in (root / 'package.xml').read_text()
         )
+
+
+class TestProgress:
+    def test_size_rate_and_free_space(self, tmp_path):
+        # The Planner's recorder reads a recording's progress through it.
+        bag = tmp_path / 'b'
+        bag.mkdir()
+        (bag / 'b_0.mcap').write_bytes(bytes(1024))
+        now = rl.progress({'bag': str(bag), 'started': time.time() - 10})
+        assert now['size_bytes'] == 1024 and 9 < now['elapsed_sec'] < 11
+        assert now['rate_bytes_per_sec'] == pytest.approx(1024 / now['elapsed_sec'])
+        assert now['free_bytes'] > 0
+        gone = rl.progress({'bag': str(tmp_path / 'none'), 'started': time.time()})
+        assert gone['size_bytes'] == 0 and gone['rate_bytes_per_sec'] == 0.0
+
+
+class TestFindBag:
+    def test_name_under_the_root_path_or_newest(self, tmp_path):
+        old, new = tmp_path / '20261101_a', tmp_path / '20261102_b'
+        old.mkdir()
+        new.mkdir()
+        os.utime(old, (1, 1))
+        assert rl.find_bag('20261101_a', root=tmp_path) == old
+        assert rl.find_bag(str(new), root=tmp_path) == new
+        assert rl.find_bag(None, root=tmp_path) == new
+        assert rl.find_bag('/no/such/bag', root=tmp_path) == rl.Path('/no/such/bag')
+
+    def test_no_bags(self, tmp_path):
+        with pytest.raises(FileNotFoundError, match='no bags'):
+            rl.find_bag(None, root=tmp_path / 'empty')

@@ -6,7 +6,7 @@ package_name = 'neoracer_ros2_driver'
 
 setup(
     name=package_name,
-    version='0.9.2',
+    version='0.9.3',
     packages=find_packages(exclude=['test']),
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
@@ -20,6 +20,8 @@ setup(
         ),
         # The Lichtblick layout ships with the configs; a user imports it by hand.
         ('share/' + package_name + '/config', glob('config/*.json')),
+        # Nav2 behavior trees.
+        ('share/' + package_name + '/config', glob('config/*.xml')),
         ('share/' + package_name + '/urdf', glob('urdf/*.xacro')),
         # Weights are gitignored; this ships whatever a given car has dropped in.
         ('share/' + package_name + '/models', glob('models/*')),
@@ -45,6 +47,8 @@ setup(
             'inference_node = neoracer_ros2_driver.inference_node:main',
             'gamepad_node = neoracer_ros2_driver.gamepad_node:main',
             'mux_node = neoracer_ros2_driver.mux_node:main',
+            'nav_bridge_node = neoracer_ros2_driver.nav_bridge_node:main',
+            'nav_server_node = neoracer_ros2_driver.nav_server_node:main',
             'throttle_node = neoracer_ros2_driver.throttle_node:main',
             'led_matrix = neoracer_ros2_driver.led_matrix_node:main',
             'autonomy_node = neoracer_ros2_driver.autonomy_node:main',

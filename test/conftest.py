@@ -3,6 +3,7 @@
 from http.server import ThreadingHTTPServer
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import threading
@@ -10,6 +11,9 @@ from types import ModuleType, SimpleNamespace
 import urllib.request
 
 import pytest
+
+# Tests never take the car's own drive lease: with no such folder nothing is enforced.
+os.environ['RACECAR_DRIVE_LEASE_DIR'] = '/nonexistent/drive-lease'
 
 SCRIPTS = Path(__file__).resolve().parent.parent / 'scripts'
 # Script folders searched by load_script, in order. A lab dashboard's own

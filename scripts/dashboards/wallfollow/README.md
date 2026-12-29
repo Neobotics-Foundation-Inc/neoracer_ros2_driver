@@ -34,7 +34,7 @@ Saved tuning goes to the car profile, `~/.config/racecar/dashboards/wallfollow.y
 
 - Lidar view: scan points, the averaging windows or search arc in gray, and the measured rays in red. Scroll or use + and - to zoom.
 - Error chart: the last 30 s of error against the setpoint (cm in static mode, -1 to 1 in dynamic), with dashed lines at parameter changes.
-- Tune panel: every setting is a slider that applies while dragging. Static mode shows look_angle; dynamic mode shows width and side_weight.
+- Settings panel: every setting is a slider that applies while dragging. Static mode shows look_angle; dynamic mode shows width and side_weight.
 - Save and Load write and read the car profile's wallfollow.yaml. Reset (top bar) re-reads it. Stop (top bar) sets speed to 0.
 - Save log snapshots the error chart to LogN.csv. Load log draws a saved one with the error and the measured speed.
 
@@ -69,16 +69,13 @@ wallfollow.yaml. Save rewrites the numbers in place, so the comments in the file
 
 ## Known conflicts on the car
 
-Anything else publishing /drive will fight this service at the mux and the car will sit still or stutter. The webteleop, pursuit, eps, smartfollow and linefollow dashboards all publish it; stop them before starting this one:
+One source publishes /drive at a time: the drive lease (`neoracer_ros2_driver/drive_lease.py`). This service takes the lease when it starts and holds it while it runs. Started while another source holds it, it publishes nothing and the page says "X is driving." until that source lets go. While this service runs, the mux drops a student program's commands.
 
-```
-racecar service stop webteleop
-racecar service stop linefollow
-```
+The webteleop, pursuit, eps, smartfollow and linefollow dashboards all publish /drive. Starting this one from the 8080 page or with `racecar service start wallfollow` stops the one that is running first.
 
-Check with `ros2 topic info -v /drive`: there should be exactly one publisher.
+Check with `racecar status`: the `driving` row under services names the holder, and `ros2 topic info -v /drive` lists the publishers.
 
-A leftover Jupyter kernel that ever created a racecar object also keeps publishing /drive. Restart the jupyter service to clear them.
+A leftover Jupyter kernel that ever created a racecar object keeps publishing /drive, and the 8080 page holds the lease for it as Program. Shut the kernel down, or restart the jupyter service to clear them.
 
 ## Tests
 

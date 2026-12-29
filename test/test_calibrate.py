@@ -180,7 +180,6 @@ class TestRun:
 
         monkeypatch.setattr(cal.subprocess, 'run', fake_run)
         monkeypatch.setattr(cal, 'ask', lambda _p='': answers.pop(0))
-        monkeypatch.setenv('RACECAR_SUDO', '')
         return answers, ran
 
     def test_run_reports(self, cal, harness, capsys):
@@ -190,7 +189,8 @@ class TestRun:
         assert cal.run_steps(lidar) == 0
         out = capsys.readouterr().out
         assert 'laser_yaw_deg: default -> 179.5' in out
-        assert 'Apply later: systemctl restart neoracer-teleop.service' in out
+        assert 'Apply later: sudo -n systemctl restart neoracer-teleop.service' in out
+        assert 'password' not in out
         assert len(ran) == 1
 
     def test_skip_and_quit(self, cal, harness):
@@ -205,7 +205,7 @@ class TestRun:
         answers += ['', 'y']
         lidar = [s for s in cal.STEPS if s.key == 'lidar']
         cal.run_steps(lidar)
-        assert ran[-1] == ['systemctl', 'restart', 'neoracer-teleop.service']
+        assert ran[-1] == ['sudo', '-n', 'systemctl', 'restart', 'neoracer-teleop.service']
 
     def test_tools_run_in_session_mode(self, cal, tools, monkeypatch):
         envs = []
@@ -310,10 +310,11 @@ class TestChecks:
         out = capsys.readouterr().out
         start = out.index('=== Check summary ===')
         summary = out[start:]
-        assert 'lidar      PASS' in summary and 'odom       FAIL' in summary
-        assert 'steering   skipped' in summary
-        assert 'FAIL  speed scale' in summary and '-> recalibrate' in summary
-        assert 'WARN  yaw scale' in summary
+        assert 'lidar      [ OK ]' in summary and 'odom       [FAIL]' in summary
+        assert 'steering   [SKIP]' in summary
+        assert '[FAIL] speed scale' in summary
+        assert '\n             recalibrate\n' in summary
+        assert '[WARN] yaw scale' in summary
         assert 'RESULT FAIL  1 pass  0 warn  1 fail  1 skipped' in summary
         assert all('--check' in cmd for cmd in ran)
 
@@ -324,7 +325,7 @@ class TestChecks:
         monkeypatch.setattr(cal, 'ask', lambda _p='': '')
         steps = [s for s in cal.STEPS if s.key == 'lidar']
         assert cal.run_checks(steps) == 1
-        assert 'lidar      FAIL' in capsys.readouterr().out
+        assert 'lidar      [FAIL]' in capsys.readouterr().out
 
     def test_check_routes_only_checkable_steps(self, cal, monkeypatch):
         seen = []
@@ -368,7 +369,7 @@ class TestNotRun:
         steps = [s for s in cal.STEPS if s.key in ('lidar', 'odom')]
         assert cal.run_checks(steps) == 0
         out = capsys.readouterr().out
-        assert 'lidar      not run' in out and 'odom       not run' in out
+        assert 'lidar      [SKIP]' in out and 'odom       [SKIP]' in out
         assert '2 not run' in out
 
     def test_read_line_raises_at_end_of_input(self, cal, monkeypatch):
@@ -395,9 +396,10 @@ class TestColor:
 
     def test_colors_match_racecar_status(self, cal):
         text = '\n'.join(cal.summary_lines(self._results(cal), color=True))
-        assert '\033[32mPASS ' in text  # green criterion
-        assert '\033[33mWARN ' in text  # yellow criterion
-        assert '\033[1;33mWARN' in text  # bold verdict and result
+        assert '\033[32m[ OK ]\033[0m' in text  # green criterion
+        assert '\033[33m[WARN]\033[0m' in text  # yellow criterion
+        assert '\033[1;33m[WARN]' in text  # bold verdict
+        assert 'RESULT \033[1;33mWARN' in text  # bold result
         assert '\033[33m1 warn\033[0m' in text
         assert '0 fail' in text and '\033[31m0 fail' not in text  # zero counts stay plain
 
@@ -557,10 +559,27 @@ class TestRunSequence:
         got, ran = self._run(monkeypatch, ['s', '', '', ''], ['a', 'b', 'c'], allow_skip=False)
         assert ran == [0, 1, 2]
 
-    def test_back_is_offered_from_the_second_step(self):
+    def test_quit_returns_the_results_so_far(self, monkeypatch):
+        got, ran = self._run(monkeypatch, ['', 'q'], ['a'])
+        assert ran == [0]
+        assert got == {0: 'a'}
+
+    def test_quit_after_back_drops_the_discarded_step(self, monkeypatch):
+        got, ran = self._run(monkeypatch, ['', '', 'b', 'q'], ['a', 'b'])
+        assert ran == [0, 1]
+        assert got == {0: 'a'}
+
+    def test_quit_works_when_every_step_is_needed(self, monkeypatch):
+        got, ran = self._run(monkeypatch, ['q'], [], allow_skip=False)
+        assert ran == []
+        assert got == {}
+
+    def test_prompts_match_racecar_calibrate(self):
         common = load_script('calibrate_common')
-        assert 'b to redo' not in common.step_prompt(0)
-        assert 'b to redo the previous step' in common.step_prompt(1)
+        assert common.step_prompt(0) == 'Press Enter to run, s to skip, and q to stop: '
+        assert common.step_prompt(1) == (
+            'Press Enter to run, s to skip, b to go back a step, and q to stop: '
+        )
 
 
 class TestSessionBack:
@@ -578,7 +597,6 @@ class TestSessionBack:
             return type('R', (), {'returncode': 0})()
 
         monkeypatch.setattr(cal.subprocess, 'run', fake_run)
-        monkeypatch.setenv('RACECAR_SUDO', '')
         steps = [s for s in cal.STEPS if s.key in ('odom', 'steering')]
         assert cal.run_steps(steps) == 0
         assert ran == ['calibrate_odom.py', 'calibrate_odom.py', 'calibrate_steering.py']
@@ -615,10 +633,11 @@ class TestNeoRacer:
     def test_steering_result_is_the_firmware_trim_with_a_copy(self, cal, config, params, tools):
         step = next(s for s in cal.STEPS if s.key == 'steering')
         assert (step.local_name, step.keys) == ('steering', ('trim_deg',))
-        assert 'ESP32 firmware' in step.label and 'trim set' in step.note
+        assert step.label == 'Steering trim and command-to-curvature table'
+        assert 'ESP32 firmware' in step.note and 'trim set' in step.note
         (params / 'steering.yaml').write_text('trim_deg: 0.8\n')
         lines = cal.status_lines(config)
-        i = lines.index('steering: Steering trim, set in the ESP32 firmware')
+        i = lines.index('steering: Steering trim and command-to-curvature table')
         assert lines[i + 2] == f'  {step.note}'
         assert lines[i + 3] == '  trim_deg  0.8'
 
@@ -634,8 +653,20 @@ class TestNeoRacer:
         (params / 'steering.yaml').write_text('trim_deg: -1.0\n')
         monkeypatch.setattr(cal, 'board_trim_live', lambda timeout=2.0: -1.0)
         lines = cal.status_lines(config)
-        i = lines.index('steering: Steering trim, set in the ESP32 firmware')
+        i = lines.index('steering: Steering trim and command-to-curvature table')
         assert lines[i + 4] == '  board     -1.00 deg (live), as the profile copy'
+        assert lines[i + 5] == '  steering_table  not measured'
+
+    def test_status_shows_the_stored_steering_table(self, cal, config, params, tools):
+        from neoracer_ros2_driver import car_profile, steering
+
+        t = steering.SteeringTable((-1.0, 0.0, 1.0), (-2.0, 0.0, 2.5), measured='2026-12-22 10:00')
+        car_profile.write_params(steering.NAME, '/**', steering.params_of(t), '')
+        lines = cal.status_lines(config)
+        assert (
+            '  steering_table  3 commands, full lock radius 0.40 m left, 0.50 m right, '
+            '2026-12-22 10:00'
+        ) in lines
 
     @pytest.mark.parametrize(
         'copy,live,text',
@@ -672,7 +703,6 @@ class TestNeoRacer:
         answers = ['', 'n']
         monkeypatch.setattr(cal.subprocess, 'run', fake_run)
         monkeypatch.setattr(cal, 'ask', lambda _p='': answers.pop(0))
-        monkeypatch.setenv('RACECAR_SUDO', '')
         odom = [s for s in cal.STEPS if s.key == 'odom']
         assert cal.run_steps(odom) == 0
         out = capsys.readouterr().out
@@ -705,3 +735,17 @@ class TestNeoRacer:
         answers += ['', 'n']
         assert cal.run_steps([s for s in cal.STEPS if s.key == 'steering']) == 0
         assert 'steering   not installed' in capsys.readouterr().out
+
+
+class TestSteeringTableStatus:
+    def test_summary(self, cal):
+        from neoracer_ros2_driver import steering
+
+        assert cal.table_summary(None) == 'steering_table  not measured'
+        t = steering.SteeringTable((-1.0, 0.0, 1.0), (-2.0, 0.0, 2.5), measured='2026-11-09 10:00')
+        assert cal.table_summary(t) == (
+            'steering_table  3 commands, full lock radius 0.40 m left, 0.50 m right, '
+            '2026-11-09 10:00'
+        )
+        rev = steering.SteeringTable((-1.0, 0.0, 1.0), (-2.0, 0.0, 2.5), (-2.2, 0.0, 2.6))
+        assert cal.table_summary(rev).endswith('0.50 m right, own reverse table')

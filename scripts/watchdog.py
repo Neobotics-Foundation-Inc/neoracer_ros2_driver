@@ -33,9 +33,10 @@ from typing import Any, IO
 # tests, and main() reports why rclpy did not import.
 RCLPY_IMPORT_ERROR: ImportError | None = None
 try:
+    from neoracer_ros2_driver.qos import SENSOR_LATEST
     import rclpy
+    from rclpy.executors import ExternalShutdownException
     from rclpy.node import Node
-    from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
 except ImportError as exc:
     rclpy = None
     RCLPY_IMPORT_ERROR = exc
@@ -247,12 +248,7 @@ def disabled_args(path: Path) -> set[str]:
 
 
 def _freshness_qos() -> Any:
-    return QoSProfile(
-        depth=1,
-        history=QoSHistoryPolicy.KEEP_LAST,
-        reliability=QoSReliabilityPolicy.BEST_EFFORT,
-        durability=QoSDurabilityPolicy.VOLATILE,
-    )
+    return SENSOR_LATEST
 
 
 class _FreshnessMonitor:
@@ -683,7 +679,8 @@ def main() -> None:
     def _spin() -> None:
         try:
             rclpy.spin(intro_node)
-        except (KeyboardInterrupt, SystemExit):
+        except (KeyboardInterrupt, SystemExit, ExternalShutdownException):
+            # A stop signal shuts rclpy down; that ends the spin normally.
             pass
         except Exception:  # noqa: BLE001
             log.exception('rclpy.spin terminated')

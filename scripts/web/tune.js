@@ -23,7 +23,7 @@
     timer = setTimeout(() => {
       const body = pending;
       pending = {}; timer = null;
-      NrApi.post('/params', body);
+      NrApi.post('params', body);
     }, SEND_MS);
   }
 

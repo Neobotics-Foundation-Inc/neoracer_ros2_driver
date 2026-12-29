@@ -75,6 +75,15 @@ class TestWrites:
         info = yaml.safe_load((car_profile_dir / 'car.yaml').read_text())
         assert info['profile_version'] == car_profile.PROFILE_VERSION
 
+    def test_car_info_carries_the_nickname(self, car_profile_dir):
+        # racecar setup car identity writes it; the footer and racecar profile read it.
+        car_profile_dir.mkdir(parents=True)
+        (car_profile_dir / 'car.yaml').write_text('name: neoracer-7\nnickname: Bill\n')
+        info = car_profile.car_info()
+        assert info['name'] == 'neoracer-7' and info['nickname'] == 'Bill'
+        (car_profile_dir / 'car.yaml').write_text('name: neoracer-7\n')
+        assert 'nickname' not in car_profile.car_info()
+
 
 @pytest.fixture
 def tree(tmp_path):
@@ -171,6 +180,16 @@ class TestCommand:
         assert capsys.readouterr().out.strip() == str(car_profile_dir)
         assert cli.main([]) == 0
         assert f'Car profile: {car_profile_dir}' in capsys.readouterr().out
+
+    def test_show_prints_the_nickname(self, car_profile_dir, capsys):
+        cli = load_script('neoracer_profile')
+        car_profile_dir.mkdir(parents=True)
+        (car_profile_dir / 'car.yaml').write_text('name: neoracer-7\nnickname: Bill\n')
+        assert cli.main([]) == 0
+        assert 'Car name: neoracer-7 (Bill)\n' in capsys.readouterr().out
+        (car_profile_dir / 'car.yaml').write_text('name: neoracer-7\nnickname: \n')
+        assert cli.main([]) == 0
+        assert 'Car name: neoracer-7\n' in capsys.readouterr().out
 
     def test_check_names_ignored_files(self, tree, monkeypatch, capsys):
         cli = load_script('neoracer_profile')

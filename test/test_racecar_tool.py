@@ -37,6 +37,7 @@ COMMANDS = (
     'cd',
     'teleop',
     'map',
+    'nav',
     'update',
     'launch',
     'compile',
@@ -50,12 +51,16 @@ COMMANDS = (
     'selftest',
     'status',
     'health',
+    'check',
+    'handbook',
 )
-CORE = ('teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'battery-guard')
+CORE = (
+    'teleop', 'watchdog', 'dashboard', 'jupyter', 'mapview', 'profile', 'files', 'battery-guard'
+)  # fmt: skip
 DRIVE = ('wallfollow', 'pursuit', 'eps', 'smartfollow', 'linefollow', 'webteleop')
 LABS = ('camlabel', *DRIVE)
-# Installed, not enabled, started from the Terminal tile on the 8080 page.
-APPS = ('terminal',)
+# Installed, not enabled, started from their tiles on the 8080 page.
+APPS = ('terminal', 'planner')
 EVERY_UNIT = ' '.join(f'neoracer-{u}' for u in (*CORE, 'autonomy', *APPS, *LABS))
 
 SYSTEMCTL = r"""#!/bin/bash
@@ -381,8 +386,9 @@ class TestService:
         out = car.run('service', 'status').stdout
         for unit in (*CORE, 'autonomy', *APPS, *LABS):
             assert f'neoracer-{unit}' in out, unit
-        assert out.index('neoracer-autonomy') < out.index('terminal app')
+        assert out.index('neoracer-autonomy') < out.index('on-demand apps')
         assert out.index('neoracer-terminal') < out.index('lab dashboards')
+        assert out.index('neoracer-planner') < out.index('lab dashboards')
 
     def test_status_gives_the_address_of_a_page(self, car):
         (car.units / 'neoracer-mapview.service').write_text(
@@ -399,7 +405,7 @@ class TestService:
             (car.units / file_name).write_text(body)
         lines = car.run('service', 'status').stdout.splitlines()
         ports = _unit_ports()
-        assert {'dashboard', 'jupyter', 'mapview', *APPS, *LABS} == set(ports)
+        assert {'dashboard', 'jupyter', 'mapview', 'profile', 'files', *APPS, *LABS} == set(ports)
         for name in (*CORE, 'autonomy', *APPS, *LABS):
             line = next(ln for ln in lines if re.match(rf'\s+neoracer-{name}\s', ln))
             if name in ports:
@@ -446,7 +452,8 @@ class TestService:
             'service', 'start', 'linefollow', RC_ACTIVE='neoracer-wallfollow neoracer-camlabel'
         )
         assert result.returncode == 0, result.stderr
-        assert 'only one /drive publisher' in result.stdout
+        assert '  stopping neoracer-wallfollow' in result.stdout
+        assert 'only one /drive publisher' not in result.stdout
         assert car.calls() == [
             'sudo systemctl stop neoracer-wallfollow.service',
             'sudo systemctl start neoracer-linefollow.service',
@@ -502,6 +509,21 @@ class TestService:
         car.run('service', 'start', 'camlabel', RC_ACTIVE='neoracer-wallfollow')
         assert car.calls() == ['sudo systemctl start neoracer-camlabel.service']
 
+    def test_planner_counts_as_a_unit_that_drives(self, car):
+        # The Planner drives the car through Nav2, so it and a driving lab
+        # dashboard run one at a time, as on the 8080 page.
+        car.run('service', 'start', 'planner', RC_ACTIVE='neoracer-wallfollow')
+        assert car.calls() == [
+            'sudo systemctl stop neoracer-wallfollow.service',
+            'sudo systemctl start neoracer-planner.service',
+        ]
+        car.log.write_text('')
+        car.run('service', 'start', 'linefollow', RC_ACTIVE='neoracer-planner')
+        assert car.calls() == [
+            'sudo systemctl stop neoracer-planner.service',
+            'sudo systemctl start neoracer-linefollow.service',
+        ]
+
     def test_terminal_runs_alongside_a_drive_dashboard(self, car):
         # The terminal app drives nothing, so it never stops a lab dashboard,
         # and no lab dashboard stops it.
@@ -514,14 +536,20 @@ class TestService:
     def test_unit_lists_come_from_the_app_registry(self):
         # One list, config/apps.yaml, serves the status view, the update's
         # restarts and the one-at-a-time rule; test/test_apps.py checks what
-        # it holds. The core stack stays a hand list: it is more than the apps.
+        # it holds. The core stack comes from neoracer_ros2_driver/units.py
+        # (`units.py core`); test/test_units.py checks it against setup.
         assert 'list --where dir --fields unit' in TEXT
         assert 'list --where exclusive=true --fields unit' in TEXT
         assert '--where dir= --fields unit' in TEXT
-        for name in ('_RC_DASH_UNITS', '_RC_DRIVE_UNITS', '_RC_APP_UNITS'):
+        for name in ('_RC_CORE_UNITS', '_RC_DASH_UNITS', '_RC_DRIVE_UNITS', '_RC_APP_UNITS'):
             assert not re.search(rf'^{name}=\(', TEXT, re.M), name
-        core = re.search(r'^_RC_CORE_UNITS=\(([^)]*)\)', TEXT, re.M).group(1).split()
-        assert core == [f'neoracer-{u}' for u in CORE]
+        core = (
+            'mapfile -t _RC_CORE_UNITS < <(python3 "$pkg_dir/neoracer_ros2_driver/units.py" core)'
+        )
+        assert core in TEXT
+        # The page addresses come from the registry too, not from a unit's Description.
+        assert 'python3 "$apps_py" list --fields unit,port; python3 "$apps_py" home' in TEXT
+        assert 'Description=.*(port' not in TEXT
         assert 'drive_units' not in TEXT.replace('_RC_DRIVE_UNITS', '')
 
     def test_both_help_texts_name_the_terminal_app(self, car):
@@ -530,6 +558,9 @@ class TestService:
         assert 'terminal (8091), installed but not enabled' in service_help
         assert 'terminal (8091), installed but not enabled' in top_help
         assert 'Terminal tile' in service_help and 'Terminal tile' in top_help
+        assert 'planner (8090), installed but not enabled' in service_help
+        assert 'planner (8090), installed but not enabled' in top_help
+        assert 'Planner tile' in service_help and 'Planner tile' in top_help
 
     def test_stopping_a_dashboard_stops_only_it(self, car):
         car.run('service', 'stop', 'pursuit', RC_ACTIVE='neoracer-pursuit neoracer-eps')
@@ -679,8 +710,8 @@ class TestUpdate:
     def test_help_documents_the_labs_flag(self, car):
         out = car.run('help').stdout
         assert re.search(r'^    update \[--labs\] ', out, re.M)
-        assert re.search(r'^ +--labs +refresh the labs too', out, re.M)
-        assert 'labs-backup-<date>-<time>' in out
+        assert re.search(r'^ +--labs +install the labs again from their tag', out, re.M)
+        assert 'moves to ~/backups first' in out
 
     def test_restarts_at_most_one_drive_dashboard(self, tmp_path):
         # The running dashboard is disabled, so it comes after the enabled
@@ -748,13 +779,26 @@ class TestSetup:
     def test_no_phase_errors(self, car):
         result = car.run('setup')
         assert result.returncode == 2
-        assert 'phases: all, dashboards, ml, networking' in result.stderr
+        assert 'phases: all, car, dashboards, ml, networking, services, web' in result.stderr
 
     def test_unknown_phase_errors(self, car):
         result = car.run('setup', 'whatever')
         assert result.returncode == 2
         assert 'unknown phase' in result.stderr
-        assert 'phases: all, dashboards, ml, networking' in result.stderr
+        assert 'phases: all, car, dashboards, ml, networking, services, web' in result.stderr
+
+    def test_services_is_a_phase(self, car):
+        assert 'services' in car.run('setup').stderr
+        assert 'bash "$pkg_dir/scripts/setup_services.sh" "$@"' in TEXT
+        assert 'compgen -W "all car dashboards ml networking services web"' in TEXT
+
+    def test_car_is_a_phase(self, car):
+        # racecar setup car runs the guided checklist (scripts/car_setup.py).
+        assert 'python3 "$pkg_dir/scripts/car_setup.py" "$@"' in TEXT
+        assert 'compgen -W "all car dashboards ml networking services web"' in TEXT
+        help_text = ' '.join(car.run('help').stdout.split())
+        assert 'car - guided first setup after setup_all.sh and its reboot' in help_text
+        assert 'record, backup (status, done STEP)' in help_text
 
     def test_dashboards_runs_setup_dashboards(self, car):
         result = car.run('setup', 'dashboards', '--help')
@@ -779,7 +823,7 @@ class TestSetup:
     def test_networking_show_with_no_persisted_file(self, car):
         result = car.run('setup', 'networking', '--show')
         assert result.returncode == 0
-        assert 'No persisted networking config' in result.stdout
+        assert 'No saved networking overrides. Defaults apply.' in result.stdout
 
     def test_networking_reset_removes_the_settings_and_the_access_point(self, car):
         # The access point connection keeps the car's SSID until it is
@@ -791,7 +835,7 @@ class TestSetup:
         assert result.returncode == 0, result.stderr
         assert not cfg.exists()
         assert car.calls() == ['sudo nmcli connection delete neoracer-ap']
-        assert 'WARNING: this reconfigures Wi-Fi' in result.stdout
+        assert 'WARNING: this reconfigures WiFi' in result.stdout
         assert 'and the access point connection neoracer-ap' in result.stdout
         assert 'back with the default SSID' in result.stdout
 
@@ -891,7 +935,7 @@ class TestSetup:
         ['fe80::aa 50122 fe80::1%wlP1p1s0 22', 'fe80::aa 50122 fe80::1 22'],
     )
     def test_a_reset_over_the_wifi_link_local_address_asks(self, car, connection):
-        # neoracer.local can resolve to the Wi-Fi interface's IPv6 link-local
+        # neoracer.local can resolve to the WiFi interface's IPv6 link-local
         # address, so an SSH session over the access point need not use its
         # IPv4 address.
         cfg = self.saved_settings(car, 'RACECAR_AP_SSID="dummy"\n')
@@ -978,9 +1022,10 @@ class TestSetup:
         assert result.returncode == 2
         assert 'cannot be combined' in result.stderr
 
-    def test_top_level_help_counts_the_setup_phases(self, car):
-        phases = (ROOT / 'scripts' / 'setup_all.sh').read_text().count('==> [')
-        assert f'the {phases}-phase orchestrator' in car.run('help').stdout
+    def test_top_level_help_names_the_orchestrator(self, car):
+        out = car.run('help').stdout
+        assert 'all          - setup_all.sh' in out
+        assert '-phase orchestrator' not in out
 
 
 class TestLibrary:
@@ -1010,8 +1055,23 @@ class TestLibrary:
 
     def test_help_lists_actions(self, car):
         out = car.run('library', '--help').stdout
-        for action in ('--select', '--list', '--reset', '--status'):
+        for action in ('install', '--select', '--list', '--reset', '--status'):
             assert action in out
+
+    def test_install_hands_its_flags_to_the_installer(self, car):
+        # The installer's own help, so nothing is fetched or linked here.
+        result = car.run('library', 'install', '--help')
+        assert result.returncode == 0, result.stderr
+        assert 'usage: racecar library install' in result.stdout
+        for flag in ('--tag', '--no-labs', '--labs-if-missing'):
+            assert flag in result.stdout
+        assert car.calls() == []
+
+    def test_status_adds_the_pinned_and_installed_versions(self, car):
+        out = car.run('library', '--status').stdout
+        pinned = r'^pinned    library v[\d.]+-neobotics, labs v[\d.]+-neobotics$'
+        assert re.search(pinned, out, re.M)
+        assert re.search(r'^installed .* \(in /opt/neoracer-os\)$', out, re.M)
 
     def test_unknown_flag_errors(self, car):
         result = car.run('library', '--bogus')
@@ -1234,7 +1294,7 @@ class TestCompletion:
 
     def test_setup_offers_every_phase(self):
         words = set(self._complete('racecar', 'setup', ''))
-        assert words == {'all', 'dashboards', 'ml', 'networking'}
+        assert words == {'all', 'car', 'dashboards', 'ml', 'networking', 'services', 'web'}
 
     def test_setup_networking_offers_every_flag(self):
         words = set(self._complete('racecar', 'setup', 'networking', ''))

@@ -17,14 +17,12 @@ driving it at full speed. The steering trim lives in the ESP32 firmware
 
 from ackermann_msgs.msg import AckermannDriveStamped
 from diagnostic_msgs.msg import DiagnosticStatus
-import rclpy
-from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
 
 from .limits import clamp, finite
 from .params import declare_positive_param
-from .spin import spin
+from .qos import LATCHED, SENSOR_LATEST
+from .spin import run_node
 
 
 def scale_speed(speed: float, max_fwd: float, max_back: float) -> float:
@@ -51,6 +49,7 @@ class ThrottleNode(Node):
         super().__init__('throttle_node')
 
         # Conservative fallbacks for a missing YAML; throttle.yaml ships 1.0.
+        # Every parameter is a guarded double, so the guards hold the table.
         # Each value must be a finite number above 0, else it is logged and
         # replaced by the fallback: a negative cap would turn every command,
         # a stop included, into the positive cap; a cap of 0 would hold the
@@ -67,19 +66,10 @@ class ThrottleNode(Node):
         self._speed_cap = declare_positive_param(self, 'speed_cap', 1.0)
         self._mapping = False
 
-        qos = QoSProfile(
-            depth=1,
-            history=QoSHistoryPolicy.KEEP_LAST,
-            reliability=QoSReliabilityPolicy.BEST_EFFORT,
-            durability=QoSDurabilityPolicy.VOLATILE,
-        )
+        qos = SENSOR_LATEST
         self._pub = self.create_publisher(AckermannDriveStamped, '/motor', qos)
         self.create_subscription(AckermannDriveStamped, '/mux_out', self._drive_cb, qos)
-        latched = QoSProfile(
-            depth=1,
-            reliability=QoSReliabilityPolicy.RELIABLE,
-            durability=QoSDurabilityPolicy.TRANSIENT_LOCAL,
-        )
+        latched = LATCHED
         self.create_subscription(DiagnosticStatus, '/autonomy/status', self._status_cb, latched)
 
         self.get_logger().info(
@@ -115,15 +105,7 @@ class ThrottleNode(Node):
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
-    node = ThrottleNode()
-    try:
-        spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
-    finally:
-        node.destroy_node()
-        rclpy.try_shutdown()
+    run_node(ThrottleNode, args)
 
 
 if __name__ == '__main__':

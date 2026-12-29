@@ -23,12 +23,12 @@
 # units that run them stay as they are until the next run.
 #
 # A first install leaves a unit stopped and disabled. Six of the dashboards
-# publish /drive and fight the mux if a second one runs, so enabling is per
-# unit and deliberate: `racecar service enable wallfollow`. A unit already
-# installed keeps its enable state; one that is running when its unit file
-# changes is restarted on the new file. On a car set up before the dashboards
-# moved into the driver, setup disables each dashboard whose old clone it
-# moves aside, because the old setup enabled it at boot.
+# publish /drive, and the drive lease lets one of them publish at a time, so
+# enabling is per unit and deliberate: `racecar service enable wallfollow`.
+# A unit already installed keeps its enable state; one that is running when
+# its unit file changes is restarted on the new file. On a car set up before
+# the dashboards moved into the driver, setup disables each dashboard whose
+# old clone it moves aside, because the old setup enabled it at boot.
 #
 # Set RACECAR_DASHBOARDS=0 to skip entirely.
 #
@@ -45,6 +45,7 @@ TEMPLATE="$SCRIPT_DIR/dashboards/neoracer-app.service.in"
 APPS_PY="$PKG_DIR/neoracer_ros2_driver/apps.py"
 SYSTEMD_DIR="${RACECAR_SYSTEMD_DIR:-/etc/systemd/system}"
 SUDO="${RACECAR_SUDO-sudo}"
+source "$SCRIPT_DIR/setup_lib.sh"
 SYSTEMCTL="$SUDO ${RACECAR_SYSTEMCTL:-systemctl}"
 
 case "${1:-}" in
@@ -108,19 +109,16 @@ install_unit() {
         return 1
     fi
 
-    if cmp -s "$rendered" "$SYSTEMD_DIR/$unit"; then
-        echo "  $unit: already up to date"
-    elif $SUDO install -m 0644 "$rendered" "$SYSTEMD_DIR/$unit"; then
-        echo "  $unit: installed"
-        changed=1
-        updated+=("$unit")
-    else
-        # Called under `|| true`, so errexit is off here; test the install
-        # explicitly.
-        echo "  $unit: install failed (sudo?)" >&2
+    # Called under `|| true`, so errexit is off here; test the install
+    # explicitly.
+    if ! install_if_changed "$rendered" "$SYSTEMD_DIR/$unit" 0644; then
         failed+=("$unit_name (install)")
         rm -f "$rendered"
         return 1
+    fi
+    if [[ $INSTALLED -eq 1 ]]; then
+        changed=1
+        updated+=("$unit")
     fi
     rm -f "$rendered"
 }
